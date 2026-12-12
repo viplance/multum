@@ -12,13 +12,14 @@ public struct FacebookProvider: MessengerProvider {
         sfSymbolName: "bubble.left.and.bubble.right.fill",
         authStrategy: .webSession,
         authFields: [
-            AuthFieldDescriptor(key: "username", label: "Facebook Profile / Email", placeholder: "alex.rivera", isSecret: false, isRequired: true, isPrimaryIdentifier: true)
+            AuthFieldDescriptor(key: "username", label: "Facebook Profile / Email", placeholder: "alex.rivera", isSecret: false, isRequired: false, isPrimaryIdentifier: true)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
         unofficialProtocolNote: "Uses an isolated local Messenger web session (no Meta Business app review required for personal accounts).",
         webLoginURL: URL(string: "https://www.messenger.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Facebook Personal)",
-        identifierFieldLabel: "Facebook Profile or Email (e.g. alex.rivera)"
+        identifierFieldLabel: "Facebook Profile or Email (e.g. alex.rivera)",
+        identifierRequired: false
     )
 
     public init() {}

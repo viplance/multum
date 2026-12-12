@@ -55,7 +55,7 @@ struct ChatSidebarView: View {
                 .padding(.vertical, 6)
                 .background(Color.accentColor.opacity(0.08))
                 Divider()
-            } else if let note = appState.lastSyncBanner, appState.filteredConversations.isEmpty {
+            } else if let note = appState.lastSyncBanner {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle")
                         .foregroundStyle(.orange)

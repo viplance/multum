@@ -12,14 +12,15 @@ public struct ZoomProvider: MessengerProvider {
         sfSymbolName: "video.fill",
         authStrategy: .oauthPKCE,
         authFields: [
-            AuthFieldDescriptor(key: "email", label: "Zoom Email", placeholder: "you@company.com", isSecret: false, isRequired: true, isPrimaryIdentifier: true),
+            AuthFieldDescriptor(key: "email", label: "Zoom Email", placeholder: "you@company.com", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
             AuthFieldDescriptor(key: "accessToken", label: "Optional Zoom OAuth Token", placeholder: "eyJ...", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .attachments],
         unofficialProtocolNote: nil,
         webLoginURL: URL(string: "https://app.zoom.us/wc"),
         accountLabelPlaceholder: "Account Label (e.g. Zoom Work)",
-        identifierFieldLabel: "Zoom Email (e.g. you@company.com)"
+        identifierFieldLabel: "Zoom Email (e.g. you@company.com)",
+        identifierRequired: false
     )
 
     public init() {}

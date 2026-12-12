@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import SwiftUI
 import WebKit
 import MultumCore
@@ -10,6 +11,8 @@ import UIKit
 
 private let bridgeSafariUserAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+
+private let webBridgeLogger = Logger(subsystem: "enotix.MultumChat", category: "WebSessionBridge")
 
 public struct WebSyncResult: Sendable {
     public let conversations: [Conversation]
@@ -38,13 +41,13 @@ public final class NonInteractiveHostView: NSView {
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        clipsToBounds = true
+        clipsToBounds = false
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         wantsLayer = true
-        clipsToBounds = true
+        clipsToBounds = false
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
@@ -66,13 +69,13 @@ public final class NonInteractiveHostView: UIView {
     public override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        clipsToBounds = true
+        clipsToBounds = false
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         isUserInteractionEnabled = false
-        clipsToBounds = true
+        clipsToBounds = false
     }
 }
 
@@ -95,7 +98,7 @@ public final class WebSessionBridge {
     public let hostContainerView = NonInteractiveHostView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     private var webViews: [UUID: WKWebView] = [:]
     private var activeTimers: [UUID: Timer] = [:]
-    private var activeTimerCompletions: [UUID: @MainActor (WhatsAppProbeResult) -> Void] = [:]
+    private var activeTimerCompletions: [UUID: @MainActor (WebProbeResult) -> Void] = [:]
     private var messageTimers: [UUID: Timer] = [:]
     private var messageTimerCompletions: [UUID: @MainActor (Bool) -> Void] = [:]
 
@@ -130,17 +133,22 @@ public final class WebSessionBridge {
         completion: @escaping @MainActor (WebSyncResult) -> Void
     ) {
         guard let loginURL = descriptor.webLoginURL else {
-            completion(WebSyncResult(conversations: []))
+            completion(WebSyncResult(conversations: [], statusNote: "\(descriptor.displayName) does not use a web session."))
             return
         }
         let webView = ensureWebView(for: account, url: loginURL)
 
-        if descriptor.id == .whatsapp {
+        switch descriptor.id {
+        case .whatsapp:
             syncWhatsAppConversations(webView: webView, account: account, completion: completion)
-        } else if descriptor.id == .telegram {
+        case .telegram:
             syncTelegramConversations(webView: webView, account: account, completion: completion)
-        } else {
-            completion(WebSyncResult(conversations: []))
+        default:
+            if let spec = Self.domSpec(for: descriptor.id) {
+                syncGenericWebConversations(spec: spec, webView: webView, account: account, completion: completion)
+            } else {
+                completion(WebSyncResult(conversations: [], statusNote: "\(descriptor.displayName) web sync is not supported yet."))
+            }
         }
     }
 
@@ -150,22 +158,34 @@ public final class WebSessionBridge {
         descriptor: ProviderDescriptor,
         completion: @escaping @MainActor ([Message]) -> Void
     ) {
-        guard descriptor.id == .whatsapp, let loginURL = descriptor.webLoginURL else {
+        guard let loginURL = descriptor.webLoginURL else {
             completion([])
             return
         }
         let webView = ensureWebView(for: account, url: loginURL)
-        waitForWhatsAppChatList(accountID: account.id, webView: webView, timeoutSeconds: 15) { [weak self] probe in
-            guard let self, probe == .ready else {
-                completion([])
-                return
-            }
-            self.openWhatsAppChat(accountID: account.id, webView: webView, title: conversation.title) { opened in
-                guard opened else {
+
+        switch descriptor.id {
+        case .whatsapp:
+            waitForWhatsAppChatList(accountID: account.id, webView: webView, timeoutSeconds: 15) { [weak self] probe in
+                guard let self, probe == .ready else {
                     completion([])
                     return
                 }
-                self.extractWhatsAppMessages(webView: webView, account: account, conversation: conversation, completion: completion)
+                self.openWhatsAppChat(accountID: account.id, webView: webView, title: conversation.title) { opened in
+                    guard opened else {
+                        completion([])
+                        return
+                    }
+                    self.extractWhatsAppMessages(webView: webView, account: account, conversation: conversation, completion: completion)
+                }
+            }
+        case .telegram:
+            syncTelegramMessages(webView: webView, account: account, conversation: conversation, completion: completion)
+        default:
+            if let spec = Self.domSpec(for: descriptor.id) {
+                syncGenericWebMessages(spec: spec, webView: webView, account: account, conversation: conversation, completion: completion)
+            } else {
+                completion([])
             }
         }
     }
@@ -176,46 +196,58 @@ public final class WebSessionBridge {
         descriptor: ProviderDescriptor,
         completion: @escaping @MainActor (WebMessagesResult) -> Void
     ) {
-        guard descriptor.id == .whatsapp, let loginURL = descriptor.webLoginURL else {
+        guard let loginURL = descriptor.webLoginURL else {
             completion(WebMessagesResult(messages: [], reachedBeginning: true))
             return
         }
         let webView = ensureWebView(for: account, url: loginURL)
-        let escapedTitle = Self.jsStringLiteral(conversation.title)
-        let isAlreadyOpenJS = """
-        (() => {
-            const main = document.querySelector('#main');
-            if (!main) return false;
-            const header = main.querySelector('header');
-            if (!header) return false;
-            const target = \(escapedTitle).trim().toLowerCase();
-            return (header.innerText || '').toLowerCase().includes(target);
-        })();
-        """
 
-        webView.evaluateJavaScript(isAlreadyOpenJS) { [weak self, weak webView] res, _ in
-            DispatchQueue.main.async {
-                guard let self, let webView else {
-                    completion(WebMessagesResult(messages: []))
-                    return
-                }
-                if (res as? Bool) == true {
-                    self.scrollWhatsAppChatUpAndExtract(webView: webView, account: account, conversation: conversation, completion: completion)
-                    return
-                }
-                self.waitForWhatsAppChatList(accountID: account.id, webView: webView, timeoutSeconds: 12) { [weak self] probe in
-                    guard let self, probe == .ready else {
+        switch descriptor.id {
+        case .whatsapp:
+            let escapedTitle = Self.jsStringLiteral(conversation.title)
+            let isAlreadyOpenJS = """
+            (() => {
+                const main = document.querySelector('#main');
+                if (!main) return false;
+                const header = main.querySelector('header');
+                if (!header) return false;
+                const target = \(escapedTitle).trim().toLowerCase();
+                return (header.innerText || '').toLowerCase().includes(target);
+            })();
+            """
+
+            webView.evaluateJavaScript(isAlreadyOpenJS) { [weak self, weak webView] res, _ in
+                DispatchQueue.main.async {
+                    guard let self, let webView else {
                         completion(WebMessagesResult(messages: []))
                         return
                     }
-                    self.openWhatsAppChat(accountID: account.id, webView: webView, title: conversation.title) { opened in
-                        guard opened else {
+                    if (res as? Bool) == true {
+                        self.scrollWhatsAppChatUpAndExtract(webView: webView, account: account, conversation: conversation, completion: completion)
+                        return
+                    }
+                    self.waitForWhatsAppChatList(accountID: account.id, webView: webView, timeoutSeconds: 12) { [weak self] probe in
+                        guard let self, probe == .ready else {
                             completion(WebMessagesResult(messages: []))
                             return
                         }
-                        self.scrollWhatsAppChatUpAndExtract(webView: webView, account: account, conversation: conversation, completion: completion)
+                        self.openWhatsAppChat(accountID: account.id, webView: webView, title: conversation.title) { opened in
+                            guard opened else {
+                                completion(WebMessagesResult(messages: []))
+                                return
+                            }
+                            self.scrollWhatsAppChatUpAndExtract(webView: webView, account: account, conversation: conversation, completion: completion)
+                        }
                     }
                 }
+            }
+        case .telegram:
+            loadOlderTelegramMessages(webView: webView, account: account, conversation: conversation, completion: completion)
+        default:
+            if let spec = Self.domSpec(for: descriptor.id) {
+                loadOlderGenericWebMessages(spec: spec, webView: webView, account: account, conversation: conversation, completion: completion)
+            } else {
+                completion(WebMessagesResult(messages: [], reachedBeginning: true))
             }
         }
     }
@@ -227,22 +259,34 @@ public final class WebSessionBridge {
         descriptor: ProviderDescriptor,
         completion: @escaping @MainActor (Bool) -> Void
     ) {
-        guard descriptor.id == .whatsapp, let loginURL = descriptor.webLoginURL else {
+        guard let loginURL = descriptor.webLoginURL else {
             completion(false)
             return
         }
         let webView = ensureWebView(for: account, url: loginURL)
-        waitForWhatsAppChatList(accountID: account.id, webView: webView, timeoutSeconds: 12) { [weak self] probe in
-            guard let self, probe == .ready else {
-                completion(false)
-                return
-            }
-            self.openWhatsAppChat(accountID: account.id, webView: webView, title: conversation.title) { opened in
-                guard opened else {
+
+        switch descriptor.id {
+        case .whatsapp:
+            waitForWhatsAppChatList(accountID: account.id, webView: webView, timeoutSeconds: 12) { [weak self] probe in
+                guard let self, probe == .ready else {
                     completion(false)
                     return
                 }
-                self.dispatchWhatsAppSend(webView: webView, body: body, completion: completion)
+                self.openWhatsAppChat(accountID: account.id, webView: webView, title: conversation.title) { opened in
+                    guard opened else {
+                        completion(false)
+                        return
+                    }
+                    self.dispatchWhatsAppSend(webView: webView, body: body, completion: completion)
+                }
+            }
+        case .telegram:
+            sendTelegramMessage(webView: webView, account: account, conversation: conversation, body: body, completion: completion)
+        default:
+            if let spec = Self.domSpec(for: descriptor.id) {
+                sendGenericWebMessage(spec: spec, webView: webView, account: account, conversation: conversation, body: body, completion: completion)
+            } else {
+                completion(false)
             }
         }
     }
@@ -280,20 +324,21 @@ public final class WebSessionBridge {
         webView.load(req)
     }
 
-    // MARK: - WhatsApp Web DOM Bridge
+    // MARK: - Generic Chat List Probe
 
-    private enum WhatsAppProbeResult: String {
+    private enum WebProbeResult: String {
         case ready
         case loading
         case needsLogin = "needs_login"
         case timeout
     }
 
-    private func waitForWhatsAppChatList(
+    private func waitForChatList(
         accountID: UUID,
         webView: WKWebView,
+        probeJS: String,
         timeoutSeconds: Double = 25,
-        completion: @escaping @MainActor (WhatsAppProbeResult) -> Void
+        completion: @escaping @MainActor (WebProbeResult) -> Void
     ) {
         activeTimers.removeValue(forKey: accountID)?.invalidate()
         if let superseded = activeTimerCompletions.removeValue(forKey: accountID) {
@@ -306,31 +351,13 @@ public final class WebSessionBridge {
         var finished = false
         var inFlight = false
 
-        let finish: @MainActor (WhatsAppProbeResult) -> Void = { [weak self] result in
+        let finish: @MainActor (WebProbeResult) -> Void = { [weak self] result in
             guard !finished else { return }
             finished = true
             self?.activeTimers.removeValue(forKey: accountID)?.invalidate()
             let cb = self?.activeTimerCompletions.removeValue(forKey: accountID)
             cb?(result)
         }
-
-        let probeJS = """
-        (() => {
-            const pane = document.querySelector('#pane-side');
-            if (pane) {
-                const titles = pane.querySelectorAll('span[title], [role="listitem"], [role="row"]');
-                if (titles.length > 0 || pane.innerText.trim().length > 0) {
-                    return 'ready';
-                }
-            }
-            const bodyText = document.body?.innerText || '';
-            const hasQR = Boolean(document.querySelector('canvas[aria-label*="Scan" i], [data-ref] canvas'));
-            if (hasQR || bodyText.includes('Log into WhatsApp') || bodyText.includes('Link with phone number')) {
-                return 'needs_login';
-            }
-            return 'loading';
-        })();
-        """
 
         let timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak webView] t in
             DispatchQueue.main.async {
@@ -345,16 +372,20 @@ public final class WebSessionBridge {
                 }
                 if Date() >= deadline {
                     t.invalidate()
+                    webBridgeLogger.warning("waitForChatList timed out for account \(accountID.uuidString, privacy: .public)")
                     finish(.timeout)
                     return
                 }
                 guard !inFlight else { return }
                 inFlight = true
-                webView.evaluateJavaScript(probeJS) { result, _ in
+                webView.evaluateJavaScript(probeJS) { result, error in
                     DispatchQueue.main.async {
                         inFlight = false
                         guard !finished else { return }
-                        if let raw = result as? String, let state = WhatsAppProbeResult(rawValue: raw) {
+                        if let error {
+                            webBridgeLogger.debug("probeJS error for \(accountID.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        }
+                        if let raw = result as? String, let state = WebProbeResult(rawValue: raw) {
                             if state == .ready {
                                 t.invalidate()
                                 finish(.ready)
@@ -377,6 +408,101 @@ public final class WebSessionBridge {
         }
         activeTimers[accountID] = timer
         timer.fire()
+    }
+
+    private func waitForCondition(
+        accountID: UUID,
+        webView: WKWebView,
+        conditionJS: String,
+        fallbackJS: String? = nil,
+        timeoutSeconds: Double = 5.0,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        messageTimers.removeValue(forKey: accountID)?.invalidate()
+        if let superseded = messageTimerCompletions.removeValue(forKey: accountID) {
+            superseded(false)
+        }
+        messageTimerCompletions[accountID] = completion
+
+        var finished = false
+        let finish: @MainActor (Bool) -> Void = { [weak self] ok in
+            guard !finished else { return }
+            finished = true
+            self?.messageTimers.removeValue(forKey: accountID)?.invalidate()
+            let cb = self?.messageTimerCompletions.removeValue(forKey: accountID)
+            cb?(ok)
+        }
+
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        var inFlight = false
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak webView] t in
+            DispatchQueue.main.async {
+                guard !finished else {
+                    t.invalidate()
+                    return
+                }
+                guard let webView else {
+                    t.invalidate()
+                    finish(false)
+                    return
+                }
+                if Date() >= deadline {
+                    t.invalidate()
+                    if let fallbackJS {
+                        webView.evaluateJavaScript(fallbackJS) { fallbackRes, _ in
+                            DispatchQueue.main.async {
+                                finish((fallbackRes as? Bool) == true)
+                            }
+                        }
+                    } else {
+                        finish(false)
+                    }
+                    return
+                }
+                guard !inFlight else { return }
+                inFlight = true
+                webView.evaluateJavaScript(conditionJS) { readyRes, _ in
+                    DispatchQueue.main.async {
+                        inFlight = false
+                        guard !finished else { return }
+                        if (readyRes as? Bool) == true {
+                            t.invalidate()
+                            finish(true)
+                        }
+                    }
+                }
+            }
+        }
+        messageTimers[accountID] = timer
+        timer.fire()
+    }
+
+    // MARK: - WhatsApp Web DOM Bridge
+
+    private func waitForWhatsAppChatList(
+        accountID: UUID,
+        webView: WKWebView,
+        timeoutSeconds: Double = 25,
+        completion: @escaping @MainActor (WebProbeResult) -> Void
+    ) {
+        let probeJS = """
+        (() => {
+            const pane = document.querySelector('#pane-side');
+            if (pane) {
+                const titles = pane.querySelectorAll('span[title], [role="listitem"], [role="row"]');
+                if (titles.length > 0 || pane.innerText.trim().length > 0) {
+                    return 'ready';
+                }
+            }
+            const bodyText = document.body?.innerText || '';
+            const hasQR = Boolean(document.querySelector('canvas[aria-label*="Scan" i], [data-ref] canvas'));
+            if (hasQR || bodyText.includes('Log into WhatsApp') || bodyText.includes('Link with phone number')) {
+                return 'needs_login';
+            }
+            return 'loading';
+        })();
+        """
+        waitForChatList(accountID: accountID, webView: webView, probeJS: probeJS, timeoutSeconds: timeoutSeconds, completion: completion)
     }
 
     private func syncWhatsAppConversations(
@@ -1036,54 +1162,1439 @@ public final class WebSessionBridge {
 
     // MARK: - Telegram Web DOM Bridge
 
+    private static let jsTextHelper = """
+    const elText = (el) => ((el?.innerText || el?.textContent || '').trim());
+    """
+
+    private static let jsTelegramRowsHelper = """
+    const findTelegramRows = () => {
+        const seen = new Set();
+        const rows = [];
+        const addRow = (r) => {
+            if (!r || seen.has(r)) return;
+            seen.add(r);
+            rows.push(r);
+        };
+        for (const a of Array.from(document.querySelectorAll('a[href^="#"]'))) {
+            const href = (a.getAttribute('href') || '').trim();
+            if (/^#-?\\d+$/.test(href)) {
+                addRow(a.closest('.ListItem, [role="listitem"], li') || a);
+            }
+        }
+        for (const el of Array.from(document.querySelectorAll('.chat-list .ListItem.Chat, .chat-list .ListItem, #LeftColumn-main .ListItem.Chat, .chatlist .chatlist-chat, [data-peer-id]'))) {
+            addRow(el);
+        }
+        return rows;
+    };
+    """
+
+    private static let telegramProbeJS = """
+    (() => {
+        \(jsTextHelper)
+        \(jsTelegramRowsHelper)
+        const hasAuthForm = Boolean(document.querySelector('#auth-qr-form, #auth-phone-number-form, #auth-code-form, #auth-password-form, .auth-form'));
+        const rows = findTelegramRows();
+        const hasNonEmptyRow = rows.some(row => elText(row).length > 0);
+        if (!hasAuthForm && hasNonEmptyRow) return 'ready';
+        const hasQR = Boolean(document.querySelector('canvas.qr-canvas, .qr-container canvas, #auth-qr-form canvas'));
+        if (hasAuthForm || hasQR) return 'needs_login';
+        return 'loading';
+    })();
+    """
+
     private func syncTelegramConversations(
         webView: WKWebView,
         account: Account,
         completion: @escaping @MainActor (WebSyncResult) -> Void
     ) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            let extractJS = """
-            (() => {
-                const rows = Array.from(document.querySelectorAll('.chatlist .ListItem, .chat-list .chatlist-chat'));
-                const items = [];
-                for (const row of rows.slice(0, 40)) {
-                    const title = (row.querySelector('.fullName, .peer-title, .title')?.innerText || '').trim();
-                    if (!title) continue;
-                    const preview = (row.querySelector('.last-message, .dialog-subtitle')?.innerText || '').trim();
-                    items.push({ title, preview });
+        waitForChatList(accountID: account.id, webView: webView, probeJS: Self.telegramProbeJS, timeoutSeconds: 25) { [weak self, weak webView] probe in
+            guard let self, let webView else {
+                completion(WebSyncResult(conversations: []))
+                return
+            }
+            switch probe {
+            case .needsLogin:
+                completion(WebSyncResult(
+                    conversations: [],
+                    statusNote: "Telegram session for \(account.displayName) requires sign-in (open Settings -> globe icon)."
+                ))
+                return
+            case .timeout:
+                completion(WebSyncResult(
+                    conversations: [],
+                    statusNote: "Telegram Web is still loading for \(account.displayName). Tap Sync in a moment."
+                ))
+                return
+            case .loading, .ready:
+                break
+            }
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                self.extractTelegramConversations(webView: webView, account: account, remainingRetries: 3, completion: completion)
+            }
+        }
+    }
+
+    private func extractTelegramConversations(
+        webView: WKWebView,
+        account: Account,
+        remainingRetries: Int,
+        completion: @escaping @MainActor (WebSyncResult) -> Void
+    ) {
+        let extractJS = """
+        (() => {
+            \(Self.jsTextHelper)
+            \(Self.jsTelegramRowsHelper)
+            const rows = findTelegramRows();
+            const items = [];
+            const seen = new Set();
+            for (const row of rows) {
+                const rawHref = row.matches?.('a[href^="#"]')
+                    ? (row.getAttribute('href') || '')
+                    : (row.querySelector('a[href^="#"]')?.getAttribute('href') || '');
+                const peerFromHref = rawHref.replace(/^#/, '').trim();
+                const peerId = (row.dataset?.peerId || row.getAttribute('data-peer-id') || row.querySelector('[data-peer-id]')?.getAttribute('data-peer-id') || peerFromHref || '').trim();
+                const titleEl = row.querySelector('h3, .fullName, [class*="fullName"], [class*="title"] h3, [class*="title"], .peer-title, .dialog-title .peer-title');
+                const lines = elText(row).split('\\n').map(s => s.trim()).filter(Boolean);
+                const title = (elText(titleEl) || lines[0] || '').trim();
+                if (!title) continue;
+
+                const dedupKey = peerId || title.toLowerCase();
+                if (seen.has(dedupKey)) continue;
+                seen.add(dedupKey);
+
+                const previewEl = row.querySelector('.last-message, [class*="last-message"], .subtitle p, [class*="subtitle"], .dialog-subtitle');
+                const preview = (elText(previewEl) || lines[1] || '').trim();
+
+                let unread = 0;
+                const badge = row.querySelector('.ChatBadge, [class*="Badge"], .unread, .dialog-subtitle-badge');
+                if (badge) {
+                    const num = parseInt(elText(badge).replace(/\\D+/g, ''), 10);
+                    if (!isNaN(num)) unread = num;
                 }
-                return JSON.stringify(items);
-            })();
-            """
-            webView.evaluateJavaScript(extractJS) { result, _ in
-                DispatchQueue.main.async {
-                    guard let jsonString = result as? String,
-                          let data = jsonString.data(using: .utf8),
-                          let rawItems = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-                        completion(WebSyncResult(conversations: []))
+
+                const isGroup = peerId.startsWith('-')
+                    || Boolean(row.querySelector('[class*="group" i], [class*="channel" i], .icon-group, .icon-channel'));
+
+                items.push({ peerId, title, preview, unread, isGroup });
+                if (items.length >= 60) break;
+            }
+            return JSON.stringify(items);
+        })();
+        """
+
+        webView.evaluateJavaScript(extractJS) { [weak self, weak webView] result, error in
+            DispatchQueue.main.async {
+                if let error {
+                    webBridgeLogger.error("Telegram extractConversations JS error: \(error.localizedDescription, privacy: .public)")
+                }
+                guard let jsonString = result as? String,
+                      let data = jsonString.data(using: .utf8),
+                      let rawItems = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                    if let self, let webView, remainingRetries > 0 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            self.extractTelegramConversations(webView: webView, account: account, remainingRetries: remainingRetries - 1, completion: completion)
+                        }
                         return
                     }
-                    let now = Date()
-                    let convs: [Conversation] = rawItems.enumerated().compactMap { index, dict in
-                        guard let title = dict["title"] as? String, !title.isEmpty else { return nil }
-                        let preview = (dict["preview"] as? String) ?? ""
-                        return Conversation(
-                            accountID: account.id,
-                            providerID: .telegram,
-                            remoteID: "tg-web:\(title.lowercased())",
-                            title: title,
-                            subtitle: account.displayName,
-                            isGroup: false,
-                            participantNames: [title],
-                            lastMessageAt: now.addingTimeInterval(TimeInterval(-index * 5)),
-                            lastMessagePreview: preview
-                        )
+                    completion(WebSyncResult(conversations: [], statusNote: "Could not read Telegram chat list yet. Try Sync again."))
+                    return
+                }
+                let now = Date()
+                let convs: [Conversation] = rawItems.enumerated().compactMap { index, dict in
+                    guard let title = dict["title"] as? String, !title.isEmpty else { return nil }
+                    let peerId = (dict["peerId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let preview = (dict["preview"] as? String) ?? ""
+                    let unread = (dict["unread"] as? Int) ?? 0
+                    let isGroup = (dict["isGroup"] as? Bool) ?? false
+                    let remoteID = peerId.isEmpty ? "tg-web:\(title.lowercased())" : "tg-peer:\(peerId)"
+                    return Conversation(
+                        accountID: account.id,
+                        providerID: .telegram,
+                        remoteID: remoteID,
+                        title: title,
+                        subtitle: isGroup ? "Group · \(account.displayName)" : account.displayName,
+                        isGroup: isGroup,
+                        participantNames: [title],
+                        unreadCount: unread,
+                        lastMessageAt: now.addingTimeInterval(TimeInterval(-index * 5)),
+                        lastMessagePreview: preview
+                    )
+                }
+                if convs.isEmpty, let self, let webView, remainingRetries > 0 {
+                    webBridgeLogger.info("Telegram extracted 0 chats, retrying (\(remainingRetries) left)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        self.extractTelegramConversations(webView: webView, account: account, remainingRetries: remainingRetries - 1, completion: completion)
                     }
-                    completion(WebSyncResult(conversations: convs))
+                    return
+                }
+                webBridgeLogger.info("Telegram extracted \(convs.count) chats for \(account.displayName, privacy: .public)")
+                completion(WebSyncResult(
+                    conversations: convs,
+                    statusNote: convs.isEmpty ? "No chats found in Telegram Web yet." : nil
+                ))
+            }
+        }
+    }
+
+    private func syncTelegramMessages(
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        completion: @escaping @MainActor ([Message]) -> Void
+    ) {
+        waitForChatList(accountID: account.id, webView: webView, probeJS: Self.telegramProbeJS, timeoutSeconds: 15) { [weak self] probe in
+            guard let self, probe == .ready else {
+                completion([])
+                return
+            }
+            self.openTelegramChat(accountID: account.id, webView: webView, conversation: conversation) { opened in
+                guard opened else {
+                    completion([])
+                    return
+                }
+                self.extractTelegramMessages(webView: webView, account: account, conversation: conversation, completion: completion)
+            }
+        }
+    }
+
+    private func openTelegramChat(
+        accountID: UUID,
+        webView: WKWebView,
+        conversation: Conversation,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        let peerId = conversation.remoteID.hasPrefix("tg-peer:")
+            ? String(conversation.remoteID.dropFirst("tg-peer:".count))
+            : ""
+        let escapedPeerID = Self.jsStringLiteral(peerId)
+        let escapedTitle = Self.jsStringLiteral(conversation.title)
+
+        let clickJS = """
+        (() => {
+            \(Self.jsTextHelper)
+            \(Self.jsTelegramRowsHelper)
+            \(Self.jsFireClickHelper)
+            const peerId = \(escapedPeerID);
+            const target = \(escapedTitle).trim();
+            const normTarget = target.toLowerCase();
+
+            const rows = findTelegramRows();
+            let matchedRow = null;
+            if (peerId) {
+                matchedRow = rows.find(row => {
+                    const rowPeer = row.dataset?.peerId || row.getAttribute('data-peer-id') || row.querySelector('[data-peer-id]')?.getAttribute('data-peer-id') || '';
+                    if (rowPeer === peerId) return true;
+                    if (row.matches?.('a[href="#' + peerId + '"]')) return true;
+                    return Boolean(row.querySelector('a[href="#' + peerId + '"]'));
+                });
+            }
+            if (!matchedRow) {
+                matchedRow = rows.find(row => {
+                    const titleEl = row.querySelector('h3, .fullName, [class*="fullName"], [class*="title"] h3, [class*="title"], .peer-title, .dialog-title .peer-title');
+                    const t = elText(titleEl) || elText(row).split('\\n')[0] || '';
+                    return t === target || t.toLowerCase() === normTarget;
+                });
+            }
+            if (!matchedRow) return false;
+            const clickTarget = matchedRow.querySelector('a.ListItem-button, .ListItem-button, a[href^="#"]') || matchedRow;
+            fireClick(clickTarget);
+            return true;
+        })();
+        """
+
+        let hasMessagesJS = """
+        (() => document.querySelectorAll('[data-message-id], [id^="message-"], .messages-container .Message, #MiddleColumn .Message, .bubbles-group .bubble').length > 0)();
+        """
+        let fallbackJS = """
+        (() => Boolean(document.querySelector('#MiddleColumn .MessageList, .bubbles-inner, .messages-container, [class*="MessageList"]')))();
+        """
+
+        webView.evaluateJavaScript(clickJS) { [weak self, weak webView] result, _ in
+            DispatchQueue.main.async {
+                guard let self, let webView, (result as? Bool) == true else {
+                    completion(false)
+                    return
+                }
+                self.waitForCondition(
+                    accountID: accountID,
+                    webView: webView,
+                    conditionJS: hasMessagesJS,
+                    fallbackJS: fallbackJS,
+                    timeoutSeconds: 5.0,
+                    completion: completion
+                )
+            }
+        }
+    }
+
+    private func extractTelegramMessages(
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        completion: @escaping @MainActor ([Message]) -> Void
+    ) {
+        let extractJS = """
+        (() => {
+            \(Self.jsTextHelper)
+            \(Self.jsImageToDataURLHelper)
+            const fileExtRegex = /\\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|csv|txt|rtf|pages|numbers|key|mp3|ogg|wav|mp4|mov)\\b/i;
+
+            const extractCleanText = (root) => {
+                if (!root) return '';
+                let out = '';
+                const walk = (node) => {
+                    if (node.nodeType === Node.TEXT_NODE) {
+                        out += node.textContent || '';
+                        return;
+                    }
+                    if (node.nodeType !== Node.ELEMENT_NODE) return;
+                    if (node.matches('.MessageMeta, .time, .Reactions, .message-time')) return;
+                    if (node.tagName === 'BR') { out += '\\n'; return; }
+                    for (const child of node.childNodes) walk(child);
+                    if (node.tagName === 'DIV' || node.tagName === 'P') out += '\\n';
+                };
+                walk(root);
+                return out.replace(/\\n{3,}/g, '\\n\\n').trim();
+            };
+
+            const nodes = Array.from(document.querySelectorAll('[data-message-id], [id^="message-"], .messages-container .Message, #MiddleColumn .Message, .bubbles-group .bubble')).slice(-120);
+            const items = [];
+            const seenMsgIDs = new Set();
+            for (const node of nodes) {
+                const remoteID = (node.id || node.getAttribute('data-message-id') || node.getAttribute('data-mid') || '').trim();
+                if (remoteID && seenMsgIDs.has(remoteID)) continue;
+                if (remoteID) seenMsgIDs.add(remoteID);
+
+                const isOutgoing = node.classList.contains('own') || node.classList.contains('is-out');
+                const sender = elText(node.querySelector('.message-title-name, .sender-title, .peer-title'));
+                const textRoot = node.querySelector('.text-content, [class*="text-content"], .message');
+                let body = extractCleanText(textRoot);
+
+                const attachments = [];
+                const seenFiles = new Set();
+                for (const docEl of Array.from(node.querySelectorAll('.File, .document, .document-container'))) {
+                    const nameEl = docEl.querySelector('.file-title, .document-name, .title');
+                    const fname = elText(nameEl) || elText(docEl).split('\\n')[0] || 'Document';
+                    if (fname && !seenFiles.has(fname)) {
+                        seenFiles.add(fname);
+                        attachments.push({ kind: 'document', filename: fname, dataURL: '' });
+                    }
+                }
+                if (attachments.length === 0) {
+                    for (const el of Array.from(node.querySelectorAll('a, span, div[title]'))) {
+                        const candidate = (el.getAttribute('title') || elText(el)).trim();
+                        if (candidate && candidate.length <= 160 && !candidate.includes('\\n') && fileExtRegex.test(candidate) && !seenFiles.has(candidate)) {
+                            seenFiles.add(candidate);
+                            attachments.push({ kind: 'document', filename: candidate, dataURL: '' });
+                        }
+                    }
+                }
+                if (node.querySelector('audio, .Audio, .voice-message')) {
+                    attachments.push({ kind: 'audio', filename: 'Voice Message.ogg', dataURL: '' });
+                }
+                const hasVideo = Boolean(node.querySelector('video, .VideoPlayer'));
+                if (hasVideo) {
+                    attachments.push({ kind: 'video', filename: 'Video.mp4', dataURL: '' });
+                }
+                for (const img of Array.from(node.querySelectorAll('img.full-media, .media-inner img, .Photo img, .attachment img, img'))) {
+                    const src = img.currentSrc || img.src || '';
+                    if (!src || src.includes('emoji') || img.classList.contains('emoji')) continue;
+                    if (img.closest('.Avatar, .avatar')) continue;
+                    const rect = img.getBoundingClientRect();
+                    if (src.startsWith('blob:') || src.startsWith('data:image/') || (rect.width >= 48 && rect.height >= 40)) {
+                        attachments.push({ kind: 'image', filename: hasVideo ? 'Video Preview.jpg' : 'Photo.jpg', dataURL: imgToDataURL(img) });
+                        break;
+                    }
+                }
+
+                if (!body && attachments.length === 0) continue;
+                items.push({ remoteID, isOutgoing, sender, body, attachments });
+            }
+            return JSON.stringify(items);
+        })();
+        """
+
+        webView.evaluateJavaScript(extractJS) { [weak self] result, error in
+            DispatchQueue.main.async {
+                if let error {
+                    webBridgeLogger.error("Telegram extractMessages JS error: \(error.localizedDescription, privacy: .public)")
+                }
+                guard let self else {
+                    completion([])
+                    return
+                }
+                let messages = self.parseExtractedMessages(
+                    result: result,
+                    providerID: .telegram,
+                    idPrefix: "tg",
+                    account: account,
+                    conversation: conversation
+                )
+                completion(messages)
+            }
+        }
+    }
+
+    private func loadOlderTelegramMessages(
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        completion: @escaping @MainActor (WebMessagesResult) -> Void
+    ) {
+        let escapedTitle = Self.jsStringLiteral(conversation.title)
+        let isAlreadyOpenJS = """
+        (() => {
+            \(Self.jsTextHelper)
+            const header = document.querySelector('#MiddleColumn .MiddleHeader .fullName, #MiddleColumn .chat-info .peer-title, .chat-info .peer-title, .MiddleHeader h3');
+            if (!header) return false;
+            const target = \(escapedTitle).trim().toLowerCase();
+            return elText(header).toLowerCase().includes(target);
+        })();
+        """
+
+        let performScroll: @MainActor () -> Void = { [weak self, weak webView] in
+            guard let self, let webView else {
+                completion(WebMessagesResult(messages: []))
+                return
+            }
+            let snapshotJS = """
+            (() => {
+                \(Self.jsTextHelper)
+                const nodes = Array.from(document.querySelectorAll('[data-message-id], [id^="message-"], .messages-container .Message, #MiddleColumn .Message, .bubbles-group .bubble'));
+                const first = nodes[0];
+                const firstKey = first ? (first.id || first.getAttribute('data-message-id') || first.getAttribute('data-mid') || elText(first).slice(0, 60)) : '';
+                return JSON.stringify({ count: nodes.length, firstKey });
+            })();
+            """
+            let scrollJS = """
+            (() => {
+                \(Self.jsScrollUpHelper)
+                const scroller = document.querySelector('.MessageList, .messages-layout .Transition, .bubbles-inner, #MiddleColumn [class*="MessageList"]');
+                return scrollContainerUp(scroller);
+            })();
+            """
+
+            self.scrollAndExtractOlder(
+                webView: webView,
+                snapshotJS: snapshotJS,
+                scrollJS: scrollJS,
+                waitSeconds: 1.2,
+                extractFn: { [weak self, weak webView] done in
+                    guard let self, let webView else {
+                        done([])
+                        return
+                    }
+                    self.extractTelegramMessages(webView: webView, account: account, conversation: conversation, completion: done)
+                },
+                completion: completion
+            )
+        }
+
+        webView.evaluateJavaScript(isAlreadyOpenJS) { [weak self, weak webView] res, _ in
+            DispatchQueue.main.async {
+                guard let self, let webView else {
+                    completion(WebMessagesResult(messages: []))
+                    return
+                }
+                if (res as? Bool) == true {
+                    performScroll()
+                    return
+                }
+                self.waitForChatList(accountID: account.id, webView: webView, probeJS: Self.telegramProbeJS, timeoutSeconds: 12) { [weak self] probe in
+                    guard let self, probe == .ready else {
+                        completion(WebMessagesResult(messages: []))
+                        return
+                    }
+                    self.openTelegramChat(accountID: account.id, webView: webView, conversation: conversation) { opened in
+                        guard opened else {
+                            completion(WebMessagesResult(messages: []))
+                            return
+                        }
+                        performScroll()
+                    }
                 }
             }
         }
     }
+
+    private func sendTelegramMessage(
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        body: String,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        waitForChatList(accountID: account.id, webView: webView, probeJS: Self.telegramProbeJS, timeoutSeconds: 12) { [weak self] probe in
+            guard let self, probe == .ready else {
+                completion(false)
+                return
+            }
+            self.openTelegramChat(accountID: account.id, webView: webView, conversation: conversation) { opened in
+                guard opened else {
+                    completion(false)
+                    return
+                }
+                let escapedBody = Self.jsStringLiteral(body)
+                let sendJS = """
+                (() => {
+                    \(Self.jsInsertAndSendHelper)
+                    return insertTextAndSend(
+                        \(escapedBody),
+                        '#editable-message-text, .input-message-input[contenteditable="true"], [contenteditable="true"][aria-label*="Message" i]',
+                        'button.send, button[aria-label="Send Message"], .btn-send'
+                    );
+                })();
+                """
+                webView.evaluateJavaScript(sendJS) { result, _ in
+                    DispatchQueue.main.async {
+                        completion((result as? Bool) == true)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Generic Multi-Provider Web DOM Bridge (Facebook, LinkedIn, Teams, Zoom, Google Chat)
+
+    private struct WebProviderDOMSpec {
+        let providerID: ProviderID
+        let displayName: String
+        let remoteIDPrefix: String
+        let probeJS: String
+        let extractConversationsJS: String
+        let hasMessagesJS: String
+        let extractMessagesJS: String
+        let scrollOlderJS: String
+        let openChatJS: (_ remoteID: String, _ title: String) -> String
+        let sendMessageJS: (_ body: String) -> String
+    }
+
+    private func syncGenericWebConversations(
+        spec: WebProviderDOMSpec,
+        webView: WKWebView,
+        account: Account,
+        completion: @escaping @MainActor (WebSyncResult) -> Void
+    ) {
+        waitForChatList(accountID: account.id, webView: webView, probeJS: spec.probeJS, timeoutSeconds: 25) { [weak self, weak webView] probe in
+            guard let self, let webView else {
+                completion(WebSyncResult(conversations: []))
+                return
+            }
+            switch probe {
+            case .needsLogin:
+                completion(WebSyncResult(
+                    conversations: [],
+                    statusNote: "\(spec.displayName) session for \(account.displayName) requires sign-in (open Settings -> globe icon)."
+                ))
+                return
+            case .timeout:
+                completion(WebSyncResult(
+                    conversations: [],
+                    statusNote: "\(spec.displayName) Web is still loading for \(account.displayName). Tap Sync in a moment."
+                ))
+                return
+            case .loading, .ready:
+                break
+            }
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                self.extractGenericWebConversations(spec: spec, webView: webView, account: account, remainingRetries: 3, completion: completion)
+            }
+        }
+    }
+
+    private func extractGenericWebConversations(
+        spec: WebProviderDOMSpec,
+        webView: WKWebView,
+        account: Account,
+        remainingRetries: Int,
+        completion: @escaping @MainActor (WebSyncResult) -> Void
+    ) {
+        webView.evaluateJavaScript(spec.extractConversationsJS) { [weak self, weak webView] result, error in
+            DispatchQueue.main.async {
+                if let error {
+                    webBridgeLogger.error("\(spec.displayName, privacy: .public) extractConversations JS error: \(error.localizedDescription, privacy: .public)")
+                }
+                guard let jsonString = result as? String,
+                      let data = jsonString.data(using: .utf8),
+                      let rawItems = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                    if let self, let webView, remainingRetries > 0 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            self.extractGenericWebConversations(spec: spec, webView: webView, account: account, remainingRetries: remainingRetries - 1, completion: completion)
+                        }
+                        return
+                    }
+                    completion(WebSyncResult(
+                        conversations: [],
+                        statusNote: "Could not read \(spec.displayName) chat list yet. Try Sync again."
+                    ))
+                    return
+                }
+                let now = Date()
+                let convs: [Conversation] = rawItems.enumerated().compactMap { index, dict in
+                    guard let title = (dict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !title.isEmpty else { return nil }
+                    let rawID = (dict["id"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let preview = (dict["preview"] as? String) ?? ""
+                    let unread = (dict["unread"] as? Int) ?? 0
+                    let isGroup = (dict["isGroup"] as? Bool) ?? false
+                    let remoteID = rawID.isEmpty
+                        ? "\(spec.remoteIDPrefix):\(title.lowercased())"
+                        : "\(spec.remoteIDPrefix):\(rawID)"
+                    return Conversation(
+                        accountID: account.id,
+                        providerID: spec.providerID,
+                        remoteID: remoteID,
+                        title: title,
+                        subtitle: isGroup ? "Group · \(account.displayName)" : account.displayName,
+                        isGroup: isGroup,
+                        participantNames: [title],
+                        unreadCount: unread,
+                        lastMessageAt: now.addingTimeInterval(TimeInterval(-index * 5)),
+                        lastMessagePreview: preview
+                    )
+                }
+                if convs.isEmpty, let self, let webView, remainingRetries > 0 {
+                    webBridgeLogger.info("\(spec.displayName, privacy: .public) extracted 0 chats, retrying (\(remainingRetries) left)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        self.extractGenericWebConversations(spec: spec, webView: webView, account: account, remainingRetries: remainingRetries - 1, completion: completion)
+                    }
+                    return
+                }
+                webBridgeLogger.info("\(spec.displayName, privacy: .public) extracted \(convs.count) chats for \(account.displayName, privacy: .public)")
+                completion(WebSyncResult(
+                    conversations: convs,
+                    statusNote: convs.isEmpty ? "No chats found in \(spec.displayName) yet." : nil
+                ))
+            }
+        }
+    }
+
+    private func syncGenericWebMessages(
+        spec: WebProviderDOMSpec,
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        completion: @escaping @MainActor ([Message]) -> Void
+    ) {
+        waitForChatList(accountID: account.id, webView: webView, probeJS: spec.probeJS, timeoutSeconds: 15) { [weak self] probe in
+            guard let self, probe == .ready else {
+                completion([])
+                return
+            }
+            self.openGenericWebChat(spec: spec, accountID: account.id, webView: webView, conversation: conversation) { opened in
+                guard opened else {
+                    completion([])
+                    return
+                }
+                self.extractGenericWebMessages(spec: spec, webView: webView, account: account, conversation: conversation, completion: completion)
+            }
+        }
+    }
+
+    private func openGenericWebChat(
+        spec: WebProviderDOMSpec,
+        accountID: UUID,
+        webView: WKWebView,
+        conversation: Conversation,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        let prefix = "\(spec.remoteIDPrefix):"
+        let rawID = conversation.remoteID.hasPrefix(prefix)
+            ? String(conversation.remoteID.dropFirst(prefix.count))
+            : ""
+        let clickJS = spec.openChatJS(rawID, conversation.title)
+
+        webView.evaluateJavaScript(clickJS) { [weak self, weak webView] result, _ in
+            DispatchQueue.main.async {
+                guard let self, let webView, (result as? Bool) == true else {
+                    completion(false)
+                    return
+                }
+                self.waitForCondition(
+                    accountID: accountID,
+                    webView: webView,
+                    conditionJS: spec.hasMessagesJS,
+                    fallbackJS: nil,
+                    timeoutSeconds: 5.0,
+                    completion: completion
+                )
+            }
+        }
+    }
+
+    private func extractGenericWebMessages(
+        spec: WebProviderDOMSpec,
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        completion: @escaping @MainActor ([Message]) -> Void
+    ) {
+        webView.evaluateJavaScript(spec.extractMessagesJS) { [weak self] result, _ in
+            DispatchQueue.main.async {
+                guard let self else {
+                    completion([])
+                    return
+                }
+                let messages = self.parseExtractedMessages(
+                    result: result,
+                    providerID: spec.providerID,
+                    idPrefix: spec.remoteIDPrefix,
+                    account: account,
+                    conversation: conversation
+                )
+                completion(messages)
+            }
+        }
+    }
+
+    private func loadOlderGenericWebMessages(
+        spec: WebProviderDOMSpec,
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        completion: @escaping @MainActor (WebMessagesResult) -> Void
+    ) {
+        let snapshotJS = """
+        (() => {
+            const items = Array.from(document.querySelectorAll('[role="main"] [role="row"], .msg-s-event-listitem, [data-tid="chat-pane-item"], [data-tid*="message-pane-list-item"], [data-message-id], [class*="message-item"]'));
+            const first = items[0];
+            const firstKey = first ? (first.id || first.getAttribute('data-message-id') || first.getAttribute('data-testid') || (first.innerText || '').slice(0, 60)) : '';
+            return JSON.stringify({ count: items.length, firstKey });
+        })();
+        """
+
+        let performScroll: @MainActor () -> Void = { [weak self, weak webView] in
+            guard let self, let webView else {
+                completion(WebMessagesResult(messages: []))
+                return
+            }
+            self.scrollAndExtractOlder(
+                webView: webView,
+                snapshotJS: snapshotJS,
+                scrollJS: spec.scrollOlderJS,
+                waitSeconds: 1.2,
+                extractFn: { [weak self, weak webView] done in
+                    guard let self, let webView else {
+                        done([])
+                        return
+                    }
+                    self.extractGenericWebMessages(spec: spec, webView: webView, account: account, conversation: conversation, completion: done)
+                },
+                completion: completion
+            )
+        }
+
+        waitForChatList(accountID: account.id, webView: webView, probeJS: spec.probeJS, timeoutSeconds: 12) { [weak self] probe in
+            guard let self, probe == .ready else {
+                completion(WebMessagesResult(messages: []))
+                return
+            }
+            self.openGenericWebChat(spec: spec, accountID: account.id, webView: webView, conversation: conversation) { opened in
+                guard opened else {
+                    completion(WebMessagesResult(messages: []))
+                    return
+                }
+                performScroll()
+            }
+        }
+    }
+
+    private func sendGenericWebMessage(
+        spec: WebProviderDOMSpec,
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        body: String,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        waitForChatList(accountID: account.id, webView: webView, probeJS: spec.probeJS, timeoutSeconds: 12) { [weak self] probe in
+            guard let self, probe == .ready else {
+                completion(false)
+                return
+            }
+            self.openGenericWebChat(spec: spec, accountID: account.id, webView: webView, conversation: conversation) { opened in
+                guard opened else {
+                    completion(false)
+                    return
+                }
+                webView.evaluateJavaScript(spec.sendMessageJS(body)) { result, _ in
+                    DispatchQueue.main.async {
+                        completion((result as? Bool) == true)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Shared Message Parsing & Scroll Helpers
+
+    private func scrollAndExtractOlder(
+        webView: WKWebView,
+        snapshotJS: String,
+        scrollJS: String,
+        waitSeconds: Double,
+        extractFn: @escaping @MainActor (@escaping @MainActor ([Message]) -> Void) -> Void,
+        completion: @escaping @MainActor (WebMessagesResult) -> Void
+    ) {
+        webView.evaluateJavaScript(snapshotJS) { [weak webView] beforeRes, _ in
+            DispatchQueue.main.async {
+                guard let webView else {
+                    completion(WebMessagesResult(messages: []))
+                    return
+                }
+                let (beforeCount, beforeKey) = Self.parseSnapshot(beforeRes)
+                webView.evaluateJavaScript(scrollJS) { _, _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + waitSeconds) {
+                        webView.evaluateJavaScript(snapshotJS) { afterRes, _ in
+                            DispatchQueue.main.async {
+                                let (afterCount, afterKey) = Self.parseSnapshot(afterRes)
+                                extractFn { messages in
+                                    let loadedMore = afterCount > beforeCount || (!afterKey.isEmpty && afterKey != beforeKey)
+                                    let reachedEnd = !loadedMore
+                                    let note = reachedEnd ? "Beginning of synced history on this device." : nil
+                                    completion(WebMessagesResult(messages: messages, reachedBeginning: reachedEnd, note: note))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func parseSnapshot(_ result: Any?) -> (count: Int, firstKey: String) {
+        guard let str = result as? String,
+              let data = str.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (0, "")
+        }
+        return ((dict["count"] as? Int) ?? 0, (dict["firstKey"] as? String) ?? "")
+    }
+
+    private func parseExtractedMessages(
+        result: Any?,
+        providerID: ProviderID,
+        idPrefix: String,
+        account: Account,
+        conversation: Conversation
+    ) -> [Message] {
+        guard let jsonString = result as? String,
+              let data = jsonString.data(using: .utf8),
+              let rawItems = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+
+        let now = Date()
+        let baseStart = now.addingTimeInterval(TimeInterval(-max(rawItems.count, 1) * 2))
+
+        return rawItems.enumerated().compactMap { offset, dict in
+            let body = ((dict["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let isOutgoing = (dict["isOutgoing"] as? Bool) ?? false
+            let rawID = ((dict["remoteID"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawSender = ((dict["sender"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawAtts = (dict["attachments"] as? [[String: Any]]) ?? []
+
+            let remoteID = rawID.isEmpty
+                ? "\(idPrefix)-msg-\(conversation.remoteID)-\(offset)-\(body.hashValue)"
+                : "\(idPrefix)-\(rawID)"
+
+            let attachments = parseAttachments(rawAtts, messageRemoteID: remoteID)
+            guard !body.isEmpty || !attachments.isEmpty else { return nil }
+
+            let senderName = isOutgoing
+                ? "You"
+                : (rawSender.isEmpty ? conversation.title : rawSender)
+
+            return Message(
+                conversationID: conversation.id,
+                accountID: account.id,
+                providerID: providerID,
+                remoteID: remoteID,
+                senderID: senderName,
+                senderName: senderName,
+                body: body,
+                timestamp: baseStart.addingTimeInterval(TimeInterval(offset * 2)),
+                isOutgoing: isOutgoing,
+                attachments: attachments
+            )
+        }
+    }
+
+    private func parseAttachments(_ rawAtts: [[String: Any]], messageRemoteID: String) -> [MessageAttachment] {
+        rawAtts.enumerated().map { attIdx, attDict in
+            let kind = (attDict["kind"] as? String) ?? "document"
+            let filename = (attDict["filename"] as? String) ?? "Attachment"
+            let dataURL = (attDict["dataURL"] as? String) ?? ""
+
+            var localPath: String? = nil
+            var byteSize: Int64 = 0
+            if !dataURL.isEmpty, let imgData = Self.decodeDataURL(dataURL) {
+                byteSize = Int64(imgData.count)
+                let safeID = "\(messageRemoteID)-\(attIdx)".replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
+                localPath = Self.saveAttachmentData(imgData, fileName: "\(safeID).jpg")
+            }
+
+            let mimeType = Self.mimeType(forKind: kind, filename: filename)
+            return MessageAttachment(
+                filename: filename,
+                mimeType: mimeType,
+                byteSize: byteSize,
+                localPath: localPath
+            )
+        }
+    }
+
+    // MARK: - Provider DOM Specs
+
+    private static func domSpec(for providerID: ProviderID) -> WebProviderDOMSpec? {
+        switch providerID {
+        case .facebook: return facebookSpec
+        case .linkedin: return linkedinSpec
+        case .teams: return teamsSpec
+        case .zoom: return zoomSpec
+        case .googleChat: return googleChatSpec
+        default: return nil
+        }
+    }
+
+    private static let jsFireClickHelper = """
+    const fireClick = (el) => {
+        if (!el) return;
+        el.scrollIntoView({ block: 'center' });
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0, buttons: 1 };
+        try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
+        el.dispatchEvent(new MouseEvent('mousedown', opts));
+        try { el.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 })); } catch (e) {}
+        el.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
+        el.dispatchEvent(new MouseEvent('click', { ...opts, buttons: 0 }));
+    };
+    """
+
+    private static let jsImageToDataURLHelper = """
+    const imgToDataURL = (img) => {
+        try {
+            const src = img.currentSrc || img.src || '';
+            if (src.startsWith('data:image/') && src.length < 400000) return src;
+            const rect = img.getBoundingClientRect();
+            const w = img.naturalWidth || Math.round(rect.width) || 0;
+            const h = img.naturalHeight || Math.round(rect.height) || 0;
+            if (w < 16 || h < 16) return '';
+            const maxDim = 640;
+            const scale = Math.min(1, maxDim / Math.max(w, h));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(w * scale));
+            canvas.height = Math.max(1, Math.round(h * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return '';
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            return canvas.toDataURL('image/jpeg', 0.82);
+        } catch (e) {
+            return '';
+        }
+    };
+    """
+
+    private static let jsScrollUpHelper = """
+    const scrollContainerUp = (preferred) => {
+        let scroller = preferred;
+        if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 20) {
+            const candidates = Array.from(document.querySelectorAll('div, main, section, ul')).filter(el => {
+                const st = window.getComputedStyle(el);
+                return (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 20 && el.clientHeight > 120;
+            });
+            candidates.sort((a, b) => b.scrollHeight - a.scrollHeight);
+            scroller = candidates[0];
+        }
+        if (!scroller) return false;
+        scroller.scrollTop = Math.min(200, Math.floor(scroller.scrollHeight * 0.25));
+        setTimeout(() => {
+            scroller.scrollTop = 0;
+            scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+            try { scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -1200, bubbles: true, cancelable: true })); } catch (e) {}
+        }, 100);
+        return true;
+    };
+    """
+
+    private static let jsInsertAndSendHelper = """
+    const insertTextAndSend = (body, inputSelector, sendSelector) => {
+        const box = document.querySelector(inputSelector);
+        if (!box) return false;
+        box.focus();
+        if (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT') {
+            box.value = body;
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+            box.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+            document.execCommand('selectAll', false, null);
+            document.execCommand('insertText', false, body);
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        setTimeout(() => {
+            const btn = document.querySelector(sendSelector);
+            if (btn && !btn.disabled) {
+                btn.click();
+            } else {
+                box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+            }
+        }, 120);
+        return true;
+    };
+    """
+
+    private static func makeGenericOpenChatJS(rowSelector: String, idExpr: String, titleExpr: String, remoteID: String, title: String) -> String {
+        let escapedID = jsStringLiteral(remoteID)
+        let escapedTitle = jsStringLiteral(title)
+        return """
+        (() => {
+            \(jsTextHelper)
+            \(jsFireClickHelper)
+            const targetId = \(escapedID);
+            const targetTitle = \(escapedTitle).trim();
+            const normTitle = targetTitle.toLowerCase();
+            const rows = Array.from(document.querySelectorAll(\(jsStringLiteral(rowSelector))));
+            let matched = null;
+            if (targetId) {
+                matched = rows.find(row => {
+                    const id = String((\(idExpr)) || '').trim();
+                    return id === targetId || id.includes(targetId);
+                });
+            }
+            if (!matched) {
+                matched = rows.find(row => {
+                    const t = String((\(titleExpr)) || '').trim();
+                    return t === targetTitle || t.toLowerCase() === normTitle || t.toLowerCase().includes(normTitle);
+                });
+            }
+            if (!matched) return false;
+            fireClick(matched);
+            return true;
+        })();
+        """
+    }
+
+    private static func makeGenericExtractMessagesJS(rowSelector: String, senderSelector: String, bodySelector: String, outgoingCheck: String = "false") -> String {
+        return """
+        (() => {
+            \(jsTextHelper)
+            \(jsImageToDataURLHelper)
+            const fileExtRegex = /\\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|csv|txt|rtf|pages|numbers|key|mp3|ogg|wav|mp4|mov)\\b/i;
+            const nodes = Array.from(document.querySelectorAll(\(jsStringLiteral(rowSelector)))).slice(-100);
+            const items = [];
+            for (const node of nodes) {
+                const remoteID = (node.id || node.getAttribute('data-message-id') || node.getAttribute('data-testid') || '').trim();
+                const isOutgoing = Boolean(\(outgoingCheck));
+                const sender = elText(node.querySelector(\(jsStringLiteral(senderSelector))));
+                const bodyEl = node.querySelector(\(jsStringLiteral(bodySelector)));
+                let body = elText(bodyEl);
+                if (!body && !bodyEl) {
+                    const lines = elText(node).split('\\n').map(s => s.trim()).filter(Boolean);
+                    body = lines.join('\\n').trim();
+                }
+
+                const attachments = [];
+                const seenFiles = new Set();
+                for (const el of Array.from(node.querySelectorAll('a[download], a[href], span, div[title]'))) {
+                    const candidate = (el.getAttribute('download') || el.getAttribute('title') || elText(el)).trim();
+                    if (candidate && candidate.length <= 160 && !candidate.includes('\\n') && fileExtRegex.test(candidate) && !seenFiles.has(candidate)) {
+                        seenFiles.add(candidate);
+                        attachments.push({ kind: 'document', filename: candidate, dataURL: '' });
+                    }
+                }
+                if (node.querySelector('audio')) attachments.push({ kind: 'audio', filename: 'Voice Message.ogg', dataURL: '' });
+                const hasVideo = Boolean(node.querySelector('video'));
+                if (hasVideo) attachments.push({ kind: 'video', filename: 'Video.mp4', dataURL: '' });
+                for (const img of Array.from(node.querySelectorAll('img'))) {
+                    const src = img.currentSrc || img.src || '';
+                    if (!src || src.includes('emoji')) continue;
+                    const rect = img.getBoundingClientRect();
+                    if (src.startsWith('blob:') || src.startsWith('data:image/') || (rect.width >= 60 && rect.height >= 40)) {
+                        attachments.push({ kind: 'image', filename: hasVideo ? 'Video Preview.jpg' : 'Photo.jpg', dataURL: imgToDataURL(img) });
+                        break;
+                    }
+                }
+                if (!body && attachments.length === 0) continue;
+                items.push({ remoteID, isOutgoing, sender, body, attachments });
+            }
+            return JSON.stringify(items);
+        })();
+        """
+    }
+
+    private static let facebookSpec = WebProviderDOMSpec(
+        providerID: .facebook,
+        displayName: "Facebook Messenger",
+        remoteIDPrefix: "fb",
+        probeJS: """
+        (() => {
+            \(jsTextHelper)
+            if (document.querySelector('input[name="email"], input[name="pass"], [data-testid="royal_login_button"]') || window.location.pathname.includes('login')) {
+                return 'needs_login';
+            }
+            const rows = Array.from(document.querySelectorAll('a[href*="/t/"], [role="grid"] [role="row"]'));
+            if (rows.some(r => elText(r).length > 0)) {
+                return 'ready';
+            }
+            return 'loading';
+        })();
+        """,
+        extractConversationsJS: """
+        (() => {
+            \(jsTextHelper)
+            const rows = Array.from(document.querySelectorAll('a[href*="/t/"], [role="grid"] [role="row"]'));
+            const items = [];
+            const seen = new Set();
+            for (const row of rows) {
+                const anchor = row.matches('a[href*="/t/"]') ? row : row.querySelector('a[href*="/t/"]');
+                const href = anchor?.getAttribute('href') || '';
+                const m = href.match(/\\/t\\/([^/?#]+)/);
+                const id = m ? m[1] : '';
+                const lines = elText(row).split('\\n').map(s => s.trim()).filter(Boolean);
+                const title = (elText(row.querySelector('span[dir="auto"]')) || lines[0] || '').trim();
+                if (!title) continue;
+                const key = id || title.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const preview = lines.slice(1).find(l => !/^\\d+[smhdw]$|^\\d{1,2}:\\d{2}/.test(l)) || '';
+                const unread = row.querySelector('[aria-label*="unread" i]') ? 1 : 0;
+                items.push({ id, title, preview, unread, isGroup: false });
+                if (items.length >= 50) break;
+            }
+            return JSON.stringify(items);
+        })();
+        """,
+        hasMessagesJS: "Boolean(document.querySelector('[role=\"main\"] [role=\"row\"], [role=\"main\"] [data-scope=\"messages_table\"] [dir=\"auto\"]'))",
+        extractMessagesJS: makeGenericExtractMessagesJS(
+            rowSelector: "[role=\"main\"] [role=\"row\"], [role=\"main\"] [data-testid=\"message-container\"]",
+            senderSelector: "h4, h5, [data-scope=\"messages_table\"] span[dir=\"auto\"]:first-child",
+            bodySelector: "[dir=\"auto\"]",
+            outgoingCheck: "Boolean(node.querySelector('[aria-label*=\"You sent\" i], [class*=\"outgoing\" i]'))"
+        ),
+        scrollOlderJS: """
+        (() => {
+            \(jsScrollUpHelper)
+            return scrollContainerUp(document.querySelector('[role="main"] [role="grid"], [role="main"]'));
+        })();
+        """,
+        openChatJS: { remoteID, title in
+            makeGenericOpenChatJS(
+                rowSelector: "a[href*=\"/t/\"], [role=\"grid\"] [role=\"row\"]",
+                idExpr: "(row.matches('a[href*=\"/t/\"]') ? row.getAttribute('href') : row.querySelector('a[href*=\"/t/\"]')?.getAttribute('href')) || ''",
+                titleExpr: "elText(row.querySelector('span[dir=\"auto\"]')) || elText(row).split('\\n')[0] || ''",
+                remoteID: remoteID,
+                title: title
+            )
+        },
+        sendMessageJS: { body in
+            let escaped = jsStringLiteral(body)
+            return """
+            (() => {
+                \(jsInsertAndSendHelper)
+                return insertTextAndSend(\(escaped), '[role="main"] [contenteditable="true"], [aria-label="Message"][contenteditable="true"]', '[aria-label*="Press Enter to send" i], [aria-label="Send"]');
+            })();
+            """
+        }
+    )
+
+    private static let linkedinSpec = WebProviderDOMSpec(
+        providerID: .linkedin,
+        displayName: "LinkedIn Messaging",
+        remoteIDPrefix: "li",
+        probeJS: """
+        (() => {
+            \(jsTextHelper)
+            const path = (window.location.pathname || '').toLowerCase();
+            if (document.querySelector('input#username, input#password, form.login__form') || path.includes('/login') || path.includes('/checkpoint')) {
+                return 'needs_login';
+            }
+            const rows = Array.from(document.querySelectorAll('.msg-conversation-listitem, .msg-conversations-container__conversations-list > li'));
+            if (rows.some(r => elText(r).length > 0)) {
+                return 'ready';
+            }
+            return 'loading';
+        })();
+        """,
+        extractConversationsJS: """
+        (() => {
+            \(jsTextHelper)
+            const rows = Array.from(document.querySelectorAll('.msg-conversation-listitem, .msg-conversations-container__conversations-list > li'));
+            const items = [];
+            const seen = new Set();
+            for (const row of rows) {
+                const href = row.querySelector('a[href*="/messaging/thread/"]')?.getAttribute('href') || '';
+                const id = (row.getAttribute('data-control-id') || href.replace(/^.*\\/thread\\//, '').replace(/\\/?$/, '') || '').trim();
+                const title = (elText(row.querySelector('.msg-conversation-listitem__participant-names')) || elText(row).split('\\n')[0] || '').trim();
+                if (!title) continue;
+                const key = id || title.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const preview = elText(row.querySelector('.msg-conversation-listitem__message-snippet'));
+                let unread = 0;
+                const badge = row.querySelector('.notification-badge__count');
+                if (badge) {
+                    const n = parseInt(elText(badge).replace(/\\D+/g, ''), 10);
+                    if (!isNaN(n)) unread = n;
+                }
+                items.push({ id, title, preview, unread, isGroup: false });
+                if (items.length >= 50) break;
+            }
+            return JSON.stringify(items);
+        })();
+        """,
+        hasMessagesJS: "Boolean(document.querySelector('.msg-s-message-list, .msg-s-event-listitem'))",
+        extractMessagesJS: makeGenericExtractMessagesJS(
+            rowSelector: ".msg-s-event-listitem",
+            senderSelector: ".msg-s-message-group__name",
+            bodySelector: ".msg-s-event-listitem__body"
+        ),
+        scrollOlderJS: """
+        (() => {
+            \(jsScrollUpHelper)
+            return scrollContainerUp(document.querySelector('.msg-s-message-list__list, .msg-s-message-list'));
+        })();
+        """,
+        openChatJS: { remoteID, title in
+            makeGenericOpenChatJS(
+                rowSelector: ".msg-conversation-listitem, .msg-conversations-container__conversations-list > li",
+                idExpr: "row.getAttribute('data-control-id') || row.querySelector('a[href*=\"/messaging/thread/\"]')?.getAttribute('href') || ''",
+                titleExpr: "elText(row.querySelector('.msg-conversation-listitem__participant-names')) || elText(row).split('\\n')[0] || ''",
+                remoteID: remoteID,
+                title: title
+            )
+        },
+        sendMessageJS: { body in
+            let escaped = jsStringLiteral(body)
+            return """
+            (() => {
+                \(jsInsertAndSendHelper)
+                return insertTextAndSend(\(escaped), '.msg-form__contenteditable[contenteditable="true"]', 'button.msg-form__send-button');
+            })();
+            """
+        }
+    )
+
+    private static let teamsSpec = WebProviderDOMSpec(
+        providerID: .teams,
+        displayName: "Microsoft Teams",
+        remoteIDPrefix: "teams",
+        probeJS: """
+        (() => {
+            \(jsTextHelper)
+            const host = (window.location.hostname || '').toLowerCase();
+            if (host.includes('login.microsoftonline.com') || host.includes('login.live.com') || document.querySelector('input[type="email"], input[type="password"]')) {
+                return 'needs_login';
+            }
+            const rows = Array.from(document.querySelectorAll('[data-tid*="chat-list-item"], [role="treeitem"], [data-tid="chat-list"] [role="listitem"]'));
+            if (rows.some(r => elText(r).length > 0)) {
+                return 'ready';
+            }
+            return 'loading';
+        })();
+        """,
+        extractConversationsJS: """
+        (() => {
+            \(jsTextHelper)
+            const rows = Array.from(document.querySelectorAll('[data-tid*="chat-list-item"], [role="treeitem"], [data-tid="chat-list"] [role="listitem"]'));
+            const items = [];
+            const seen = new Set();
+            for (const row of rows) {
+                const id = (row.getAttribute('data-tid') || row.id || '').trim();
+                const lines = elText(row).split('\\n').map(s => s.trim()).filter(Boolean);
+                const title = (elText(row.querySelector('[data-tid*="title"]')) || lines[0] || '').trim();
+                if (!title) continue;
+                const key = (id && id !== 'chat-list-item') ? id : title.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const preview = (elText(row.querySelector('[data-tid*="preview"]')) || lines[1] || '').trim();
+                const aria = (row.getAttribute('aria-label') || '').toLowerCase();
+                const isGroup = aria.includes('group') || aria.includes('meeting') || aria.includes('channel');
+                const unread = aria.includes('unread') ? 1 : 0;
+                items.push({ id: key, title, preview, unread, isGroup });
+                if (items.length >= 50) break;
+            }
+            return JSON.stringify(items);
+        })();
+        """,
+        hasMessagesJS: "Boolean(document.querySelector('[data-tid*=\"messageBodyContent\"], [data-tid=\"chat-pane-list\"], [data-tid=\"message-pane-list-runway\"]'))",
+        extractMessagesJS: makeGenericExtractMessagesJS(
+            rowSelector: "[data-tid=\"chat-pane-item\"], [data-tid*=\"message-pane-list-item\"], [role=\"listitem\"][data-tid*=\"message\"]",
+            senderSelector: "[data-tid*=\"message-author-name\"]",
+            bodySelector: "[data-tid*=\"messageBodyContent\"]",
+            outgoingCheck: "Boolean(node.querySelector('[data-tid*=\"self\"]') || (node.getAttribute('data-tid') || '').includes('self'))"
+        ),
+        scrollOlderJS: """
+        (() => {
+            \(jsScrollUpHelper)
+            return scrollContainerUp(document.querySelector('[data-tid="message-pane-list-runway"], [data-tid="chat-pane-list"]'));
+        })();
+        """,
+        openChatJS: { remoteID, title in
+            makeGenericOpenChatJS(
+                rowSelector: "[data-tid*=\"chat-list-item\"], [role=\"treeitem\"], [data-tid=\"chat-list\"] [role=\"listitem\"]",
+                idExpr: "row.getAttribute('data-tid') || row.id || ''",
+                titleExpr: "elText(row.querySelector('[data-tid*=\"title\"]')) || elText(row).split('\\n')[0] || ''",
+                remoteID: remoteID,
+                title: title
+            )
+        },
+        sendMessageJS: { body in
+            let escaped = jsStringLiteral(body)
+            return """
+            (() => {
+                \(jsInsertAndSendHelper)
+                return insertTextAndSend(\(escaped), '[data-tid="ckeditor"][contenteditable="true"], [role="textbox"][contenteditable="true"]', 'button[data-tid="send-message-button"], button[name="send"]');
+            })();
+            """
+        }
+    )
+
+    private static let zoomSpec = WebProviderDOMSpec(
+        providerID: .zoom,
+        displayName: "Zoom Team Chat",
+        remoteIDPrefix: "zoom",
+        probeJS: """
+        (() => {
+            \(jsTextHelper)
+            const path = (window.location.pathname || '').toLowerCase();
+            if (path.includes('signin') || path.includes('login') || document.querySelector('input[type="email"], input[type="password"]')) {
+                return 'needs_login';
+            }
+            const rows = Array.from(document.querySelectorAll('.chat-list-item, [class*="chat-item"], [role="treeitem"], [data-testid*="chat-list"] [role="listitem"], [data-testid*="chat"]'));
+            if (rows.some(r => elText(r).length > 0)) {
+                return 'ready';
+            }
+            return 'loading';
+        })();
+        """,
+        extractConversationsJS: """
+        (() => {
+            \(jsTextHelper)
+            const rows = Array.from(document.querySelectorAll('.chat-list-item, [class*="chat-item"], [role="treeitem"], [data-testid*="chat-list"] [role="listitem"]'));
+            const items = [];
+            const seen = new Set();
+            for (const row of rows) {
+                const id = (row.getAttribute('data-testid') || row.id || '').trim();
+                const lines = elText(row).split('\\n').map(s => s.trim()).filter(Boolean);
+                const title = (elText(row.querySelector('[class*="name" i], [class*="title" i]')) || lines[0] || '').trim();
+                if (!title) continue;
+                const key = id || title.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const preview = lines[1] || '';
+                items.push({ id, title, preview, unread: 0, isGroup: false });
+                if (items.length >= 50) break;
+            }
+            return JSON.stringify(items);
+        })();
+        """,
+        hasMessagesJS: "Boolean(document.querySelector('[class*=\"message-list\"], [class*=\"message-item\"], [data-testid*=\"message\"]'))",
+        extractMessagesJS: makeGenericExtractMessagesJS(
+            rowSelector: "[class*=\"message-item\"], [data-testid*=\"message-item\"], [role=\"listitem\"][class*=\"msg\"]",
+            senderSelector: "[class*=\"sender\" i], [class*=\"author\" i], [class*=\"name\" i]",
+            bodySelector: "[class*=\"message-content\" i], [class*=\"text\" i]"
+        ),
+        scrollOlderJS: """
+        (() => {
+            \(jsScrollUpHelper)
+            return scrollContainerUp(document.querySelector('[class*="message-list"]'));
+        })();
+        """,
+        openChatJS: { remoteID, title in
+            makeGenericOpenChatJS(
+                rowSelector: ".chat-list-item, [class*=\"chat-item\"], [role=\"treeitem\"], [data-testid*=\"chat-list\"] [role=\"listitem\"]",
+                idExpr: "row.getAttribute('data-testid') || row.id || ''",
+                titleExpr: "elText(row.querySelector('[class*=\"name\" i], [class*=\"title\" i]')) || elText(row).split('\\n')[0] || ''",
+                remoteID: remoteID,
+                title: title
+            )
+        },
+        sendMessageJS: { body in
+            let escaped = jsStringLiteral(body)
+            return """
+            (() => {
+                \(jsInsertAndSendHelper)
+                return insertTextAndSend(\(escaped), '[contenteditable="true"], textarea[class*="chat" i]', 'button[aria-label*="Send" i]');
+            })();
+            """
+        }
+    )
+
+    private static let googleChatSpec = WebProviderDOMSpec(
+        providerID: .googleChat,
+        displayName: "Google Chat",
+        remoteIDPrefix: "gchat",
+        probeJS: """
+        (() => {
+            \(jsTextHelper)
+            const host = (window.location.hostname || '').toLowerCase();
+            if (host.includes('accounts.google.com') || document.querySelector('input[type="email"], input[type="password"]')) {
+                return 'needs_login';
+            }
+            const rows = Array.from(document.querySelectorAll('[data-group-id], [role="treeitem"], [aria-label*="Direct messages" i] [role="listitem"], [aria-label*="Spaces" i] [role="listitem"]'));
+            if (rows.some(r => elText(r).length > 0)) {
+                return 'ready';
+            }
+            return 'loading';
+        })();
+        """,
+        extractConversationsJS: """
+        (() => {
+            \(jsTextHelper)
+            const rows = Array.from(document.querySelectorAll('[data-group-id], [aria-label*="Direct messages" i] [role="listitem"], [aria-label*="Spaces" i] [role="listitem"], [role="treeitem"]'));
+            const items = [];
+            const seen = new Set();
+            for (const row of rows) {
+                const id = (row.getAttribute('data-group-id') || '').trim();
+                const lines = elText(row).split('\\n').map(s => s.trim()).filter(Boolean);
+                const title = (lines[0] || row.getAttribute('aria-label') || '').trim();
+                if (!title) continue;
+                const key = id || title.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const preview = lines[1] || '';
+                const isGroup = id.startsWith('space/') || Boolean(row.closest('[aria-label*="Spaces" i]'));
+                items.push({ id, title, preview, unread: 0, isGroup });
+                if (items.length >= 50) break;
+            }
+            return JSON.stringify(items);
+        })();
+        """,
+        hasMessagesJS: "Boolean(document.querySelector('[data-message-id], [role=\"list\"] [role=\"listitem\"]'))",
+        extractMessagesJS: makeGenericExtractMessagesJS(
+            rowSelector: "[data-message-id]",
+            senderSelector: "[data-member-id], [role=\"heading\"]",
+            bodySelector: "[data-message-text], [jsname]"
+        ),
+        scrollOlderJS: """
+        (() => {
+            \(jsScrollUpHelper)
+            return scrollContainerUp(document.querySelector('[role="main"], c-wiz'));
+        })();
+        """,
+        openChatJS: { remoteID, title in
+            makeGenericOpenChatJS(
+                rowSelector: "[data-group-id], [aria-label*=\"Direct messages\" i] [role=\"listitem\"], [aria-label*=\"Spaces\" i] [role=\"listitem\"], [role=\"treeitem\"]",
+                idExpr: "row.getAttribute('data-group-id') || ''",
+                titleExpr: "elText(row).split('\\n')[0] || row.getAttribute('aria-label') || ''",
+                remoteID: remoteID,
+                title: title
+            )
+        },
+        sendMessageJS: { body in
+            let escaped = jsStringLiteral(body)
+            return """
+            (() => {
+                \(jsInsertAndSendHelper)
+                return insertTextAndSend(\(escaped), 'div[contenteditable="true"][aria-label*="Message" i], div[role="textbox"][contenteditable="true"]', 'button[aria-label*="Send message" i]');
+            })();
+            """
+        }
+    )
 
     private static func jsStringLiteral(_ value: String) -> String {
         guard let data = try? JSONEncoder().encode(value),

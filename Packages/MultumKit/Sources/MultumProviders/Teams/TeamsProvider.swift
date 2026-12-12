@@ -12,14 +12,15 @@ public struct TeamsProvider: MessengerProvider {
         sfSymbolName: "person.3.fill",
         authStrategy: .oauthPKCE,
         authFields: [
-            AuthFieldDescriptor(key: "email", label: "Microsoft Account", placeholder: "you@company.com", isSecret: false, isRequired: true, isPrimaryIdentifier: true),
+            AuthFieldDescriptor(key: "email", label: "Microsoft Account", placeholder: "you@company.com", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
             AuthFieldDescriptor(key: "accessToken", label: "Optional Graph Bearer Token", placeholder: "eyJ0eXAi...", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
         unofficialProtocolNote: "Supports Microsoft Graph OAuth2 for work accounts or isolated Teams Web session for personal Microsoft accounts.",
         webLoginURL: URL(string: "https://teams.live.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Teams Work)",
-        identifierFieldLabel: "Microsoft Account Email (e.g. you@company.com)"
+        identifierFieldLabel: "Microsoft Account Email (e.g. you@company.com)",
+        identifierRequired: false
     )
 
     public init() {}

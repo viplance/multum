@@ -12,14 +12,15 @@ public struct GoogleChatProvider: MessengerProvider {
         sfSymbolName: "ellipsis.message.fill",
         authStrategy: .webSession,
         authFields: [
-            AuthFieldDescriptor(key: "email", label: "Google / Gmail Address", placeholder: "you@gmail.com", isSecret: false, isRequired: true, isPrimaryIdentifier: true),
+            AuthFieldDescriptor(key: "email", label: "Google / Gmail Address", placeholder: "you@gmail.com", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
             AuthFieldDescriptor(key: "accessToken", label: "Optional Workspace OAuth Token", placeholder: "ya29...", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
         unofficialProtocolNote: "Uses Google Chat REST API for Workspace or an isolated local chat.google.com web session for personal Gmail accounts.",
         webLoginURL: URL(string: "https://chat.google.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Google Chat Personal)",
-        identifierFieldLabel: "Google / Gmail Address (e.g. you@gmail.com)"
+        identifierFieldLabel: "Google / Gmail Address (e.g. you@gmail.com)",
+        identifierRequired: false
     )
 
     public init() {}

@@ -52,7 +52,11 @@ struct AddAccountSheet: View {
 
                 Section("Account Identity") {
                     TextField(currentDescriptor?.accountLabelPlaceholder ?? "Account Label", text: $displayName)
-                    TextField(currentDescriptor?.identifierFieldLabel ?? "Account Identifier", text: $identifier)
+                    if currentDescriptor?.identifierRequired == true {
+                        TextField(currentDescriptor?.identifierFieldLabel ?? "Account Identifier", text: $identifier)
+                    } else if !identifier.isEmpty {
+                        LabeledContent("Account", value: identifier)
+                    }
                     Toggle("Enable Notifications for this Account", isOn: $notificationsEnabled)
                 }
 
@@ -121,6 +125,7 @@ struct AddAccountSheet: View {
         }
         .onChange(of: selectedProviderID) { _, _ in
             draftAccountID = UUID()
+            identifier = ""
             fieldValues = [:]
             capturedCookies = [:]
             capturedWebView = nil
@@ -148,17 +153,25 @@ struct AddAccountSheet: View {
         return fieldValues["email"] ?? fieldValues["phone"] ?? fieldValues["handle"] ?? fieldValues["username"] ?? ""
     }
 
+    private var hasConnectionFieldValue: Bool {
+        connectionFields.contains { field in
+            let val = (fieldValues[field.key] ?? field.defaultValue ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return !val.isEmpty
+        }
+    }
+
     private var canSaveAccount: Bool {
         if !effectiveIdentifier.isEmpty {
             return true
         }
-        return (currentDescriptor?.identifierRequired == false) && !capturedCookies.isEmpty
+        return (currentDescriptor?.identifierRequired == false) && (!capturedCookies.isEmpty || hasConnectionFieldValue)
     }
 
     private var resolvedIdentifierForSave: String {
         let id = effectiveIdentifier
         if !id.isEmpty { return id }
-        return "QR Session"
+        return "\(currentDescriptor?.displayName ?? "Account") Session"
     }
 
     private func binding(for key: String, defaultVal: String?) -> Binding<String> {

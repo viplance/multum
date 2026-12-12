@@ -12,14 +12,15 @@ public struct LinkedInProvider: MessengerProvider {
         sfSymbolName: "briefcase.fill",
         authStrategy: .webSession,
         authFields: [
-            AuthFieldDescriptor(key: "profileSlug", label: "LinkedIn Handle / Email", placeholder: "alex-rivera-eng", isSecret: false, isRequired: true, isPrimaryIdentifier: true),
+            AuthFieldDescriptor(key: "profileSlug", label: "LinkedIn Handle / Email", placeholder: "alex-rivera-eng", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
             AuthFieldDescriptor(key: "li_at", label: "Optional li_at Session Cookie", placeholder: "Captured via Web Login", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .attachments],
         unofficialProtocolNote: "Uses LinkedIn Voyager client-side session cookies captured locally via isolated WebView.",
         webLoginURL: URL(string: "https://www.linkedin.com/messaging/"),
         accountLabelPlaceholder: "Account Label (e.g. LinkedIn)",
-        identifierFieldLabel: "LinkedIn Handle or Email (e.g. alex-rivera)"
+        identifierFieldLabel: "LinkedIn Handle or Email (e.g. alex-rivera)",
+        identifierRequired: false
     )
 
     public init() {}

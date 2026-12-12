@@ -21,7 +21,7 @@ public struct WhatsAppProvider: MessengerProvider {
         unofficialProtocolNote: "Uses an isolated local WhatsApp Web Multi-Device companion session per account (supports 2+ WhatsApp accounts simultaneously).",
         webLoginURL: URL(string: "https://web.whatsapp.com/"),
         accountLabelPlaceholder: "Account Label (e.g. WhatsApp Work)",
-        identifierFieldLabel: "Phone Number (Optional — detected via QR)",
+        identifierFieldLabel: "Phone Number",
         identifierRequired: false
     )
 

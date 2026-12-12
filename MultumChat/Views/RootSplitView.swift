@@ -58,7 +58,7 @@ struct RootSplitView: View {
         }
         .background {
             WebBridgeHostView(bridge: appState.webBridge)
-                .frame(width: 1, height: 1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(0.001)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

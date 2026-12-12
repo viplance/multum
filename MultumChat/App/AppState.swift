@@ -79,6 +79,7 @@ public final class AppState {
     private var store: SQLiteStore?
     private var syncCoordinator: SyncCoordinator?
     private var didBootstrap = false
+    private var syncingAccountLabels: [UUID: String] = [:]
     private var lastOlderLoadByConversation: [UUID: Date] = [:]
     private var activeOlderLoadToken: UUID?
 
@@ -207,20 +208,43 @@ public final class AppState {
             if let conv = conversations.first(where: { $0.id == id }),
                let acc = account(for: conv.accountID),
                !acc.isDemo,
-               let desc = registry.descriptor(for: acc.providerID),
-               desc.webLoginURL != nil {
-                isLoadingMessages = true
-                webBridge.syncMessages(account: acc, conversation: conv, descriptor: desc) { [weak self] fetched in
-                    guard let self else { return }
-                    if self.selectedConversationID == id {
-                        self.isLoadingMessages = false
-                    }
-                    guard !fetched.isEmpty else { return }
-                    Task {
-                        try? await store.upsertMessages(fetched)
+               let desc = registry.descriptor(for: acc.providerID) {
+                if desc.webLoginURL != nil {
+                    isLoadingMessages = true
+                    webBridge.syncMessages(account: acc, conversation: conv, descriptor: desc) { [weak self] fetched in
+                        guard let self else { return }
                         if self.selectedConversationID == id {
-                            self.messages = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
-                            self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
+                            self.isLoadingMessages = false
+                        }
+                        guard !fetched.isEmpty else { return }
+                        Task {
+                            try? await store.upsertMessages(fetched)
+                            if self.selectedConversationID == id {
+                                self.messages = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
+                                self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
+                            }
+                        }
+                    }
+                } else if let provider = registry.provider(for: acc.providerID) {
+                    isLoadingMessages = true
+                    let creds = keychain.load(for: acc.id)
+                    Task {
+                        defer {
+                            if self.selectedConversationID == id {
+                                self.isLoadingMessages = false
+                            }
+                        }
+                        do {
+                            let fetched = try await provider.syncMessages(account: acc, conversation: conv, credentials: creds)
+                            if !fetched.isEmpty {
+                                try await store.upsertMessages(fetched)
+                                if self.selectedConversationID == id {
+                                    self.messages = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
+                                    self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
+                                }
+                            }
+                        } catch {
+                            self.lastSyncBanner = "\(desc.displayName) messages error: \(error.localizedDescription)"
                         }
                     }
                 }
@@ -373,13 +397,21 @@ public final class AppState {
             if let desc = registry.descriptor(for: providerID), desc.webLoginURL != nil {
                 syncWebAccount(account, descriptor: desc)
             } else if let provider = registry.provider(for: providerID) {
+                let label = registry.descriptor(for: providerID)?.displayName ?? providerID.rawValue
+                beginAccountSync(accountID: account.id, label: label)
                 Task {
-                    if let synced = try? await provider.syncConversations(account: account, credentials: creds),
-                       !synced.isEmpty {
+                    defer { self.endAccountSync(accountID: account.id) }
+                    do {
+                        let synced = try await provider.syncConversations(account: account, credentials: creds)
                         for conv in synced {
-                            try? await store.upsertConversation(conv)
+                            try await store.upsertConversation(conv)
                         }
                         await self.reloadAll()
+                        if self.selectedConversationID == nil, let first = self.filteredConversations.first {
+                            await self.selectConversation(first.id)
+                        }
+                    } catch {
+                        self.lastSyncBanner = "\(label) sync error: \(error.localizedDescription)"
                     }
                 }
             }
@@ -402,6 +434,7 @@ public final class AppState {
 
     public func deleteAccount(id: UUID) async {
         guard let store else { return }
+        endAccountSync(accountID: id)
         webBridge.evict(accountID: id)
         if let acc = account(for: id), let provider = registry.provider(for: acc.providerID) {
             await provider.disconnect(account: acc)
@@ -424,8 +457,6 @@ public final class AppState {
         await reloadAll()
         if !summary.errors.isEmpty {
             lastSyncBanner = summary.errors.joined(separator: "; ")
-        } else {
-            lastSyncBanner = "Synced \(summary.syncedAccounts) live account(s)."
         }
     }
 
@@ -437,13 +468,51 @@ public final class AppState {
         }
     }
 
+    public func syncWebAccount(id: UUID) {
+        guard let acc = account(for: id),
+              !acc.isDemo,
+              let desc = registry.descriptor(for: acc.providerID),
+              desc.webLoginURL != nil else { return }
+        syncWebAccount(acc, descriptor: desc)
+    }
+
+    public func updateAccountIdentifier(accountID: UUID, identifier: String) async {
+        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let store,
+              var acc = account(for: accountID),
+              acc.accountIdentifier != trimmed else { return }
+        acc.accountIdentifier = trimmed
+        try? await store.upsertAccount(acc)
+        await reloadAll()
+    }
+
+    private func beginAccountSync(accountID: UUID, label: String) {
+        syncingAccountLabels[accountID] = label
+        refreshSyncStatusMessage()
+    }
+
+    private func endAccountSync(accountID: UUID) {
+        syncingAccountLabels.removeValue(forKey: accountID)
+        refreshSyncStatusMessage()
+    }
+
+    private func refreshSyncStatusMessage() {
+        let labels = Array(syncingAccountLabels.values).sorted()
+        if labels.isEmpty {
+            syncStatusMessage = nil
+        } else {
+            syncStatusMessage = "Syncing \(labels.joined(separator: ", ")) chats..."
+        }
+    }
+
     private func syncWebAccount(_ account: Account, descriptor: ProviderDescriptor) {
         guard let store else { return }
-        syncStatusMessage = "Syncing \(descriptor.displayName) chats..."
+        beginAccountSync(accountID: account.id, label: descriptor.displayName)
 
         webBridge.syncConversations(account: account, descriptor: descriptor) { [weak self] result in
             guard let self else { return }
-            self.syncStatusMessage = nil
+            self.endAccountSync(accountID: account.id)
             if let note = result.statusNote {
                 self.lastSyncBanner = note
             }

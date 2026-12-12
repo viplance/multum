@@ -37,15 +37,19 @@ struct SettingsView: View {
             .sheet(item: $webAuthAccount) { account in
                 if let desc = appState.registry.descriptor(for: account.providerID),
                    let loginURL = desc.webLoginURL {
-                    WebAuthSheet(account: account, descriptor: desc, loginURL: loginURL) { cookies, _, webView in
+                    WebAuthSheet(account: account, descriptor: desc, loginURL: loginURL) { cookies, detectedID, webView in
                         Task {
                             var creds = appState.keychain.load(for: account.id)
                             creds.cookies.merge(cookies) { _, new in new }
                             try? appState.keychain.save(creds, for: account.id)
+                            if let detectedID, !detectedID.isEmpty,
+                               account.accountIdentifier.hasSuffix("Session") || account.accountIdentifier.isEmpty {
+                                await appState.updateAccountIdentifier(accountID: account.id, identifier: detectedID)
+                            }
                             if let webView {
                                 appState.webBridge.adopt(webView: webView, for: account.id)
                             }
-                            appState.syncWebAccounts()
+                            appState.syncWebAccount(id: account.id)
                         }
                     }
                 }

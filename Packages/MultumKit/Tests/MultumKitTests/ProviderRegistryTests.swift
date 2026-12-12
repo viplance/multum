@@ -68,5 +68,13 @@ struct ProviderRegistryTests {
 
         let uniqueIdentifierLabels = Set(descriptors.map(\.identifierFieldLabel))
         #expect(uniqueIdentifierLabels.count == 8)
+
+        #expect(registry.descriptor(for: .email)?.identifierRequired == true)
+        let autoDetectedProviders: [ProviderID] = [
+            .telegram, .whatsapp, .facebook, .linkedin, .teams, .zoom, .googleChat
+        ]
+        for providerID in autoDetectedProviders {
+            #expect(registry.descriptor(for: providerID)?.identifierRequired == false)
+        }
     }
 }
