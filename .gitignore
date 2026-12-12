@@ -1,0 +1,10 @@
+.DS_Store
+build/
+.build/
+Packages/MultumKit/.build/
+Packages/MultumKit/.swiftpm/
+MultumChat.xcodeproj/xcuserdata/
+*.xcuserstate
+*.dmg
+*.pkg
+node_modules/

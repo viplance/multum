@@ -1,0 +1,173 @@
+import Foundation
+import MultumCore
+
+/// Direct local IMAP4rev1 + SMTP email provider.
+///
+/// Groups conversations by normalized sender address (`EmailThreadingEngine.canonicalSenderKey`)
+/// and preserves RFC 5322 `Message-ID`, `In-Reply-To`, and `References` headers so emails
+/// within each sender's conversation are linked into reply trees.
+public struct EmailProvider: MessengerProvider {
+    public let descriptor = ProviderDescriptor(
+        id: .email,
+        displayName: "Email (IMAP / SMTP)",
+        shortName: "EM",
+        brandColorHex: "#3B82F6",
+        sfSymbolName: "envelope.fill",
+        authStrategy: .imapSMTP,
+        authFields: [
+            AuthFieldDescriptor(key: "email", label: "Email Address", placeholder: "you@example.com", isSecret: false, isRequired: true, isPrimaryIdentifier: true),
+            AuthFieldDescriptor(key: "imapHost", label: "IMAP Host", placeholder: "imap.gmail.com", isSecret: false, isRequired: true),
+            AuthFieldDescriptor(key: "imapPort", label: "IMAP TLS Port", placeholder: "993", isSecret: false, isRequired: false, defaultValue: "993"),
+            AuthFieldDescriptor(key: "smtpHost", label: "SMTP Host", placeholder: "smtp.gmail.com", isSecret: false, isRequired: true),
+            AuthFieldDescriptor(key: "smtpPort", label: "SMTP TLS Port", placeholder: "465", isSecret: false, isRequired: false, defaultValue: "465"),
+            AuthFieldDescriptor(key: "password", label: "App Password", placeholder: "••••••••••••", isSecret: true, isRequired: true)
+        ],
+        capabilities: [.directMessages, .emailThreading, .attachments],
+        unofficialProtocolNote: nil,
+        webLoginURL: nil,
+        accountLabelPlaceholder: "Account Label (e.g. Work Email)",
+        identifierFieldLabel: "Email Address (e.g. you@example.com)"
+    )
+
+    public init() {}
+
+    public func authenticate(account: Account, credentials: AccountCredentials) async throws -> AuthResult {
+        let email = account.config["email"] ?? account.accountIdentifier
+        let imapHost = account.config["imapHost"] ?? ""
+        let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
+        let password = credentials.secrets["password"] ?? ""
+
+        guard !email.isEmpty, !imapHost.isEmpty, !password.isEmpty else {
+            throw ProviderError.missingCredentials("Email, IMAP host, and app password are required.")
+        }
+
+        let client = IMAPClient(host: imapHost, port: imapPort)
+        try await client.verifyCredentials(username: email, password: password)
+        return AuthResult(isAuthenticated: true, accountIdentifier: email, updatedSecrets: credentials.secrets)
+    }
+
+    public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
+        let envelopes = try await fetchEnvelopes(account: account, credentials: credentials)
+        let grouped = Dictionary(grouping: envelopes, by: \.senderAddress)
+
+        return grouped.map { senderAddress, items in
+            let latest = items.max(by: { $0.date < $1.date })
+            let displayName = items.first?.senderName ?? senderAddress
+            let distinctSubjects = Set(items.map { EmailThreadingEngine.normalizedSubject($0.subject) }).count
+            return Conversation(
+                accountID: account.id,
+                providerID: .email,
+                remoteID: "sender:\(senderAddress)",
+                title: displayName,
+                subtitle: "\(senderAddress) · \(distinctSubjects) thread\(distinctSubjects == 1 ? "" : "s")",
+                senderAddress: senderAddress,
+                isGroup: false,
+                participantNames: [displayName, account.accountIdentifier],
+                unreadCount: 0,
+                lastMessageAt: latest?.date ?? Date(),
+                lastMessagePreview: latest?.bodyText.prefix(100).description ?? ""
+            )
+        }
+    }
+
+    public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
+        let envelopes = try await fetchEnvelopes(account: account, credentials: credentials)
+        let targetSender = EmailThreadingEngine.canonicalSenderKey(from: conversation.senderAddress ?? conversation.remoteID.replacingOccurrences(of: "sender:", with: ""))
+        return envelopes
+            .filter { $0.senderAddress == targetSender }
+            .map { env in
+                Message(
+                    conversationID: conversation.id,
+                    accountID: account.id,
+                    providerID: .email,
+                    remoteID: "imap-\(env.uid)",
+                    senderID: env.senderAddress,
+                    senderName: env.senderName,
+                    senderAddress: env.senderAddress,
+                    body: env.bodyText,
+                    subject: env.subject,
+                    timestamp: env.date,
+                    isOutgoing: false,
+                    emailMessageID: env.messageID,
+                    inReplyToHeader: env.inReplyTo,
+                    referencesHeader: env.references
+                )
+            }
+    }
+
+    public func sendMessage(
+        account: Account,
+        conversation: Conversation,
+        body: String,
+        replyTo: Message?,
+        subject: String?,
+        credentials: AccountCredentials
+    ) async throws -> Message {
+        let email = account.config["email"] ?? account.accountIdentifier
+        let smtpHost = account.config["smtpHost"] ?? ""
+        let smtpPort = UInt16(account.config["smtpPort"] ?? "465") ?? 465
+        let password = credentials.secrets["password"] ?? ""
+
+        let generatedMsgID = "<\(UUID().uuidString.lowercased())@multum.local>"
+        let effectiveSubject: String
+        if let subject, !subject.isEmpty {
+            effectiveSubject = subject
+        } else if let replySubject = replyTo?.subject, !replySubject.isEmpty {
+            effectiveSubject = replySubject.lowercased().hasPrefix("re:") ? replySubject : "Re: \(replySubject)"
+        } else {
+            effectiveSubject = "Message from \(account.displayName)"
+        }
+
+        let recipient = conversation.senderAddress ?? conversation.remoteID.replacingOccurrences(of: "sender:", with: "")
+        let refs = (replyTo?.referencesHeader ?? []) + (replyTo?.emailMessageID.map { [$0] } ?? [])
+
+        if !smtpHost.isEmpty && !password.isEmpty && !account.isDemo {
+            let smtp = SMTPClient(host: smtpHost, port: smtpPort)
+            try await smtp.sendEmail(
+                username: email,
+                password: password,
+                from: email,
+                to: recipient,
+                subject: effectiveSubject,
+                body: body,
+                messageID: generatedMsgID,
+                inReplyTo: replyTo?.emailMessageID,
+                references: refs
+            )
+        }
+
+        return Message(
+            conversationID: conversation.id,
+            accountID: account.id,
+            providerID: .email,
+            remoteID: "sent-\(UUID().uuidString)",
+            senderID: email,
+            senderName: "You",
+            senderAddress: recipient,
+            body: body,
+            subject: effectiveSubject,
+            timestamp: Date(),
+            isOutgoing: true,
+            replyToMessageID: replyTo?.remoteID,
+            emailMessageID: generatedMsgID,
+            inReplyToHeader: replyTo?.emailMessageID,
+            referencesHeader: refs
+        )
+    }
+
+    public func initiateCall(account: Account, conversation: Conversation, mediaKind: CallMediaKind, credentials: AccountCredentials) async throws -> CallSession {
+        throw ProviderError.unsupportedCapability("Email accounts do not support live calls.")
+    }
+
+    public func disconnect(account: Account) async {}
+
+    private func fetchEnvelopes(account: Account, credentials: AccountCredentials) async throws -> [ParsedEmailEnvelope] {
+        let email = account.config["email"] ?? account.accountIdentifier
+        let imapHost = account.config["imapHost"] ?? ""
+        let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
+        let password = credentials.secrets["password"] ?? ""
+        guard !imapHost.isEmpty, !password.isEmpty else { return [] }
+        let client = IMAPClient(host: imapHost, port: imapPort)
+        return try await client.fetchRecentInbox(username: email, password: password)
+    }
+}

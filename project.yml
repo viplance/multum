@@ -1,0 +1,69 @@
+name: MultumChat
+options:
+  bundleIdPrefix: enotix
+  deploymentTarget:
+    macOS: "15.0"
+    iOS: "18.0"
+  developmentLanguage: en
+  xcodeVersion: "16.0"
+
+packages:
+  MultumKit:
+    path: Packages/MultumKit
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: W37L5728Y6
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    PRODUCT_BUNDLE_IDENTIFIER: enotix.MultumChat
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+targets:
+  MultumChat-macOS:
+    type: application
+    platform: macOS
+    productName: MultumChat
+    sources:
+      - path: MultumChat/App
+      - path: MultumChat/Services
+      - path: MultumChat/Views
+      - path: MultumChat/Resources/Assets.xcassets
+      - path: MultumChat/Resources/PrivacyInfo.xcprivacy
+    dependencies:
+      - package: MultumKit
+        product: MultumCore
+      - package: MultumKit
+        product: MultumProviders
+    settings:
+      base:
+        INFOPLIST_FILE: MultumChat/Info-macOS.plist
+        CODE_SIGN_ENTITLEMENTS: MultumChat/MultumChat.entitlements
+        CODE_SIGN_STYLE: Manual
+        PRODUCT_NAME: MultumChat
+        ENABLE_HARDENED_RUNTIME: YES
+        COMBINE_HIDPI_IMAGES: YES
+
+  MultumChat-iOS:
+    type: application
+    platform: iOS
+    productName: MultumChat
+    sources:
+      - path: MultumChat/App
+      - path: MultumChat/Services
+      - path: MultumChat/Views
+      - path: MultumChat/Resources/Assets.xcassets
+      - path: MultumChat/Resources/PrivacyInfo.xcprivacy
+    dependencies:
+      - package: MultumKit
+        product: MultumCore
+      - package: MultumKit
+        product: MultumProviders
+    settings:
+      base:
+        INFOPLIST_FILE: MultumChat/Info-iOS.plist
+        CODE_SIGN_ENTITLEMENTS: MultumChat/MultumChat.entitlements
+        PRODUCT_NAME: MultumChat
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO

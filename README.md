@@ -1,0 +1,44 @@
+# Multum Chat
+
+**Multum Chat** is a native, local-first **macOS & iOS** unified messenger and email client designed for speed, low energy consumption, on-device Apple Silicon AI, and modular extensibility.
+
+## Supported Platforms & Messengers
+
+- **Apple Platforms**: macOS 15+ (Apple Silicon & Intel) and iOS 18+
+- **Built-in Messengers (8)**:
+  - **Email** (direct local IMAP4rev1 + SMTP over TLS via `Network.framework`, grouped by sender with RFC 5322 reply-thread linking)
+  - **Telegram** (local MTProto/Web session & Bot transport + audio/video call launch)
+  - **WhatsApp** (local Multi-Device companion session with per-account isolation, supports multiple accounts)
+  - **Facebook Messenger** (local Lightspeed/Web session + audio/video call bridge)
+  - **LinkedIn** (local Voyager Messaging adapter)
+  - **Microsoft Teams** (OAuth2 PKCE / Microsoft Graph & Teams Web + call links)
+  - **Zoom** (Zoom Team Chat API + native `zoommtg://` audio/video meeting launch)
+  - **Google Chat** (OAuth2 PKCE for Workspace + local `chat.google.com` session for personal accounts + Meet calls)
+- **Modular SPI**: Add new messengers (e.g., **Slack**, Discord, Signal) by dropping one `MessengerProvider` module into `Packages/MultumKit/Sources/MultumProviders/`.
+
+## Key Features
+
+- **Unified Messenger UI**: Left sidebar with personal & group chats tagged with crisp messenger badges and account labels; right detail pane with live chat bubbles or email reply-linked threads.
+- **Email Sender Grouping + Reply Chains**: Incoming and outgoing emails with the same correspondent are grouped into one sender conversation, and linked into reply trees via `Message-ID`, `In-Reply-To`, and `References`.
+- **Multi-Account + Per-Account Notification Toggles**: Add any number of accounts per messenger (e.g., WhatsApp Personal + WhatsApp Work) and toggle notifications individually per account.
+- **Audio & Video Calls**: Integrated `AVFoundation` audio/video call overlay (`CallKit` on iOS) with provider call handoff / local preview.
+- **On-Device Apple AI (Neural Engine)**: Summarizes threads and suggests smart replies locally via Apple `FoundationModels` (when available) or `NaturalLanguage` — zero cloud telemetry.
+
+## Quick Start
+
+```bash
+# 1. Generate app icons & Xcode project
+pnpm run build:icons
+pnpm run generate
+
+# 2. Run unit tests + macOS app self-test
+MULTUM_ALLOW_ADHOC=1 pnpm run test
+
+# 3. Build & launch macOS app
+MULTUM_ALLOW_ADHOC=1 pnpm run start
+
+# 4. Build iOS Simulator target
+pnpm run build:ios
+```
+
+See [AGENTS.md](AGENTS.md), [docs/specs/BUSINESS_REQUIREMENTS.md](docs/specs/BUSINESS_REQUIREMENTS.md), and [docs/specs/ARCHITECTURE.md](docs/specs/ARCHITECTURE.md) for complete documentation.

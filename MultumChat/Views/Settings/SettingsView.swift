@@ -1,0 +1,176 @@
+import SwiftUI
+import MultumCore
+
+struct SettingsView: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+    var showsDoneButton: Bool = true
+    @State private var showingAddAccount = false
+    @State private var webAuthAccount: Account?
+    @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
+
+    var body: some View {
+        NavigationStack {
+            TabView {
+                accountsTab
+                    .tabItem {
+                        Label("Accounts", systemImage: "person.crop.circle.badge.plus")
+                    }
+
+                intelligenceAndPerformanceTab
+                    .tabItem {
+                        Label("Apple AI & Performance", systemImage: "cpu")
+                    }
+            }
+            .navigationTitle("Multum Settings")
+            .toolbar {
+                if showsDoneButton {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+            }
+            .sheet(isPresented: $showingAddAccount) {
+                AddAccountSheet()
+                    .environment(appState)
+            }
+            .sheet(item: $webAuthAccount) { account in
+                if let desc = appState.registry.descriptor(for: account.providerID),
+                   let loginURL = desc.webLoginURL {
+                    WebAuthSheet(account: account, descriptor: desc, loginURL: loginURL) { cookies, _, webView in
+                        Task {
+                            var creds = appState.keychain.load(for: account.id)
+                            creds.cookies.merge(cookies) { _, new in new }
+                            try? appState.keychain.save(creds, for: account.id)
+                            if let webView {
+                                appState.webBridge.adopt(webView: webView, for: account.id)
+                            }
+                            appState.syncWebAccounts()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var accountsTab: some View {
+        List {
+            Section {
+                Button {
+                    showingAddAccount = true
+                } label: {
+                    Label("Add Messenger or Email Account", systemImage: "plus.circle.fill")
+                        .font(.headline)
+                }
+            }
+
+            Section("Configured Accounts (\(appState.accounts.count))") {
+                if appState.accounts.isEmpty {
+                    Text("No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(appState.accounts) { account in
+                        accountRow(account)
+                    }
+                }
+            }
+        }
+    }
+
+    private func accountRow(_ account: Account) -> some View {
+        let descriptor = appState.registry.descriptor(for: account.providerID)
+        return HStack(spacing: 12) {
+            MessengerBadgeView(descriptor: descriptor, fallbackID: account.providerID, size: 32)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(account.displayName)
+                        .font(.headline)
+                    if account.isDemo {
+                        Text("DEMO")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.orange.opacity(0.2)))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Text("\(descriptor?.displayName ?? account.providerID.rawValue) · \(account.accountIdentifier)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            // Per-account notification toggle directly in the accounts list
+            Toggle("Notifications", isOn: Binding(
+                get: { account.notificationsEnabled },
+                set: { newValue in
+                    Task {
+                        await appState.setNotificationsEnabled(accountID: account.id, enabled: newValue)
+                    }
+                }
+            ))
+            #if os(macOS)
+            .toggleStyle(.switch)
+            #endif
+            .labelsHidden()
+            .help("Enable or mute notifications for \(account.displayName)")
+
+            Image(systemName: account.notificationsEnabled ? "bell.fill" : "bell.slash.fill")
+                .foregroundStyle(account.notificationsEnabled ? Color.accentColor : Color.secondary)
+                .font(.caption)
+
+            if descriptor?.webLoginURL != nil {
+                Button {
+                    webAuthAccount = account
+                } label: {
+                    Image(systemName: "globe")
+                }
+                .buttonStyle(.borderless)
+                .help("Open local isolated Web Session login")
+            }
+
+            Button(role: .destructive) {
+                Task { await appState.deleteAccount(id: account.id) }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var intelligenceAndPerformanceTab: some View {
+        Form {
+            Section("Apple Silicon & On-Device AI") {
+                LabeledContent("AI Engine", value: appState.engineStatusText)
+                Toggle("Show Smart Reply Chips", isOn: $smartRepliesEnabled)
+                Text("All conversation summaries and quick-reply suggestions run 100% locally on your Apple device.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Energy & Local Storage") {
+                LabeledContent("Database Profile", value: appState.storageProfile.displayLabel)
+                LabeledContent("Low Power Mode", value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "Active (60s sync)" : "Normal (15s sync)")
+                LabeledContent("SQLite Mode", value: "WAL + FTS5 Local Index")
+                LabeledContent("Cached Records", value: "\(appState.dbStats.accounts) accounts · \(appState.dbStats.conversations) chats · \(appState.dbStats.messages) msgs")
+            }
+
+            if appState.storageProfile == .demo || appState.accounts.contains(where: \.isDemo) {
+                Section("Demo Workspace") {
+                    if appState.storageProfile == .demo {
+                        Button("Reset / Load Demo Accounts & Chats") {
+                            Task { await appState.resetDemoWorkspace() }
+                        }
+                    }
+                    Button("Remove Demo Data", role: .destructive) {
+                        Task { await appState.clearDemoData() }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

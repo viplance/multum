@@ -1,0 +1,209 @@
+import SwiftUI
+import WebKit
+import MultumCore
+
+struct AddAccountSheet: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var draftAccountID = UUID()
+    @State private var selectedProviderID: ProviderID = .whatsapp
+    @State private var displayName: String = ""
+    @State private var identifier: String = ""
+    @State private var notificationsEnabled: Bool = true
+    @State private var fieldValues: [String: String] = [:]
+    @State private var capturedCookies: [String: String] = [:]
+    @State private var capturedWebView: WKWebView?
+    @State private var showWebLogin = false
+    @State private var isSaving = false
+
+    private var descriptors: [ProviderDescriptor] {
+        appState.registeredDescriptors
+    }
+
+    private var currentDescriptor: ProviderDescriptor? {
+        appState.registry.descriptor(for: selectedProviderID) ?? descriptors.first
+    }
+
+    private var connectionFields: [AuthFieldDescriptor] {
+        (currentDescriptor?.authFields ?? []).filter { !$0.isPrimaryIdentifier }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Messenger Platform") {
+                    Picker("Service", selection: $selectedProviderID) {
+                        ForEach(descriptors) { desc in
+                            HStack {
+                                Image(systemName: desc.sfSymbolName)
+                                Text(desc.displayName)
+                            }
+                            .tag(desc.id)
+                        }
+                    }
+
+                    if let note = currentDescriptor?.unofficialProtocolNote {
+                        Label(note, systemImage: "info.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Account Identity") {
+                    TextField(currentDescriptor?.accountLabelPlaceholder ?? "Account Label", text: $displayName)
+                    TextField(currentDescriptor?.identifierFieldLabel ?? "Account Identifier", text: $identifier)
+                    Toggle("Enable Notifications for this Account", isOn: $notificationsEnabled)
+                }
+
+                if !connectionFields.isEmpty {
+                    Section("Connection & Credentials (Stored in Keychain)") {
+                        ForEach(connectionFields) { field in
+                            if field.isSecret {
+                                SecureField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
+                            } else {
+                                TextField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
+                            }
+                        }
+                    }
+                }
+
+                if let desc = currentDescriptor, let loginURL = desc.webLoginURL {
+                    Section {
+                        Button {
+                            showWebLogin = true
+                        } label: {
+                            Label("Sign In with \(desc.displayName)", systemImage: "qrcode.viewfinder")
+                        }
+                        if !capturedCookies.isEmpty {
+                            Label("Signed in to \(desc.displayName)", systemImage: "checkmark.seal.fill")
+                                .foregroundStyle(.green)
+                                .font(.caption)
+                        } else {
+                            Text("Sign in via \(loginURL.host ?? desc.displayName) (QR code or account login).")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Add Account")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "Adding..." : "Add Account") {
+                        saveAccount()
+                    }
+                    .disabled(!canSaveAccount || isSaving)
+                }
+            }
+            .sheet(isPresented: $showWebLogin) {
+                if let desc = currentDescriptor, let url = desc.webLoginURL {
+                    let previewAccount = Account(
+                        id: draftAccountID,
+                        providerID: desc.id,
+                        displayName: effectiveDisplayName,
+                        accountIdentifier: effectiveIdentifier.isEmpty ? "New Account" : effectiveIdentifier
+                    )
+                    WebAuthSheet(account: previewAccount, descriptor: desc, loginURL: url) { cookies, detectedID, webView in
+                        capturedCookies = cookies
+                        capturedWebView = webView
+                        if identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                           let detectedID, !detectedID.isEmpty {
+                            identifier = detectedID
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: selectedProviderID) { _, _ in
+            draftAccountID = UUID()
+            fieldValues = [:]
+            capturedCookies = [:]
+            capturedWebView = nil
+        }
+        #if os(macOS)
+        .frame(width: 500, height: 520)
+        #endif
+    }
+
+    private var effectiveDisplayName: String {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let base = currentDescriptor?.displayName ?? selectedProviderID.rawValue
+        let existingCount = appState.accounts.filter { $0.providerID == selectedProviderID }.count
+        return existingCount == 0 ? base : "\(base) #\(existingCount + 1)"
+    }
+
+    private var effectiveIdentifier: String {
+        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if let primaryKey = currentDescriptor?.authFields.first(where: \.isPrimaryIdentifier)?.key,
+           let val = fieldValues[primaryKey], !val.isEmpty {
+            return val
+        }
+        return fieldValues["email"] ?? fieldValues["phone"] ?? fieldValues["handle"] ?? fieldValues["username"] ?? ""
+    }
+
+    private var canSaveAccount: Bool {
+        if !effectiveIdentifier.isEmpty {
+            return true
+        }
+        return (currentDescriptor?.identifierRequired == false) && !capturedCookies.isEmpty
+    }
+
+    private var resolvedIdentifierForSave: String {
+        let id = effectiveIdentifier
+        if !id.isEmpty { return id }
+        return "QR Session"
+    }
+
+    private func binding(for key: String, defaultVal: String?) -> Binding<String> {
+        Binding(
+            get: { fieldValues[key] ?? defaultVal ?? "" },
+            set: { fieldValues[key] = $0 }
+        )
+    }
+
+    private func saveAccount() {
+        guard !isSaving, let desc = currentDescriptor else { return }
+        isSaving = true
+        var config: [String: String] = [:]
+        var secrets: [String: String] = [:]
+        for field in desc.authFields {
+            let val: String
+            if field.isPrimaryIdentifier {
+                val = effectiveIdentifier
+            } else {
+                val = fieldValues[field.key] ?? field.defaultValue ?? ""
+            }
+            guard !val.isEmpty else { continue }
+            if field.isSecret {
+                secrets[field.key] = val
+            } else {
+                config[field.key] = val
+            }
+        }
+
+        Task {
+            if let capturedWebView {
+                appState.webBridge.adopt(webView: capturedWebView, for: draftAccountID)
+            }
+            await appState.addAccount(
+                id: draftAccountID,
+                providerID: selectedProviderID,
+                displayName: effectiveDisplayName,
+                identifier: resolvedIdentifierForSave,
+                notificationsEnabled: notificationsEnabled,
+                config: config,
+                secrets: secrets,
+                cookies: capturedCookies
+            )
+            isSaving = false
+            dismiss()
+        }
+    }
+}

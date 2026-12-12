@@ -1,0 +1,23 @@
+{
+  "name": "multum-chat",
+  "version": "1.0.0",
+  "description": "Multum Chat — local-first, modular macOS & iOS unified messenger and email client.",
+  "private": true,
+  "type": "module",
+  "author": "Dzmitry Sharko",
+  "license": "MIT",
+  "scripts": {
+    "generate": "xcodegen generate",
+    "build:icons": "node ./scripts/build-icons.mjs",
+    "build:app": "node ./scripts/build.mjs",
+    "build:ios": "node ./scripts/build-ios.mjs",
+    "start": "node ./scripts/start.mjs",
+    "start:demo": "node ./scripts/start.mjs --demo",
+    "test": "node ./scripts/test.mjs",
+    "release": "node ./scripts/build-release.mjs",
+    "release:local": "node ./scripts/build-release.mjs --skip-notarize",
+    "build:appstore": "node ./scripts/build-appstore.mjs",
+    "build:appstore:check": "node ./scripts/build-appstore.mjs --check",
+    "clean": "rm -rf build .build"
+  }
+}

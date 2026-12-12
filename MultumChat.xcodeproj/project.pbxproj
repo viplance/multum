@@ -1,0 +1,622 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		01ED86C0395DD25AF5E83F2F /* ChatSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 851736805D04FF0C9C7481A9 /* ChatSidebarView.swift */; };
+		0852A25C3CC2C26244A0C2C0 /* RootSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776214F3ED963B57AA121159 /* RootSplitView.swift */; };
+		0E6BB93B09713AB7B773F242 /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC82BA95FD7BFC647E8114B /* ChatDetailView.swift */; };
+		0FE58CC374EC2CF01D7DF6AC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094D59841E91C97503B0C17C /* SettingsView.swift */; };
+		1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4113F543649CA585C831B8 /* MessageBubbleView.swift */; };
+		2362B7DB1CE46222432B9249 /* MultumCore in Frameworks */ = {isa = PBXBuildFile; productRef = E93B9E1F3F3D8AC0985534B0 /* MultumCore */; };
+		2624FA755269DCF1EA103C33 /* WebAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294F14551B1BDAA596033223 /* WebAuthSheet.swift */; };
+		2AC392CDAABA3332A91EDBB0 /* MessengerBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */; };
+		3A834C15A3CF33D7E1EB87EB /* WebAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294F14551B1BDAA596033223 /* WebAuthSheet.swift */; };
+		3EAAD2C2205F3E7B18AD36E8 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6331BBB2F164ABEB55FA91B0 /* AppState.swift */; };
+		3F9C623E133DC7CBB987611A /* AddAccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */; };
+		487B3C56D3511126E88E17CD /* CallOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7651D4C193FA1394920FF392 /* CallOverlayView.swift */; };
+		5B8B7ADA3736BCE636D4C5AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 15C608FA180C1DA8A653C7CA /* Assets.xcassets */; };
+		5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776214F3ED963B57AA121159 /* RootSplitView.swift */; };
+		6B25B6E8DF0BD39AF6322DF7 /* AddAccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */; };
+		77BF8FE8768CFDDBABDADF3F /* MessageBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4113F543649CA585C831B8 /* MessageBubbleView.swift */; };
+		90779BBC04A1A769F23CD7A0 /* ChatRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */; };
+		9AA53776F2EF73B51748A345 /* MultumCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7370529CA90D0EF9DF13624C /* MultumCore */; };
+		A4C8B198A26E3CDEF5DE4CA2 /* WebSessionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE9D1FEF0C7D00933F7FE0C5 /* WebSessionBridge.swift */; };
+		B8A797A649D39887F5734CB6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 15C608FA180C1DA8A653C7CA /* Assets.xcassets */; };
+		B92DB8D6EE423558988174AD /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094D59841E91C97503B0C17C /* SettingsView.swift */; };
+		BAA72100D133763C902BB252 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */; };
+		BD43344522A95CFA876405E4 /* MultumProviders in Frameworks */ = {isa = PBXBuildFile; productRef = F7FA3830120433AF7E8FCCCE /* MultumProviders */; };
+		C3A85418D9AB3BC7C0018B5A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */; };
+		C932251C3ED3FCA35CB20981 /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC82BA95FD7BFC647E8114B /* ChatDetailView.swift */; };
+		CD7D39CA6032508DB34BF349 /* WebSessionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE9D1FEF0C7D00933F7FE0C5 /* WebSessionBridge.swift */; };
+		D2D777434B18C6B7400A491D /* MultumChatApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AFC923B9EB5C91F3B6660B3 /* MultumChatApp.swift */; };
+		D9BDAB95E5D4A5D8F2579B20 /* EmailThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B802C93D707DC65F2636DD3 /* EmailThreadView.swift */; };
+		DA8CB5F7AA3142612BC32125 /* ChatSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 851736805D04FF0C9C7481A9 /* ChatSidebarView.swift */; };
+		DAA7ADD37DAB2931D70D743D /* MultumChatApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AFC923B9EB5C91F3B6660B3 /* MultumChatApp.swift */; };
+		E1D6657BDB767CAABA39481E /* MultumProviders in Frameworks */ = {isa = PBXBuildFile; productRef = B1661C3722D585441AF07130 /* MultumProviders */; };
+		E2023DBF917267E62F0C61AB /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6331BBB2F164ABEB55FA91B0 /* AppState.swift */; };
+		EC74D65CB25C62E1C4FE4803 /* EmailThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B802C93D707DC65F2636DD3 /* EmailThreadView.swift */; };
+		ED5459B561B28F581CAF9D8B /* MessengerBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */; };
+		F3A43B2495F4D839E1E2E46B /* CallOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7651D4C193FA1394920FF392 /* CallOverlayView.swift */; };
+		FDEA9EED069F6B6229A1EC8E /* ChatRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		028FDDE604EB43F5521AF58F /* MultumKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MultumKit; path = Packages/MultumKit; sourceTree = SOURCE_ROOT; };
+		094D59841E91C97503B0C17C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		0B802C93D707DC65F2636DD3 /* EmailThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailThreadView.swift; sourceTree = "<group>"; };
+		15C608FA180C1DA8A653C7CA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		294F14551B1BDAA596033223 /* WebAuthSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAuthSheet.swift; sourceTree = "<group>"; };
+		29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatRowView.swift; sourceTree = "<group>"; };
+		3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		5AFC923B9EB5C91F3B6660B3 /* MultumChatApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultumChatApp.swift; sourceTree = "<group>"; };
+		6331BBB2F164ABEB55FA91B0 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		7651D4C193FA1394920FF392 /* CallOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallOverlayView.swift; sourceTree = "<group>"; };
+		776214F3ED963B57AA121159 /* RootSplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSplitView.swift; sourceTree = "<group>"; };
+		7EC82BA95FD7BFC647E8114B /* ChatDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatDetailView.swift; sourceTree = "<group>"; };
+		851736805D04FF0C9C7481A9 /* ChatSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSidebarView.swift; sourceTree = "<group>"; };
+		85C3DAD07240DB0E24354C4E /* MultumChat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MultumChat.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8D140C9DB1034EFE6F170373 /* MultumChat.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MultumChat.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessengerBadgeView.swift; sourceTree = "<group>"; };
+		C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddAccountSheet.swift; sourceTree = "<group>"; };
+		DE4113F543649CA585C831B8 /* MessageBubbleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageBubbleView.swift; sourceTree = "<group>"; };
+		EE9D1FEF0C7D00933F7FE0C5 /* WebSessionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSessionBridge.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0CBE20A966E4B707D4A5DA8F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9AA53776F2EF73B51748A345 /* MultumCore in Frameworks */,
+				E1D6657BDB767CAABA39481E /* MultumProviders in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1D9A37AF280E265BC0AB59F3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2362B7DB1CE46222432B9249 /* MultumCore in Frameworks */,
+				BD43344522A95CFA876405E4 /* MultumProviders in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		068AFB1191FBC43A9D2257DE /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8D140C9DB1034EFE6F170373 /* MultumChat.app */,
+				85C3DAD07240DB0E24354C4E /* MultumChat.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		09A448E2893794174D7749FA /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				776214F3ED963B57AA121159 /* RootSplitView.swift */,
+				51A7D2C4716E75B742CFCF88 /* Calls */,
+				2686640F76880CEF996568F6 /* Components */,
+				3601E6E631B2511DE8B2AE0F /* Detail */,
+				ECE38BA00FE73E519F0DD274 /* Settings */,
+				E522B248370179EE01655FD0 /* Sidebar */,
+			);
+			name = Views;
+			path = MultumChat/Views;
+			sourceTree = "<group>";
+		};
+		169926FCAE7A492F4EDC1959 = {
+			isa = PBXGroup;
+			children = (
+				75A72A53ED7A6C4F18B9B240 /* App */,
+				A0D60DB6F397CD684D3D9025 /* Packages */,
+				4F93614442F8DDF3ED2A593F /* Resources */,
+				BBEF1CF44C2582798C81BF93 /* Services */,
+				09A448E2893794174D7749FA /* Views */,
+				068AFB1191FBC43A9D2257DE /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		2686640F76880CEF996568F6 /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */,
+			);
+			path = Components;
+			sourceTree = "<group>";
+		};
+		3601E6E631B2511DE8B2AE0F /* Detail */ = {
+			isa = PBXGroup;
+			children = (
+				7EC82BA95FD7BFC647E8114B /* ChatDetailView.swift */,
+				0B802C93D707DC65F2636DD3 /* EmailThreadView.swift */,
+				DE4113F543649CA585C831B8 /* MessageBubbleView.swift */,
+			);
+			path = Detail;
+			sourceTree = "<group>";
+		};
+		4F93614442F8DDF3ED2A593F /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				15C608FA180C1DA8A653C7CA /* Assets.xcassets */,
+				3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */,
+			);
+			name = Resources;
+			path = MultumChat/Resources;
+			sourceTree = "<group>";
+		};
+		51A7D2C4716E75B742CFCF88 /* Calls */ = {
+			isa = PBXGroup;
+			children = (
+				7651D4C193FA1394920FF392 /* CallOverlayView.swift */,
+			);
+			path = Calls;
+			sourceTree = "<group>";
+		};
+		75A72A53ED7A6C4F18B9B240 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				6331BBB2F164ABEB55FA91B0 /* AppState.swift */,
+				5AFC923B9EB5C91F3B6660B3 /* MultumChatApp.swift */,
+			);
+			name = App;
+			path = MultumChat/App;
+			sourceTree = "<group>";
+		};
+		A0D60DB6F397CD684D3D9025 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				028FDDE604EB43F5521AF58F /* MultumKit */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		BBEF1CF44C2582798C81BF93 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				EE9D1FEF0C7D00933F7FE0C5 /* WebSessionBridge.swift */,
+			);
+			name = Services;
+			path = MultumChat/Services;
+			sourceTree = "<group>";
+		};
+		E522B248370179EE01655FD0 /* Sidebar */ = {
+			isa = PBXGroup;
+			children = (
+				29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */,
+				851736805D04FF0C9C7481A9 /* ChatSidebarView.swift */,
+			);
+			path = Sidebar;
+			sourceTree = "<group>";
+		};
+		ECE38BA00FE73E519F0DD274 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */,
+				094D59841E91C97503B0C17C /* SettingsView.swift */,
+				294F14551B1BDAA596033223 /* WebAuthSheet.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		307C3D1E7B9F3D02EFB9B86E /* MultumChat-macOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4BB979F6A6C6E1B44C601732 /* Build configuration list for PBXNativeTarget "MultumChat-macOS" */;
+			buildPhases = (
+				6928F82B3375EC434DECD67E /* Sources */,
+				4A60D362C8B91796126B3B13 /* Resources */,
+				1D9A37AF280E265BC0AB59F3 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "MultumChat-macOS";
+			packageProductDependencies = (
+				E93B9E1F3F3D8AC0985534B0 /* MultumCore */,
+				F7FA3830120433AF7E8FCCCE /* MultumProviders */,
+			);
+			productName = "MultumChat-macOS";
+			productReference = 85C3DAD07240DB0E24354C4E /* MultumChat.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C54F4D8BBA962EBE693F4DBC /* MultumChat-iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 662B8256B767B6849A7733CB /* Build configuration list for PBXNativeTarget "MultumChat-iOS" */;
+			buildPhases = (
+				45A17CACBEAB78CF603F117A /* Sources */,
+				0389C488DEB272999B8E849D /* Resources */,
+				0CBE20A966E4B707D4A5DA8F /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "MultumChat-iOS";
+			packageProductDependencies = (
+				7370529CA90D0EF9DF13624C /* MultumCore */,
+				B1661C3722D585441AF07130 /* MultumProviders */,
+			);
+			productName = "MultumChat-iOS";
+			productReference = 8D140C9DB1034EFE6F170373 /* MultumChat.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		50AFF35E851B92A2F1A6160F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					307C3D1E7B9F3D02EFB9B86E = {
+						DevelopmentTeam = W37L5728Y6;
+						ProvisioningStyle = Manual;
+					};
+					C54F4D8BBA962EBE693F4DBC = {
+						DevelopmentTeam = W37L5728Y6;
+					};
+				};
+			};
+			buildConfigurationList = 43DBAD97635CD9F9855F85C9 /* Build configuration list for PBXProject "MultumChat" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 169926FCAE7A492F4EDC1959;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				ADCE54C0FF56DBC1FBE4E09B /* XCLocalSwiftPackageReference "Packages/MultumKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 068AFB1191FBC43A9D2257DE /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				307C3D1E7B9F3D02EFB9B86E /* MultumChat-macOS */,
+				C54F4D8BBA962EBE693F4DBC /* MultumChat-iOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0389C488DEB272999B8E849D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B8A797A649D39887F5734CB6 /* Assets.xcassets in Resources */,
+				BAA72100D133763C902BB252 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4A60D362C8B91796126B3B13 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5B8B7ADA3736BCE636D4C5AA /* Assets.xcassets in Resources */,
+				C3A85418D9AB3BC7C0018B5A /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		45A17CACBEAB78CF603F117A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3F9C623E133DC7CBB987611A /* AddAccountSheet.swift in Sources */,
+				3EAAD2C2205F3E7B18AD36E8 /* AppState.swift in Sources */,
+				487B3C56D3511126E88E17CD /* CallOverlayView.swift in Sources */,
+				0E6BB93B09713AB7B773F242 /* ChatDetailView.swift in Sources */,
+				FDEA9EED069F6B6229A1EC8E /* ChatRowView.swift in Sources */,
+				DA8CB5F7AA3142612BC32125 /* ChatSidebarView.swift in Sources */,
+				D9BDAB95E5D4A5D8F2579B20 /* EmailThreadView.swift in Sources */,
+				77BF8FE8768CFDDBABDADF3F /* MessageBubbleView.swift in Sources */,
+				ED5459B561B28F581CAF9D8B /* MessengerBadgeView.swift in Sources */,
+				DAA7ADD37DAB2931D70D743D /* MultumChatApp.swift in Sources */,
+				0852A25C3CC2C26244A0C2C0 /* RootSplitView.swift in Sources */,
+				B92DB8D6EE423558988174AD /* SettingsView.swift in Sources */,
+				2624FA755269DCF1EA103C33 /* WebAuthSheet.swift in Sources */,
+				CD7D39CA6032508DB34BF349 /* WebSessionBridge.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6928F82B3375EC434DECD67E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6B25B6E8DF0BD39AF6322DF7 /* AddAccountSheet.swift in Sources */,
+				E2023DBF917267E62F0C61AB /* AppState.swift in Sources */,
+				F3A43B2495F4D839E1E2E46B /* CallOverlayView.swift in Sources */,
+				C932251C3ED3FCA35CB20981 /* ChatDetailView.swift in Sources */,
+				90779BBC04A1A769F23CD7A0 /* ChatRowView.swift in Sources */,
+				01ED86C0395DD25AF5E83F2F /* ChatSidebarView.swift in Sources */,
+				EC74D65CB25C62E1C4FE4803 /* EmailThreadView.swift in Sources */,
+				1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */,
+				2AC392CDAABA3332A91EDBB0 /* MessengerBadgeView.swift in Sources */,
+				D2D777434B18C6B7400A491D /* MultumChatApp.swift in Sources */,
+				5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */,
+				0FE58CC374EC2CF01D7DF6AC /* SettingsView.swift in Sources */,
+				3A834C15A3CF33D7E1EB87EB /* WebAuthSheet.swift in Sources */,
+				A4C8B198A26E3CDEF5DE4CA2 /* WebSessionBridge.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		09C0E499AA40E4973D87318C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = MultumChat/MultumChat.entitlements;
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "MultumChat/Info-macOS.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_NAME = MultumChat;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		B34B6383FDA0D3A11EDC0A39 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = MultumChat/MultumChat.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = "MultumChat/Info-iOS.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_NAME = MultumChat;
+				SDKROOT = iphoneos;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D0580076FC675DF50178B6E9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = W37L5728Y6;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = enotix.MultumChat;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D52713275BCF7DD4246B5210 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = MultumChat/MultumChat.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = "MultumChat/Info-iOS.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_NAME = MultumChat;
+				SDKROOT = iphoneos;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E0533FA14C8DA738C8C6F007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = MultumChat/MultumChat.entitlements;
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "MultumChat/Info-macOS.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_NAME = MultumChat;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		E067E3CF643DC59BB27BCFDC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = W37L5728Y6;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = enotix.MultumChat;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		43DBAD97635CD9F9855F85C9 /* Build configuration list for PBXProject "MultumChat" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0580076FC675DF50178B6E9 /* Debug */,
+				E067E3CF643DC59BB27BCFDC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4BB979F6A6C6E1B44C601732 /* Build configuration list for PBXNativeTarget "MultumChat-macOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				09C0E499AA40E4973D87318C /* Debug */,
+				E0533FA14C8DA738C8C6F007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		662B8256B767B6849A7733CB /* Build configuration list for PBXNativeTarget "MultumChat-iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B34B6383FDA0D3A11EDC0A39 /* Debug */,
+				D52713275BCF7DD4246B5210 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		ADCE54C0FF56DBC1FBE4E09B /* XCLocalSwiftPackageReference "Packages/MultumKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MultumKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7370529CA90D0EF9DF13624C /* MultumCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MultumCore;
+		};
+		B1661C3722D585441AF07130 /* MultumProviders */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MultumProviders;
+		};
+		E93B9E1F3F3D8AC0985534B0 /* MultumCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MultumCore;
+		};
+		F7FA3830120433AF7E8FCCCE /* MultumProviders */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MultumProviders;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 50AFF35E851B92A2F1A6160F /* Project object */;
+}
