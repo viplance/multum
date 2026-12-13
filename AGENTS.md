@@ -74,6 +74,7 @@ multum/
 | Command | Purpose |
 |---|---|
 | `pnpm run build:icons` | Generate macOS & iOS `AppIcon.appiconset` PNGs from `Design/AppIcon/MultumChat-master.png`. |
+| `pnpm run build:tgcalls` | Download and unpack macOS `arm64` `ntgcalls` (`libntgcalls.dylib`) for Telegram P2P VoIP calls. |
 | `pnpm run generate` | Run `xcodegen generate` to regenerate `MultumChat.xcodeproj` from `project.yml`. |
 | `pnpm run build:app` | Build macOS Release (`MultumChat.app`). Uses Developer ID (`W37L5728Y6`) or `MULTUM_ALLOW_ADHOC=1`. |
 | `pnpm run build:ios` | Build `MultumChat-iOS` for iOS Simulator (`--device` for physical iOS archive/device). |

@@ -9,6 +9,7 @@
   "scripts": {
     "generate": "xcodegen generate",
     "build:protocols": "node ./scripts/build-protocols.mjs",
+    "build:tgcalls": "node ./scripts/build-tgcalls-light.mjs",
     "build:whatsmeow": "node ./scripts/build-protocols.mjs",
     "build:icons": "node ./scripts/build-icons.mjs",
     "build:app": "node ./scripts/build.mjs",

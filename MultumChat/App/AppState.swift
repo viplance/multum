@@ -85,6 +85,7 @@ public final class AppState {
     public let intelligenceEngine = LocalIntelligenceEngine()
     public let notificationCoordinator = NotificationCoordinator()
     public let nativeProtocols = NativeProtocolManager()
+    public let telegramVoIP = TelegramVoIPEngine()
     public let webBridge = WebSessionBridge()
     public let registry = ProviderRegistry.shared
     public let keychain: KeychainStore
@@ -118,7 +119,11 @@ public final class AppState {
             let sqlite = try SQLiteStore(path: dbPath)
             self.store = sqlite
             self.wireNativeProtocolCallbacks(store: sqlite)
+            self.callCoordinator.onAcceptCall = { [weak self] session in
+                await self?.nativeProtocols.acceptCall(session: session)
+            }
             self.callCoordinator.onEndOrDeclineCall = { [weak self] session in
+                self?.telegramVoIP.stop()
                 await self?.nativeProtocols.endOrDeclineCall(session: session)
             }
             self.syncCoordinator = SyncCoordinator(
@@ -1135,9 +1140,28 @@ public final class AppState {
             }
         }
 
+        nativeProtocols.onCallReady = { [weak self] accountID, payload in
+            guard let self else { return }
+            self.telegramVoIP.onEmitSignalingData = { [weak self] callID, dataBase64 in
+                Task { @MainActor in
+                    self?.nativeProtocols.sendCallSignalingData(
+                        accountID: accountID,
+                        callID: callID,
+                        dataBase64: dataBase64
+                    )
+                }
+            }
+            self.telegramVoIP.start(payload: payload)
+        }
+
+        nativeProtocols.onCallSignalingData = { [weak self] _, callID, dataBase64 in
+            self?.telegramVoIP.receiveSignalingData(callID: callID, dataBase64: dataBase64)
+        }
+
         nativeProtocols.onCallEnded = { [weak self] _, callID, _ in
-            guard let self,
-                  let current = self.callCoordinator.activeSession,
+            guard let self else { return }
+            self.telegramVoIP.stop()
+            guard let current = self.callCoordinator.activeSession,
                   current.remoteCallID == callID else { return }
             self.callCoordinator.endCall(notifyRemote: false)
         }

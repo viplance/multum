@@ -3,11 +3,14 @@ package telegrambridge
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,7 +39,45 @@ type TelegramEventHandler interface {
 	OnMessageReactionsJSON(accountID string, chatRemoteID string, messageRemoteID string, jsonPayload string)
 	OnArchiveState(accountID string, chatRemoteID string, archived bool)
 	OnIncomingCall(accountID string, chatRemoteID string, peerName string, callID string, isVideo bool)
+	OnCallReadyJSON(accountID string, callID string, jsonPayload string)
+	OnCallSignalingData(accountID string, callID string, dataBase64 string)
 	OnCallEnded(accountID string, callID string, reason string)
+}
+
+type callConnectionDTO struct {
+	ID            int64  `json:"id"`
+	IP            string `json:"ip"`
+	IPv6          string `json:"ipv6"`
+	Port          int    `json:"port"`
+	PeerTagBase64 string `json:"peerTagBase64,omitempty"`
+	Turn          bool   `json:"turn,omitempty"`
+	Stun          bool   `json:"stun,omitempty"`
+	Username      string `json:"username,omitempty"`
+	Password      string `json:"password,omitempty"`
+	TCP           bool   `json:"tcp,omitempty"`
+}
+
+type callReadyDTO struct {
+	CallID           string              `json:"callID"`
+	AuthKeyBase64    string              `json:"authKeyBase64"`
+	KeyFingerprint   int64               `json:"keyFingerprint"`
+	IsOutgoing       bool                `json:"isOutgoing"`
+	IsVideo          bool                `json:"isVideo"`
+	P2PAllowed       bool                `json:"p2pAllowed"`
+	MaxLayer         int                 `json:"maxLayer"`
+	LibraryVersions  []string            `json:"libraryVersions"`
+	Connections      []callConnectionDTO `json:"connections"`
+}
+
+type activeCallState struct {
+	id         int64
+	accessHash int64
+	isOutgoing bool
+	isVideo    bool
+	secretA    *big.Int
+	gA         []byte
+	primeP     *big.Int
+	dhG        int
 }
 
 type conversationDTO struct {
@@ -112,10 +153,11 @@ type TelegramClient struct {
 	chatTitles      map[string]string
 	userNames       map[int64]string
 	readOutboxMaxID map[string]int
-	peerPhotoIDs    map[string]int64
+	peerPhotoIDs     map[string]int64
 	activeCallHashes map[int64]int64
-	avatarAttempted map[string]bool
-	avatarSem       chan struct{}
+	activeCalls      map[int64]*activeCallState
+	avatarAttempted  map[string]bool
+	avatarSem        chan struct{}
 }
 
 var safeFileRegex = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -221,7 +263,17 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 			if t.activeCallHashes == nil {
 				t.activeCallHashes = make(map[int64]int64)
 			}
+			if t.activeCalls == nil {
+				t.activeCalls = make(map[int64]*activeCallState)
+			}
 			t.activeCallHashes[call.ID] = call.AccessHash
+			t.activeCalls[call.ID] = &activeCallState{
+				id:         call.ID,
+				accessHash: call.AccessHash,
+				isOutgoing: false,
+				isVideo:    call.GetVideo(),
+				gA:         append([]byte(nil), call.GAHash...),
+			}
 			t.mu.Unlock()
 			_, _ = t.client.API().PhoneReceivedCall(ctx, tg.InputPhoneCall{
 				ID:         call.ID,
@@ -231,6 +283,40 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 			peerName := t.resolvePeerTitle(&tg.PeerUser{UserID: call.AdminID}, e)
 			isVideo := call.GetVideo()
 			t.handler.OnIncomingCall(t.accountID, chatRemoteID, peerName, fmt.Sprintf("%d", call.ID), isVideo)
+
+		case *tg.PhoneCallAccepted:
+			t.mu.RLock()
+			st := t.activeCalls[call.ID]
+			t.mu.RUnlock()
+			if st != nil && st.secretA != nil && st.primeP != nil && len(call.GB) > 0 {
+				authKey, fingerprint := computeDHKeyAndFingerprint(call.GB, st.secretA, st.primeP)
+				confirmedRes, confirmErr := t.client.API().PhoneConfirmCall(ctx, &tg.PhoneConfirmCallRequest{
+					Peer: tg.InputPhoneCall{
+						ID:         call.ID,
+						AccessHash: call.AccessHash,
+					},
+					GA:             st.gA,
+					KeyFingerprint: fingerprint,
+					Protocol:       defaultCallProtocol(),
+				})
+				if confirmErr == nil && confirmedRes != nil {
+					if confirmedCall, ok := confirmedRes.GetPhoneCall().(*tg.PhoneCall); ok {
+						t.emitCallReady(confirmedCall, authKey, fingerprint, true)
+					}
+				}
+			}
+
+		case *tg.PhoneCall:
+			t.mu.RLock()
+			st := t.activeCalls[call.ID]
+			t.mu.RUnlock()
+			if st != nil && st.secretA != nil && st.primeP != nil && len(call.GAOrB) > 0 {
+				authKey, fingerprint := computeDHKeyAndFingerprint(call.GAOrB, st.secretA, st.primeP)
+				if fingerprint == call.KeyFingerprint {
+					t.emitCallReady(call, authKey, fingerprint, st.isOutgoing)
+				}
+			}
+
 		case *tg.PhoneCallDiscarded:
 			reason := "ended"
 			if r, ok := call.GetReason(); ok && r != nil {
@@ -245,6 +331,17 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 			}
 			t.handler.OnCallEnded(t.accountID, fmt.Sprintf("%d", call.ID), reason)
 		}
+		return nil
+	})
+	dispatcher.OnPhoneCallSignalingData(func(ctx context.Context, e tg.Entities, update *tg.UpdatePhoneCallSignalingData) error {
+		if update == nil || update.PhoneCallID == 0 || len(update.Data) == 0 {
+			return nil
+		}
+		t.handler.OnCallSignalingData(
+			t.accountID,
+			fmt.Sprintf("%d", update.PhoneCallID),
+			base64.StdEncoding.EncodeToString(update.Data),
+		)
 		return nil
 	})
 
@@ -710,15 +807,12 @@ func (t *TelegramClient) StartCall(chatRemoteID string, isVideo bool) (string, e
 	if err != nil {
 		return "", fmt.Errorf("dh config: %w", err)
 	}
-	var dhRand []byte
-	if modified, ok := dhCfg.(*tg.MessagesDhConfig); ok {
-		dhRand = modified.Random
+	dhMod, ok := dhCfg.(*tg.MessagesDhConfig)
+	if !ok || len(dhMod.P) == 0 || dhMod.G == 0 {
+		return "", errors.New("invalid DH configuration from Telegram")
 	}
-	if len(dhRand) < 32 {
-		dhRand = make([]byte, 256)
-		_, _ = rand.Read(dhRand)
-	}
-	gaHash := sha256.Sum256(dhRand)
+	secretA, gA, primeP := generateDHKeyPair(dhMod.G, dhMod.P, dhMod.Random)
+	gaHash := sha256.Sum256(gA)
 
 	res, err := t.client.API().PhoneRequestCall(ctx, &tg.PhoneRequestCallRequest{
 		UserID: &tg.InputUser{
@@ -727,18 +821,8 @@ func (t *TelegramClient) StartCall(chatRemoteID string, isVideo bool) (string, e
 		},
 		RandomID: int(randomInt64() & 0x7fffffff),
 		GAHash:   gaHash[:],
-		Protocol: tg.PhoneCallProtocol{
-			UDPP2P:       true,
-			UDPReflector: true,
-			MinLayer:     65,
-			MaxLayer:     92,
-			LibraryVersions: []string{
-				"11.0.0", "10.0.0", "9.0.0", "8.0.0", "7.0.0",
-				"6.0.0", "5.0.0", "4.1.2", "4.0.2", "4.0.1", "4.0.0",
-				"3.0.0", "2.7.7", "2.4.4",
-			},
-		},
-		Video: isVideo,
+		Protocol: defaultCallProtocol(),
+		Video:    isVideo,
 	})
 	if err != nil {
 		return "", err
@@ -758,11 +842,193 @@ func (t *TelegramClient) StartCall(chatRemoteID string, isVideo bool) (string, e
 		if t.activeCallHashes == nil {
 			t.activeCallHashes = make(map[int64]int64)
 		}
+		if t.activeCalls == nil {
+			t.activeCalls = make(map[int64]*activeCallState)
+		}
 		t.activeCallHashes[callID] = accessHash
+		t.activeCalls[callID] = &activeCallState{
+			id:         callID,
+			accessHash: accessHash,
+			isOutgoing: true,
+			isVideo:    isVideo,
+			secretA:    secretA,
+			gA:         gA,
+			primeP:     primeP,
+			dhG:        dhMod.G,
+		}
 		t.mu.Unlock()
 		return fmt.Sprintf("%d", callID), nil
 	}
 	return "", nil
+}
+
+// AcceptCall answers an incoming Telegram VoIP call by generating DH g_b and calling PhoneAcceptCall.
+func (t *TelegramClient) AcceptCall(callIDStr string) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	callID, err := strconv.ParseInt(strings.TrimSpace(callIDStr), 10, 64)
+	if err != nil || callID == 0 {
+		return errors.New("invalid Telegram call ID")
+	}
+	t.mu.RLock()
+	accessHash := t.activeCallHashes[callID]
+	st := t.activeCalls[callID]
+	t.mu.RUnlock()
+
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+	dhCfg, err := t.client.API().MessagesGetDhConfig(ctx, &tg.MessagesGetDhConfigRequest{
+		Version:      0,
+		RandomLength: 256,
+	})
+	if err != nil {
+		return fmt.Errorf("dh config: %w", err)
+	}
+	dhMod, ok := dhCfg.(*tg.MessagesDhConfig)
+	if !ok || len(dhMod.P) == 0 || dhMod.G == 0 {
+		return errors.New("invalid DH configuration")
+	}
+	secretB, gB, primeP := generateDHKeyPair(dhMod.G, dhMod.P, dhMod.Random)
+	t.mu.Lock()
+	if st == nil {
+		st = &activeCallState{id: callID, accessHash: accessHash}
+		if t.activeCalls == nil {
+			t.activeCalls = make(map[int64]*activeCallState)
+		}
+		t.activeCalls[callID] = st
+	}
+	st.secretA = secretB
+	st.gA = gB
+	st.primeP = primeP
+	st.dhG = dhMod.G
+	t.mu.Unlock()
+
+	_, err = t.client.API().PhoneAcceptCall(ctx, &tg.PhoneAcceptCallRequest{
+		Peer: tg.InputPhoneCall{
+			ID:         callID,
+			AccessHash: accessHash,
+		},
+		GB:       gB,
+		Protocol: defaultCallProtocol(),
+	})
+	return err
+}
+
+// SendSignalingData relays opaque WebRTC signaling payloads to the peer over MTProto.
+func (t *TelegramClient) SendSignalingData(callIDStr string, dataBase64 string) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	callID, err := strconv.ParseInt(strings.TrimSpace(callIDStr), 10, 64)
+	if err != nil || callID == 0 {
+		return nil
+	}
+	rawData, err := base64.StdEncoding.DecodeString(strings.TrimSpace(dataBase64))
+	if err != nil || len(rawData) == 0 {
+		return nil
+	}
+	t.mu.RLock()
+	accessHash := t.activeCallHashes[callID]
+	t.mu.RUnlock()
+
+	ctx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
+	defer cancel()
+	_, err = t.client.API().PhoneSendSignalingData(ctx, &tg.PhoneSendSignalingDataRequest{
+		Peer: tg.InputPhoneCall{
+			ID:         callID,
+			AccessHash: accessHash,
+		},
+		Data: rawData,
+	})
+	return err
+}
+
+func defaultCallProtocol() tg.PhoneCallProtocol {
+	return tg.PhoneCallProtocol{
+		UDPP2P:       true,
+		UDPReflector: true,
+		MinLayer:     65,
+		MaxLayer:     92,
+		LibraryVersions: []string{
+			"11.0.0", "10.0.0", "9.0.0", "8.0.0", "7.0.0",
+			"6.0.0", "5.0.0", "4.1.2", "4.0.2", "4.0.1", "4.0.0",
+			"3.0.0", "2.7.7", "2.4.4",
+		},
+	}
+}
+
+func generateDHKeyPair(g int, pBytes, randomSeed []byte) (*big.Int, []byte, *big.Int) {
+	primeP := new(big.Int).SetBytes(pBytes)
+	randBuf := make([]byte, 256)
+	_, _ = rand.Read(randBuf)
+	for i := 0; i < len(randBuf) && i < len(randomSeed); i++ {
+		randBuf[i] ^= randomSeed[i]
+	}
+	secret := new(big.Int).SetBytes(randBuf)
+	pub := new(big.Int).Exp(big.NewInt(int64(g)), secret, primeP)
+	pubBytes := make([]byte, 256)
+	pub.FillBytes(pubBytes)
+	return secret, pubBytes, primeP
+}
+
+func computeDHKeyAndFingerprint(peerPubBytes []byte, secret *big.Int, primeP *big.Int) ([]byte, int64) {
+	peerPub := new(big.Int).SetBytes(peerPubBytes)
+	shared := new(big.Int).Exp(peerPub, secret, primeP)
+	keyBytes := make([]byte, 256)
+	shared.FillBytes(keyBytes)
+	sum := sha1.Sum(keyBytes)
+	fingerprint := int64(binary.LittleEndian.Uint64(sum[12:20]))
+	return keyBytes, fingerprint
+}
+
+func (t *TelegramClient) emitCallReady(call *tg.PhoneCall, authKey []byte, fingerprint int64, isOutgoing bool) {
+	if call == nil {
+		return
+	}
+	conns := make([]callConnectionDTO, 0, len(call.Connections))
+	for _, connClass := range call.Connections {
+		switch c := connClass.(type) {
+		case *tg.PhoneConnection:
+			conns = append(conns, callConnectionDTO{
+				ID:            c.ID,
+				IP:            c.IP,
+				IPv6:          c.Ipv6,
+				Port:          c.Port,
+				PeerTagBase64: base64.StdEncoding.EncodeToString(c.PeerTag),
+				TCP:           c.GetTCP(),
+			})
+		case *tg.PhoneConnectionWebrtc:
+			conns = append(conns, callConnectionDTO{
+				ID:       c.ID,
+				IP:       c.IP,
+				IPv6:     c.Ipv6,
+				Port:     c.Port,
+				Turn:     c.GetTurn(),
+				Stun:     c.GetStun(),
+				Username: c.Username,
+				Password: c.Password,
+			})
+		}
+	}
+	payload := callReadyDTO{
+		CallID:          fmt.Sprintf("%d", call.ID),
+		AuthKeyBase64:   base64.StdEncoding.EncodeToString(authKey),
+		KeyFingerprint:  fingerprint,
+		IsOutgoing:      isOutgoing,
+		IsVideo:         call.GetVideo(),
+		P2PAllowed:      call.GetP2PAllowed(),
+		MaxLayer:        call.Protocol.MaxLayer,
+		LibraryVersions: call.Protocol.LibraryVersions,
+		Connections:     conns,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	t.handler.OnCallReadyJSON(t.accountID, fmt.Sprintf("%d", call.ID), string(raw))
 }
 
 // DiscardCall hangs up or declines an active Telegram call by ID.

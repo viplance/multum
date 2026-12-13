@@ -13,6 +13,8 @@ public struct TelegramNativeCallbacks: Sendable {
     public var onMessageReactions: @Sendable (UUID, String, String, [NativeReactionPayload]) -> Void
     public var onArchiveState: @Sendable (UUID, String, Bool) -> Void
     public var onIncomingCall: @Sendable (UUID, String, String, String, Bool) -> Void
+    public var onCallReady: @Sendable (UUID, TelegramCallReadyPayload) -> Void
+    public var onCallSignalingData: @Sendable (UUID, String, String) -> Void
     public var onCallEnded: @Sendable (UUID, String, String) -> Void
 
     public init(
@@ -26,6 +28,8 @@ public struct TelegramNativeCallbacks: Sendable {
         onMessageReactions: @escaping @Sendable (UUID, String, String, [NativeReactionPayload]) -> Void = { _, _, _, _ in },
         onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in },
         onIncomingCall: @escaping @Sendable (UUID, String, String, String, Bool) -> Void = { _, _, _, _, _ in },
+        onCallReady: @escaping @Sendable (UUID, TelegramCallReadyPayload) -> Void = { _, _ in },
+        onCallSignalingData: @escaping @Sendable (UUID, String, String) -> Void = { _, _, _ in },
         onCallEnded: @escaping @Sendable (UUID, String, String) -> Void = { _, _, _ in }
     ) {
         self.onQRCode = onQRCode
@@ -38,6 +42,8 @@ public struct TelegramNativeCallbacks: Sendable {
         self.onMessageReactions = onMessageReactions
         self.onArchiveState = onArchiveState
         self.onIncomingCall = onIncomingCall
+        self.onCallReady = onCallReady
+        self.onCallSignalingData = onCallSignalingData
         self.onCallEnded = onCallEnded
     }
 }
@@ -105,6 +111,19 @@ private final class TelegramBridgeDelegate: NSObject, TelegrambridgeTelegramEven
     func onIncomingCall(_ accountID: String?, chatRemoteID: String?, peerName: String?, callID: String?, isVideo: Bool) {
         guard let chatRemoteID, let callID, !callID.isEmpty else { return }
         callbacks.onIncomingCall(self.accountID, chatRemoteID, peerName ?? chatRemoteID, callID, isVideo)
+    }
+
+    func onCallReadyJSON(_ accountID: String?, callID: String?, jsonPayload: String?) {
+        guard let jsonPayload, let data = jsonPayload.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(TelegramCallReadyPayload.self, from: data) else {
+            return
+        }
+        callbacks.onCallReady(self.accountID, payload)
+    }
+
+    func onCallSignalingData(_ accountID: String?, callID: String?, dataBase64: String?) {
+        guard let callID, !callID.isEmpty, let dataBase64, !dataBase64.isEmpty else { return }
+        callbacks.onCallSignalingData(self.accountID, callID, dataBase64)
     }
 
     func onCallEnded(_ accountID: String?, callID: String?, reason: String?) {
@@ -234,6 +253,14 @@ public final class TelegramNativeSession: @unchecked Sendable {
 
     public func discardCall(callID: String) throws {
         try client.discardCall(callID)
+    }
+
+    public func acceptCall(callID: String) throws {
+        try client.acceptCall(callID)
+    }
+
+    public func sendSignalingData(callID: String, dataBase64: String) throws {
+        try client.sendSignalingData(callID, dataBase64: dataBase64)
     }
 
     public func downloadMedia(messageRemoteID: String, filename: String, remotePayload: String) throws -> String {

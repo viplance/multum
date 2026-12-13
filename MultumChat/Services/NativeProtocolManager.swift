@@ -28,6 +28,8 @@ public final class NativeProtocolManager {
     public var onAccountIdentifierDetected: (@MainActor (UUID, String) -> Void)?
     public var onSyncStatusChange: (@MainActor (UUID, Bool, String?) -> Void)?
     public var onIncomingCall: (@MainActor (UUID, ProviderID, String, String, String, Bool) -> Void)?
+    public var onCallReady: (@MainActor (UUID, TelegramCallReadyPayload) -> Void)?
+    public var onCallSignalingData: (@MainActor (UUID, String, String) -> Void)?
     public var onCallEnded: (@MainActor (UUID, String, String) -> Void)?
 
     private var whatsappSessions: [UUID: WhatsAppNativeSession] = [:]
@@ -527,6 +529,22 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func acceptCall(session: CallSession) async {
+        guard session.providerID == .telegram,
+              let callID = session.remoteCallID, !callID.isEmpty,
+              let tgSession = telegramSessions[session.accountID], tgSession.isConnected else { return }
+        await Task.detached(priority: .userInitiated) {
+            try? tgSession.acceptCall(callID: callID)
+        }.value
+    }
+
+    public func sendCallSignalingData(accountID: UUID, callID: String, dataBase64: String) {
+        guard let tgSession = telegramSessions[accountID], tgSession.isConnected else { return }
+        Task.detached(priority: .userInitiated) {
+            try? tgSession.sendSignalingData(callID: callID, dataBase64: dataBase64)
+        }
+    }
+
     public func endOrDeclineCall(session: CallSession) async {
         guard let callID = session.remoteCallID, !callID.isEmpty else { return }
         switch session.providerID {
@@ -791,6 +809,16 @@ public final class NativeProtocolManager {
             onIncomingCall: { [weak self] id, chatRemoteID, peerName, callID, isVideo in
                 Task { @MainActor in
                     self?.onIncomingCall?(id, .telegram, chatRemoteID, peerName, callID, isVideo)
+                }
+            },
+            onCallReady: { [weak self] id, payload in
+                Task { @MainActor in
+                    self?.onCallReady?(id, payload)
+                }
+            },
+            onCallSignalingData: { [weak self] id, callID, dataBase64 in
+                Task { @MainActor in
+                    self?.onCallSignalingData?(id, callID, dataBase64)
                 }
             },
             onCallEnded: { [weak self] id, callID, reason in

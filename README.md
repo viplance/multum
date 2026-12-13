@@ -7,7 +7,7 @@
 - **Apple Platforms**: macOS 15+ (Apple Silicon & Intel) and iOS 18+
 - **Built-in Messengers (8)**:
   - **Email** (direct local IMAP4rev1 + SMTP over TLS via `Network.framework`, grouped by sender with RFC 5322 reply-thread linking)
-  - **Telegram** (local MTProto/Web session & Bot transport + audio/video call launch)
+  - **Telegram** (native MTProto transport + in-app P2P VoIP calls via `ntgcalls` on macOS `arm64`, `tg://` handoff on iOS)
   - **WhatsApp** (local Multi-Device companion session with per-account isolation, supports multiple accounts)
   - **Facebook Messenger** (local Lightspeed/Web session + audio/video call bridge)
   - **LinkedIn** (local Voyager Messaging adapter)
@@ -21,13 +21,14 @@
 - **Unified Messenger UI**: Left sidebar with personal & group chats tagged with crisp messenger badges and account labels; right detail pane with live chat bubbles or email reply-linked threads.
 - **Email Sender Grouping + Reply Chains**: Incoming and outgoing emails with the same correspondent are grouped into one sender conversation, and linked into reply trees via `Message-ID`, `In-Reply-To`, and `References`.
 - **Multi-Account + Per-Account Notification Toggles**: Add any number of accounts per messenger (e.g., WhatsApp Personal + WhatsApp Work) and toggle notifications individually per account.
-- **Audio & Video Calls**: Integrated `AVFoundation` audio/video call overlay (`CallKit` on iOS) with provider call handoff / local preview.
+- **Audio & Video Calls**: Integrated `AVFoundation` audio/video call overlay (`CallKit` on iOS), in-app Telegram P2P VoIP on macOS `arm64` via `ntgcalls`, and provider call handoff / local preview.
 - **On-Device Apple AI (Neural Engine)**: Summarizes threads and suggests smart replies locally via Apple `FoundationModels` (when available) or `NaturalLanguage` — zero cloud telemetry.
 
 ## Quick Start
 
 ```bash
-# 1. Generate app icons & Xcode project
+# 1. Fetch macOS Telegram VoIP runtime (`ntgcalls`) & generate icons/Xcode project
+pnpm run build:tgcalls
 pnpm run build:icons
 pnpm run generate
 

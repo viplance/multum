@@ -4,6 +4,7 @@ build/
 Packages/MultumKit/.build/
 Packages/MultumKit/.swiftpm/
 Packages/MultumKit/Binaries/*.xcframework
+Packages/MultumKit/Binaries/ntgcalls/
 MultumChat.xcodeproj/xcuserdata/
 *.xcuserstate
 *.dmg
