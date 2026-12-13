@@ -728,11 +728,15 @@ func (t *TelegramClient) StartCall(chatRemoteID string, isVideo bool) (string, e
 		RandomID: int(randomInt64() & 0x7fffffff),
 		GAHash:   gaHash[:],
 		Protocol: tg.PhoneCallProtocol{
-			UDPP2P:          true,
-			UDPReflector:    true,
-			MinLayer:        65,
-			MaxLayer:        92,
-			LibraryVersions: []string{"4.0.0"},
+			UDPP2P:       true,
+			UDPReflector: true,
+			MinLayer:     65,
+			MaxLayer:     92,
+			LibraryVersions: []string{
+				"11.0.0", "10.0.0", "9.0.0", "8.0.0", "7.0.0",
+				"6.0.0", "5.0.0", "4.1.2", "4.0.2", "4.0.1", "4.0.0",
+				"3.0.0", "2.7.7", "2.4.4",
+			},
 		},
 		Video: isVideo,
 	})
