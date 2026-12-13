@@ -1435,6 +1435,31 @@ public final class WebSessionBridge {
         extractConversationsJS: """
         (() => {
             \(jsTextHelper)
+            const parseAbsTs = (el) => {
+                const tsNode = el.matches?.('[data-absolute-timestamp]') ? el : el.querySelector?.('[data-absolute-timestamp]');
+                const raw = (tsNode?.getAttribute('data-absolute-timestamp') || '').trim();
+                if (/^\\d{10,16}$/.test(raw)) {
+                    const num = Number(raw);
+                    const d = new Date(num < 1e12 ? num * 1000 : num);
+                    if (!isNaN(d.getTime())) return d.toISOString();
+                }
+                const tipEl = el.querySelector?.('[data-create-time], span[data-tooltip][aria-label], [aria-label*="202"]');
+                const tip = (tipEl?.getAttribute('data-create-time') || tipEl?.getAttribute('aria-label') || tipEl?.getAttribute('data-tooltip') || '').trim();
+                if (tip && /\\d{1,2}:\\d{2}/.test(tip)) return tip;
+                return '';
+            };
+            const pickHiResAvatar = (row) => {
+                const imgs = Array.from(row.querySelectorAll('img[src]'));
+                const target = imgs.find(img => {
+                    const s = img.currentSrc || img.src || '';
+                    return s && !s.includes('emoji') && !s.includes('cleardot') && (s.includes('googleusercontent') || img.getBoundingClientRect().width >= 18);
+                }) || imgs[0];
+                const raw = (target?.currentSrc || target?.src || '').trim();
+                if (!raw) return '';
+                return raw
+                    .replace(/=(s|w)\\d+(-h\\d+)?[^"'&\\s]*/i, '=s160-c')
+                    .replace(/([?&]sz=)\\d+/i, '$1160');
+            };
             const rows = Array.from(document.querySelectorAll('[data-group-id], [aria-label*="Direct messages" i] [role="listitem"], [aria-label*="Spaces" i] [role="listitem"], [role="treeitem"]'));
             const items = [];
             const seen = new Set();
@@ -1447,21 +1472,88 @@ public final class WebSessionBridge {
                 if (seen.has(key)) continue;
                 seen.add(key);
                 const preview = lines[1] || '';
-                const timeText = extractRowTime(row, lines);
+                const timeText = parseAbsTs(row) || extractRowTime(row, lines);
                 const isGroup = id.startsWith('space/') || Boolean(row.closest('[aria-label*="Spaces" i]'));
-                const avatarUrl = (row.querySelector('img[src]')?.src || '');
+                const avatarUrl = pickHiResAvatar(row);
                 items.push({ id, title, preview, unread: 0, isGroup, timeText, avatarUrl });
                 if (items.length >= 50) break;
             }
             return JSON.stringify(items);
         })();
         """,
-        hasMessagesJS: "Boolean(document.querySelector('[data-message-id], [role=\"list\"] [role=\"listitem\"]'))",
-        extractMessagesJS: makeGenericExtractMessagesJS(
-            rowSelector: "[data-message-id]",
-            senderSelector: "[data-member-id], [role=\"heading\"]",
-            bodySelector: "[data-message-text], [jsname]"
-        ),
+        hasMessagesJS: "Boolean(document.querySelector('[data-message-id], [data-topic-id] [role=\"listitem\"], [role=\"list\"] [role=\"listitem\"]'))",
+        extractMessagesJS: """
+        (() => {
+            \(jsTextHelper)
+            \(jsImageToDataURLHelper)
+            const fileExtRegex = /\\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|csv|txt|rtf|pages|numbers|key|mp3|ogg|wav|mp4|mov)\\b/i;
+            const parseMsgTime = (node) => {
+                const tsNode = (node.hasAttribute('data-absolute-timestamp') ? node : null)
+                    || node.querySelector('[data-absolute-timestamp]')
+                    || node.closest('[data-absolute-timestamp]')
+                    || node.closest('[data-topic-id]')?.querySelector('[data-absolute-timestamp]');
+                const raw = (tsNode?.getAttribute('data-absolute-timestamp') || '').trim();
+                if (/^\\d{10,16}$/.test(raw)) {
+                    const num = Number(raw);
+                    const d = new Date(num < 1e12 ? num * 1000 : num);
+                    if (!isNaN(d.getTime())) return d.toISOString();
+                }
+                const tipEl = node.querySelector('time[datetime], time, [data-tooltip], [aria-label*=":" ]')
+                    || node.closest('[data-topic-id]')?.querySelector('time[datetime], time, [data-tooltip], [aria-label*=":" ]');
+                const attr = (tipEl?.getAttribute('datetime') || tipEl?.getAttribute('data-tooltip') || tipEl?.getAttribute('aria-label') || '').trim();
+                if (attr && (/\\d{1,2}:\\d{2}/.test(attr) || /^\\d{4}-\\d{2}-\\d{2}/.test(attr))) return attr;
+                const txt = elText(tipEl);
+                if (txt && /\\d{1,2}:\\d{2}/.test(txt)) return txt;
+                return '';
+            };
+            let nodes = Array.from(document.querySelectorAll('[data-message-id]'));
+            if (nodes.length === 0) {
+                nodes = Array.from(document.querySelectorAll('[data-topic-id] [role="listitem"], [role="main"] [role="listitem"]'));
+            }
+            nodes = nodes.slice(-100);
+            const items = [];
+            for (const node of nodes) {
+                const remoteID = (node.getAttribute('data-message-id') || node.id || '').trim();
+                const senderEl = node.querySelector('[data-member-id], [data-sender-name], [data-name], [role="heading"]')
+                    || node.closest('[data-topic-id]')?.querySelector('[data-member-id], [data-sender-name], [role="heading"]');
+                const sender = elText(senderEl);
+                const bodyEl = node.querySelector('[data-message-text], div[jsname][dir="auto"], div[jsname][dir="ltr"]');
+                let body = elText(bodyEl);
+                if (!body) {
+                    const lines = elText(node).split('\\n').map(s => s.trim()).filter(Boolean)
+                        .filter(l => l !== sender && !/^\\d{1,2}:\\d{2}(\\s?[AP]M)?$/i.test(l));
+                    body = lines.join('\\n').trim();
+                }
+                const timeText = parseMsgTime(node);
+                const isOutgoing = Boolean(node.closest('[data-is-me="true"], [data-self-authored="true"]'));
+
+                const attachments = [];
+                const seenFiles = new Set();
+                for (const el of Array.from(node.querySelectorAll('a[download], a[href], span, div[title]'))) {
+                    const candidate = (el.getAttribute('download') || el.getAttribute('title') || elText(el)).trim();
+                    if (candidate && candidate.length <= 160 && !candidate.includes('\\n') && fileExtRegex.test(candidate) && !seenFiles.has(candidate)) {
+                        seenFiles.add(candidate);
+                        attachments.push({ kind: 'document', filename: candidate, dataURL: '' });
+                    }
+                }
+                if (node.querySelector('audio')) attachments.push({ kind: 'audio', filename: 'Voice Message.ogg', dataURL: '' });
+                const hasVideo = Boolean(node.querySelector('video'));
+                if (hasVideo) attachments.push({ kind: 'video', filename: 'Video.mp4', dataURL: '' });
+                for (const img of Array.from(node.querySelectorAll('img'))) {
+                    const src = img.currentSrc || img.src || '';
+                    if (!src || src.includes('emoji') || src.includes('googleusercontent.com/a')) continue;
+                    const rect = img.getBoundingClientRect();
+                    if (src.startsWith('blob:') || src.startsWith('data:image/') || (rect.width >= 60 && rect.height >= 40)) {
+                        attachments.push({ kind: 'image', filename: hasVideo ? 'Video Preview.jpg' : 'Photo.jpg', dataURL: imgToDataURL(img) });
+                        break;
+                    }
+                }
+                if (!body && attachments.length === 0) continue;
+                items.push({ remoteID, isOutgoing, deliveryStatus: isOutgoing ? 'sent' : 'read', sender, body, timeText, attachments });
+            }
+            return JSON.stringify(items);
+        })();
+        """,
         scrollOlderJS: """
         (() => {
             \(jsScrollUpHelper)
@@ -1482,7 +1574,7 @@ public final class WebSessionBridge {
             return """
             (() => {
                 \(jsInsertAndSendHelper)
-                return insertTextAndSend(\(escaped), 'div[contenteditable="true"][aria-label*="Message" i], div[role="textbox"][contenteditable="true"]', 'button[aria-label*="Send message" i]');
+                return insertTextAndSend(\(escaped), 'div[contenteditable="true"][aria-label*="Message" i], div[contenteditable="true"][aria-label*="Send a message" i], div[role="textbox"][contenteditable="true"], div[contenteditable="true"]', 'button[aria-label*="Send" i], button[data-tooltip*="Send" i]');
             })();
             """
         }
@@ -1508,8 +1600,20 @@ public final class WebSessionBridge {
         isoPlain.formatOptions = [.withInternetDateTime]
         if let d = isoPlain.date(from: trimmed) { return d }
 
+        if let epoch = Double(trimmed), epoch > 1_000_000_000 {
+            let seconds = epoch > 100_000_000_000 ? epoch / 1000.0 : epoch
+            return Date(timeIntervalSince1970: seconds)
+        }
+
         let lower = trimmed.lowercased()
         if lower == "now" || lower == "just now" {
+            return now
+        }
+        if lower.hasPrefix("today,") {
+            let remainder = String(trimmed.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+            if !remainder.isEmpty, let d = parseWebTimestamp(remainder, referenceNow: now) {
+                return d
+            }
             return now
         }
         if lower.hasPrefix("yesterday") {
@@ -1555,7 +1659,9 @@ public final class WebSessionBridge {
         // Explicit calendar dates
         let fullFormats = [
             "dd/MM/yyyy", "d/M/yyyy", "dd.MM.yyyy", "MM/dd/yyyy", "yyyy-MM-dd",
-            "MMM d, yyyy", "MMM d, yyyy h:mm a", "MMM d, h:mm a", "MMM d", "d MMM", "d MMM yyyy"
+            "yyyy-MM-dd HH:mm:ss", "MMM d, yyyy, h:mm a", "MMM d, yyyy, HH:mm",
+            "MMM d, yyyy", "MMM d, yyyy h:mm a", "MMM d, h:mm a", "MMM d",
+            "d MMM yyyy, HH:mm", "d MMM, HH:mm", "d MMM", "d MMM yyyy"
         ]
         for fmt in fullFormats {
             let df = DateFormatter()

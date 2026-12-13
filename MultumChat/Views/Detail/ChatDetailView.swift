@@ -140,22 +140,10 @@ struct ChatDetailView: View {
             MessengerBadgeView(descriptor: descriptor, fallbackID: conversation.providerID, size: 32)
 
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(conversation.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if let acc = account {
-                        Text(acc.displayName)
-                            .font(.caption2.weight(.medium))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.secondary.opacity(0.14)))
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text(conversation.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 if let subtitle = conversation.subtitle {
                     Text(subtitle)
                         .font(.caption)

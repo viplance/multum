@@ -6,12 +6,15 @@ struct AddAccountSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
+    var editingAccount: Account? = nil
+
     private struct NativeAuthTarget: Identifiable {
         let id: UUID
         let descriptor: ProviderDescriptor
     }
 
     @State private var draftAccountID = UUID()
+    @State private var didLoadEditingAccount = false
     @State private var authenticatedNativeAccountID: UUID?
     @State private var selectedProviderID: ProviderID = .whatsapp
     @State private var displayName: String = ""
@@ -50,6 +53,7 @@ struct AddAccountSheet: View {
                             .tag(desc.id)
                         }
                     }
+                    .disabled(editingAccount != nil)
 
                     if let note = currentDescriptor?.unofficialProtocolNote {
                         Label(note, systemImage: "info.circle")
@@ -76,6 +80,19 @@ struct AddAccountSheet: View {
                             } else {
                                 TextField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
                             }
+                        }
+
+                        if connectionFields.contains(where: { $0.key == "accessToken" }) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Personal Gmail: leave token empty and use 'Sign In with \(currentDescriptor?.displayName ?? "Google Chat")' below.")
+                                Text("Google Workspace API: get an OAuth2 accessToken with scopes chat.spaces.readonly & chat.messages.")
+                                if let playgroundURL = URL(string: "https://developers.google.com/oauthplayground/") {
+                                    Link("Open Google OAuth Playground", destination: playgroundURL)
+                                        .font(.caption.weight(.medium))
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -117,17 +134,23 @@ struct AddAccountSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Add Account")
+            .navigationTitle(editingAccount == nil ? "Add Account" : "Edit Account")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        appState.clearBufferedNativeEvents(for: draftAccountID)
-                        appState.nativeProtocols.disconnect(accountID: draftAccountID)
+                        if editingAccount == nil {
+                            appState.clearBufferedNativeEvents(for: draftAccountID)
+                            appState.nativeProtocols.disconnect(accountID: draftAccountID)
+                        }
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Adding..." : "Add Account") {
+                    Button(
+                        editingAccount == nil
+                            ? (isSaving ? "Adding..." : "Add Account")
+                            : (isSaving ? "Saving..." : "Save Changes")
+                    ) {
                         saveAccount()
                     }
                     .disabled(!canSaveAccount || isSaving)
@@ -167,7 +190,11 @@ struct AddAccountSheet: View {
                 }
             }
         }
+        .onAppear {
+            loadEditingAccountIfNeeded()
+        }
         .onChange(of: selectedProviderID) { _, _ in
+            guard editingAccount == nil else { return }
             appState.clearBufferedNativeEvents(for: draftAccountID)
             appState.nativeProtocols.disconnect(accountID: draftAccountID)
             draftAccountID = UUID()
@@ -210,11 +237,32 @@ struct AddAccountSheet: View {
     }
 
     private var canSaveAccount: Bool {
+        if editingAccount != nil {
+            return !effectiveDisplayName.isEmpty || !effectiveIdentifier.isEmpty
+        }
         if !effectiveIdentifier.isEmpty {
             return true
         }
         return (currentDescriptor?.identifierRequired == false)
             && (isNativeAuthenticated || !capturedCookies.isEmpty || hasConnectionFieldValue)
+    }
+
+    private func loadEditingAccountIfNeeded() {
+        guard !didLoadEditingAccount, let existing = editingAccount else { return }
+        didLoadEditingAccount = true
+        draftAccountID = existing.id
+        selectedProviderID = existing.providerID
+        displayName = existing.displayName
+        identifier = existing.accountIdentifier
+        notificationsEnabled = existing.notificationsEnabled
+
+        let creds = appState.keychain.load(for: existing.id)
+        var merged = existing.config
+        for (k, v) in creds.secrets {
+            merged[k] = v
+        }
+        fieldValues = merged
+        capturedCookies = creds.cookies
     }
 
     private var resolvedIdentifierForSave: String {
@@ -251,20 +299,39 @@ struct AddAccountSheet: View {
         }
 
         Task {
-            let finalAccountID = authenticatedNativeAccountID ?? draftAccountID
-            if let capturedWebView {
-                appState.webBridge.adopt(webView: capturedWebView, for: finalAccountID)
+            if let existing = editingAccount {
+                if let capturedWebView {
+                    appState.webBridge.adopt(webView: capturedWebView, for: existing.id)
+                }
+                if !capturedCookies.isEmpty {
+                    var creds = appState.keychain.load(for: existing.id)
+                    creds.cookies.merge(capturedCookies) { _, new in new }
+                    try? appState.keychain.save(creds, for: existing.id)
+                }
+                await appState.updateAccount(
+                    id: existing.id,
+                    displayName: effectiveDisplayName,
+                    identifier: resolvedIdentifierForSave,
+                    notificationsEnabled: notificationsEnabled,
+                    config: config,
+                    secrets: secrets
+                )
+            } else {
+                let finalAccountID = authenticatedNativeAccountID ?? draftAccountID
+                if let capturedWebView {
+                    appState.webBridge.adopt(webView: capturedWebView, for: finalAccountID)
+                }
+                await appState.addAccount(
+                    id: finalAccountID,
+                    providerID: selectedProviderID,
+                    displayName: effectiveDisplayName,
+                    identifier: resolvedIdentifierForSave,
+                    notificationsEnabled: notificationsEnabled,
+                    config: config,
+                    secrets: secrets,
+                    cookies: capturedCookies
+                )
             }
-            await appState.addAccount(
-                id: finalAccountID,
-                providerID: selectedProviderID,
-                displayName: effectiveDisplayName,
-                identifier: resolvedIdentifierForSave,
-                notificationsEnabled: notificationsEnabled,
-                config: config,
-                secrets: secrets,
-                cookies: capturedCookies
-            )
             isSaving = false
             dismiss()
         }

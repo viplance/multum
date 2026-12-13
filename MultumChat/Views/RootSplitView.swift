@@ -51,11 +51,17 @@ struct RootSplitView: View {
                 .environment(appState)
         }
         .background {
-            WebBridgeHostView(bridge: appState.webBridge)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Color.clear
+                .frame(width: 1, height: 1)
+                .overlay(alignment: .topLeading) {
+                    WebBridgeHostView(bridge: appState.webBridge)
+                        .frame(width: 1024, height: 768)
+                }
+                .clipped()
                 .opacity(0.001)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
     }
 }

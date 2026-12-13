@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     var showsDoneButton: Bool = true
     @State private var showingAddAccount = false
+    @State private var editingAccount: Account?
     @State private var webAuthAccount: Account?
     @State private var nativeAuthAccount: Account?
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
@@ -33,6 +34,10 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showingAddAccount) {
                 AddAccountSheet()
+                    .environment(appState)
+            }
+            .sheet(item: $editingAccount) { account in
+                AddAccountSheet(editingAccount: account)
                     .environment(appState)
             }
             .sheet(item: $nativeAuthAccount) { account in
@@ -164,6 +169,14 @@ struct SettingsView: View {
                 .buttonStyle(.borderless)
                 .hoverTooltip("Sign in or refresh \(descriptor?.displayName ?? "account") session")
             }
+
+            Button {
+                editingAccount = account
+            } label: {
+                Image(systemName: "pencil")
+            }
+            .buttonStyle(.borderless)
+            .hoverTooltip("Edit \(account.displayName)")
 
             Button(role: .destructive) {
                 Task { await appState.deleteAccount(id: account.id) }

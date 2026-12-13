@@ -276,7 +276,7 @@ public final class AppState {
                     } else {
                         nativeProtocols.connect(account: acc)
                     }
-                } else if desc.webLoginURL != nil {
+                } else if shouldUseWebBridge(for: acc, descriptor: desc) {
                     isLoadingMessages = true
                     webBridge.syncMessages(account: acc, conversation: conv, descriptor: desc) { [weak self] fetched in
                         guard let self else { return }
@@ -336,7 +336,7 @@ public final class AppState {
               let acc = account(for: conv.accountID),
               !acc.isDemo,
               let desc = registry.descriptor(for: acc.providerID),
-              desc.authStrategy == .qrOrPhone || desc.webLoginURL != nil else {
+              desc.authStrategy == .qrOrPhone || shouldUseWebBridge(for: acc, descriptor: desc) else {
             return
         }
 
@@ -489,7 +489,7 @@ public final class AppState {
                             reactions: newMessage.reactions
                         )
                     }
-                } else if desc.webLoginURL != nil {
+                } else if shouldUseWebBridge(for: acc, descriptor: desc) {
                     webBridge.sendMessage(account: acc, conversation: conv, body: trimmed, descriptor: desc) { _ in }
                 }
             }
@@ -718,7 +718,7 @@ public final class AppState {
                             reactions: newMessage.reactions
                         )
                     }
-                } else if desc.webLoginURL != nil {
+                } else if shouldUseWebBridge(for: acc, descriptor: desc) {
                     webBridge.sendAttachment(
                         account: acc,
                         conversation: conv,
@@ -776,23 +776,10 @@ public final class AppState {
 
             if let desc = registry.descriptor(for: providerID), desc.authStrategy == .qrOrPhone {
                 nativeProtocols.connect(account: account)
-            } else if let desc = registry.descriptor(for: providerID), desc.webLoginURL != nil {
+            } else if let desc = registry.descriptor(for: providerID), shouldUseWebBridge(for: account, descriptor: desc) {
                 syncWebAccount(account, descriptor: desc)
-            } else if let provider = registry.provider(for: providerID) {
-                let label = registry.descriptor(for: providerID)?.displayName ?? providerID.rawValue
-                beginAccountSync(accountID: account.id, providerID: providerID, label: label)
-                Task {
-                    defer { self.endAccountSync(accountID: account.id) }
-                    do {
-                        let synced = try await provider.syncConversations(account: account, credentials: creds)
-                        for conv in synced {
-                            try await store.upsertConversation(conv)
-                        }
-                        await self.reloadAll()
-                    } catch {
-                        self.lastSyncBanner = "\(label) sync error: \(error.localizedDescription)"
-                    }
-                }
+            } else if let desc = registry.descriptor(for: providerID), let provider = registry.provider(for: providerID) {
+                syncProviderAccount(account, provider: provider, descriptor: desc, credentials: creds)
             }
         } catch {
             lastSyncBanner = "Add account error: \(error.localizedDescription)"
@@ -836,7 +823,7 @@ public final class AppState {
 
         let directAccounts = accounts.filter { acc in
             guard !acc.isDemo, let desc = registry.descriptor(for: acc.providerID) else { return false }
-            return desc.authStrategy != .qrOrPhone && desc.webLoginURL == nil
+            return desc.authStrategy != .qrOrPhone && !shouldUseWebBridge(for: acc, descriptor: desc)
         }
         for acc in directAccounts {
             beginAccountSync(accountID: acc.id, providerID: acc.providerID)
@@ -900,18 +887,58 @@ public final class AppState {
         await pendingNativePersistence?.value
     }
 
+    private func resolvedGroupSafeTitle(for update: NativeConversationUpdate, store: SQLiteStore) async -> String {
+        let incoming = update.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard update.isGroup else {
+            return incoming.isEmpty ? update.remoteID : incoming
+        }
+
+        var existing = conversations.first(where: { $0.accountID == update.accountID && $0.remoteID == update.remoteID })
+        if existing == nil {
+            existing = (try? await store.fetchConversations(accountID: update.accountID))?.first(where: { $0.remoteID == update.remoteID })
+        }
+
+        guard let existing else {
+            return incoming.isEmpty ? "Group" : incoming
+        }
+
+        let existingTitle = existing.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existingIsValid = !existingTitle.isEmpty
+            && existingTitle != "Group"
+            && !existingTitle.contains("@")
+            && existingTitle != update.remoteID
+
+        if existingIsValid {
+            if incoming.isEmpty || incoming == "Group" || incoming.contains("@") || incoming == update.remoteID {
+                return existingTitle
+            }
+            if incoming != existingTitle,
+               let recent = try? await store.fetchMessages(conversationID: existing.id, limit: 30) {
+                let matchesSender = recent.contains {
+                    !$0.isOutgoing && $0.senderName.trimmingCharacters(in: .whitespacesAndNewlines) == incoming
+                }
+                if matchesSender {
+                    return existingTitle
+                }
+            }
+        }
+
+        return incoming.isEmpty ? "Group" : incoming
+    }
+
     private func persistNativeConversation(_ update: NativeConversationUpdate, store: SQLiteStore) async {
         let acc = self.account(for: update.accountID)
         let providerID = acc?.providerID ?? (update.remoteID.hasPrefix("tg-") ? .telegram : .whatsapp)
         let accLabel = acc?.displayName ?? providerID.rawValue
+        let resolvedTitle = await resolvedGroupSafeTitle(for: update, store: store)
         let conv = Conversation(
             accountID: update.accountID,
             providerID: providerID,
             remoteID: update.remoteID,
-            title: update.title,
+            title: resolvedTitle,
             subtitle: update.isGroup ? "Group · \(accLabel)" : accLabel,
             isGroup: update.isGroup,
-            participantNames: [update.title],
+            participantNames: [resolvedTitle],
             unreadCount: update.unreadCount,
             lastMessageAt: update.lastMessageTimestamp,
             lastMessagePreview: update.lastMessagePreview,
@@ -958,13 +985,16 @@ public final class AppState {
                 conv = existing
             } else {
                 let latest = items.max(by: { $0.timestamp < $1.timestamp })
+                let isGroup = convRemoteID.contains("@g.us") || convRemoteID.hasPrefix("tg-peer:-")
+                let accLabel = self.account(for: accountID)?.displayName ?? providerID.rawValue
+                let placeholderTitle = isGroup ? "Group" : (latest?.senderName ?? convRemoteID)
                 let created = Conversation(
                     accountID: accountID,
                     providerID: providerID,
                     remoteID: convRemoteID,
-                    title: latest?.senderName ?? convRemoteID,
-                    subtitle: self.account(for: accountID)?.displayName,
-                    isGroup: convRemoteID.contains("@g.us") || convRemoteID.hasPrefix("tg-peer:-"),
+                    title: placeholderTitle,
+                    subtitle: isGroup ? "Group · \(accLabel)" : accLabel,
+                    isGroup: isGroup,
                     lastMessageAt: latest.map { Date(timeIntervalSince1970: TimeInterval($0.timestamp)) } ?? Date(),
                     lastMessagePreview: latest?.body ?? ""
                 )
@@ -1238,10 +1268,41 @@ public final class AppState {
         }
     }
 
+    private func shouldUseWebBridge(for account: Account, descriptor: ProviderDescriptor) -> Bool {
+        guard descriptor.webLoginURL != nil else { return false }
+        let token = keychain.load(for: account.id)
+            .secrets["accessToken", default: ""]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty
+    }
+
+    private func syncProviderAccount(
+        _ account: Account,
+        provider: any MessengerProvider,
+        descriptor: ProviderDescriptor,
+        credentials: AccountCredentials
+    ) {
+        guard let store else { return }
+        beginAccountSync(accountID: account.id, providerID: account.providerID, label: descriptor.displayName)
+        Task {
+            defer { self.endAccountSync(accountID: account.id) }
+            do {
+                let synced = try await provider.syncConversations(account: account, credentials: credentials)
+                for conv in synced {
+                    try await store.upsertConversation(conv)
+                }
+                await self.reloadAll()
+            } catch {
+                self.lastSyncBanner = "\(descriptor.displayName) sync error: \(error.localizedDescription)"
+            }
+        }
+    }
+
     public func syncWebAccounts() {
         let liveWebAccounts = accounts.filter { !$0.isDemo }
         for acc in liveWebAccounts {
-            guard let desc = registry.descriptor(for: acc.providerID), desc.webLoginURL != nil else { continue }
+            guard let desc = registry.descriptor(for: acc.providerID),
+                  shouldUseWebBridge(for: acc, descriptor: desc) else { continue }
             syncWebAccount(acc, descriptor: desc)
         }
     }
@@ -1250,8 +1311,58 @@ public final class AppState {
         guard let acc = account(for: id),
               !acc.isDemo,
               let desc = registry.descriptor(for: acc.providerID),
-              desc.webLoginURL != nil else { return }
+              shouldUseWebBridge(for: acc, descriptor: desc) else { return }
         syncWebAccount(acc, descriptor: desc)
+    }
+
+    public func updateAccount(
+        id: UUID,
+        displayName: String,
+        identifier: String,
+        notificationsEnabled: Bool,
+        config: [String: String],
+        secrets: [String: String]
+    ) async {
+        guard let store, var acc = account(for: id) else { return }
+        var creds = keychain.load(for: id)
+        if let desc = registry.descriptor(for: acc.providerID) {
+            for field in desc.authFields where field.isSecret {
+                if let updated = secrets[field.key]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !updated.isEmpty {
+                    creds.secrets[field.key] = updated
+                } else {
+                    creds.secrets.removeValue(forKey: field.key)
+                }
+            }
+        }
+        for (key, value) in secrets where !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            creds.secrets[key] = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let keychainStore = self.keychain
+        await Task.detached(priority: .userInitiated) {
+            try? keychainStore.save(creds, for: id)
+        }.value
+
+        acc.displayName = displayName
+        acc.accountIdentifier = identifier
+        acc.notificationsEnabled = notificationsEnabled
+        acc.config = config
+        do {
+            try await store.upsertAccount(acc)
+            await reloadAll()
+
+            guard !acc.isDemo, let desc = registry.descriptor(for: acc.providerID) else { return }
+            if desc.authStrategy == .qrOrPhone {
+                nativeProtocols.connect(account: acc)
+            } else if shouldUseWebBridge(for: acc, descriptor: desc) {
+                syncWebAccount(acc, descriptor: desc)
+            } else if let provider = registry.provider(for: acc.providerID) {
+                syncProviderAccount(acc, provider: provider, descriptor: desc, credentials: creds)
+            }
+        } catch {
+            lastSyncBanner = "Update account error: \(error.localizedDescription)"
+        }
     }
 
     public func updateAccountIdentifier(accountID: UUID, identifier: String) async {
