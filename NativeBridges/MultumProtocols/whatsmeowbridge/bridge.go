@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -70,6 +72,7 @@ type conversationDTO struct {
 	LastMessageTimestamp int64  `json:"lastMessageTimestamp"`
 	LastMessagePreview   string `json:"lastMessagePreview"`
 	IsArchived           *bool  `json:"isArchived,omitempty"`
+	AvatarURL            string `json:"avatarURL,omitempty"`
 }
 
 type attachmentDTO struct {
@@ -113,10 +116,13 @@ type WhatsMeowClient struct {
 	container *sqlstore.Container
 	client    *whatsmeow.Client
 
-	mu      sync.Mutex
-	started bool
-	ctx     context.Context
-	cancel  context.CancelFunc
+	mu              sync.Mutex
+	started         bool
+	ctx             context.Context
+	cancel          context.CancelFunc
+	avatarMu        sync.Mutex
+	avatarAttempted map[string]bool
+	avatarSem       chan struct{}
 }
 
 var safeFileRegex = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -435,6 +441,40 @@ func (w *WhatsMeowClient) SetArchived(chatRemoteID string, archived bool) error 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return w.client.SendAppState(ctx, appstate.BuildArchive(chatJID, archived, time.Time{}, nil))
+}
+
+// MarkRead sends a read receipt for the given incoming message IDs so other devices mark the chat as read.
+func (w *WhatsMeowClient) MarkRead(chatRemoteID string, messageIDsJSON string, senderID string) error {
+	if w.client == nil || w.client.Store.ID == nil {
+		return errors.New("WhatsApp client is not connected")
+	}
+	chatJID, err := types.ParseJID(chatRemoteID)
+	if err != nil {
+		return err
+	}
+	var rawIDs []string
+	if strings.TrimSpace(messageIDsJSON) != "" {
+		_ = json.Unmarshal([]byte(messageIDsJSON), &rawIDs)
+	}
+	msgIDs := make([]types.MessageID, 0, len(rawIDs))
+	for _, id := range rawIDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed != "" {
+			msgIDs = append(msgIDs, types.MessageID(trimmed))
+		}
+	}
+	if len(msgIDs) == 0 {
+		return nil
+	}
+	senderJID := types.EmptyJID
+	if strings.TrimSpace(senderID) != "" {
+		if parsed, parseErr := types.ParseJID(senderID); parseErr == nil {
+			senderJID = parsed
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return w.client.MarkRead(ctx, msgIDs, time.Now(), chatJID, senderJID)
 }
 
 func (w *WhatsMeowClient) handleEvent(rawEvt any) {
@@ -1148,7 +1188,90 @@ func (w *WhatsMeowClient) saveBytes(rawName string, data []byte) string {
 	return target
 }
 
+func (w *WhatsMeowClient) avatarCachePath(remoteID string) string {
+	if w.mediaDir == "" || remoteID == "" {
+		return ""
+	}
+	dir := filepath.Join(w.mediaDir, "avatars")
+	_ = os.MkdirAll(dir, 0o755)
+	safe := safeFileRegex.ReplaceAllString(remoteID, "_")
+	return filepath.Join(dir, "wa_"+safe+".jpg")
+}
+
+func (w *WhatsMeowClient) scheduleAvatarFetch(conv conversationDTO) {
+	if w.mediaDir == "" || conv.RemoteID == "" || w.client == nil {
+		return
+	}
+	w.avatarMu.Lock()
+	if w.avatarAttempted == nil {
+		w.avatarAttempted = make(map[string]bool)
+	}
+	if w.avatarSem == nil {
+		w.avatarSem = make(chan struct{}, 3)
+	}
+	if w.avatarAttempted[conv.RemoteID] {
+		w.avatarMu.Unlock()
+		return
+	}
+	w.avatarAttempted[conv.RemoteID] = true
+	sem := w.avatarSem
+	w.avatarMu.Unlock()
+
+	go func() {
+		sem <- struct{}{}
+		defer func() { <-sem }()
+
+		if w.client == nil || !w.client.IsConnected() {
+			return
+		}
+		jid, err := types.ParseJID(conv.RemoteID)
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		info, err := w.client.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+		if err != nil || info == nil || strings.TrimSpace(info.URL) == "" {
+			return
+		}
+		httpClient := &http.Client{Timeout: 12 * time.Second}
+		resp, err := httpClient.Get(info.URL)
+		if err != nil || resp == nil {
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+		if err != nil || len(data) == 0 {
+			return
+		}
+		target := w.avatarCachePath(conv.RemoteID)
+		if target == "" {
+			return
+		}
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			return
+		}
+		conv.AvatarURL = target
+		raw, err := json.Marshal(conv)
+		if err == nil {
+			w.handler.OnConversationJSON(w.accountID, string(raw))
+		}
+	}()
+}
+
 func (w *WhatsMeowClient) emitConversation(conv conversationDTO) {
+	if conv.AvatarURL == "" {
+		if path := w.avatarCachePath(conv.RemoteID); path != "" {
+			if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+				conv.AvatarURL = path
+			} else {
+				w.scheduleAvatarFetch(conv)
+			}
+		}
+	}
 	raw, err := json.Marshal(conv)
 	if err != nil {
 		return

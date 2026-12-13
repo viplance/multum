@@ -357,6 +357,39 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func markConversationRead(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message]
+    ) {
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else { return }
+            let incoming = messages.filter { !$0.isOutgoing }
+            let ids = Array(incoming.suffix(20).map(\.remoteID))
+            guard !ids.isEmpty else { return }
+            let chatRemoteID = conversation.remoteID
+            let senderID = conversation.isGroup ? (incoming.last?.senderID ?? "") : ""
+            Task.detached(priority: .utility) {
+                try? session.markRead(chatRemoteID: chatRemoteID, messageIDs: ids, senderID: senderID)
+            }
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else { return }
+            let maxID = messages.compactMap { msg -> Int? in
+                let raw = msg.remoteID.hasPrefix("tg-") ? String(msg.remoteID.dropFirst(3)) : msg.remoteID
+                return Int(raw)
+            }.max() ?? 0
+            let chatRemoteID = conversation.remoteID
+            Task.detached(priority: .utility) {
+                try? session.markRead(chatRemoteID: chatRemoteID, maxMessageID: maxID)
+            }
+
+        default:
+            break
+        }
+    }
+
     public func setConversationArchived(
         account: Account,
         conversation: Conversation,

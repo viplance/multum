@@ -13,6 +13,7 @@ public struct NativeConversationUpdate: Sendable {
     public let lastMessageTimestamp: Date
     public let lastMessagePreview: String
     public let isArchived: Bool?
+    public let avatarURL: String?
 }
 
 public struct NativeMessageAttachmentPayload: Decodable, Sendable {
@@ -135,6 +136,7 @@ struct NativeConversationPayload: Decodable {
     let lastMessageTimestamp: Int64
     let lastMessagePreview: String
     let isArchived: Bool?
+    let avatarURL: String?
 }
 
 public enum NativeProtocolMapper {
@@ -170,7 +172,8 @@ enum NativePayloadDecoder {
                 unreadCount: dto.unreadCount,
                 lastMessageTimestamp: ts,
                 lastMessagePreview: dto.lastMessagePreview,
-                isArchived: dto.isArchived
+                isArchived: dto.isArchived,
+                avatarURL: (dto.avatarURL?.isEmpty == false) ? dto.avatarURL : nil
             )
         } catch {
             protocolBridgeLogger.error("Failed to decode native conversation JSON: \(error.localizedDescription, privacy: .public)")

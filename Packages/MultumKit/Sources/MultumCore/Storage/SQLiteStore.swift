@@ -96,6 +96,7 @@ public actor SQLiteStore {
             last_message_preview TEXT NOT NULL,
             is_pinned INTEGER NOT NULL DEFAULT 0,
             is_archived INTEGER NOT NULL DEFAULT 0,
+            avatar_url TEXT,
             UNIQUE(account_id, remote_id)
         );
 
@@ -177,6 +178,9 @@ public actor SQLiteStore {
             }
             if !convCols.contains("is_archived") {
                 try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0;")
+            }
+            if !convCols.contains("avatar_url") {
+                try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN avatar_url TEXT;")
             }
         }
     }
@@ -306,8 +310,8 @@ public actor SQLiteStore {
 
     public func upsertConversation(_ conv: Conversation) throws {
         let sql = """
-        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             title = CASE WHEN excluded.title != '' AND excluded.title != excluded.remote_id THEN excluded.title ELSE conversations.title END,
             subtitle = COALESCE(excluded.subtitle, conversations.subtitle),
@@ -325,7 +329,11 @@ public actor SQLiteStore {
                 WHEN excluded.last_message_preview != '' AND (conversations.last_message_preview = '' OR excluded.last_message_at >= conversations.last_message_at) THEN excluded.last_message_preview
                 ELSE conversations.last_message_preview
             END,
-            is_pinned = MAX(conversations.is_pinned, excluded.is_pinned);
+            is_pinned = MAX(conversations.is_pinned, excluded.is_pinned),
+            avatar_url = CASE
+                WHEN excluded.avatar_url IS NOT NULL AND excluded.avatar_url != '' THEN excluded.avatar_url
+                ELSE conversations.avatar_url
+            END;
         """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
@@ -347,6 +355,7 @@ public actor SQLiteStore {
         sqlite3_bind_text(stmt, 12, conv.lastMessagePreview, -1, SQLITE_TRANSIENT)
         sqlite3_bind_int(stmt, 13, conv.isPinned ? 1 : 0)
         sqlite3_bind_int(stmt, 14, conv.isArchived ? 1 : 0)
+        bindOptionalText(stmt, 15, conv.avatarURL)
 
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -369,7 +378,7 @@ public actor SQLiteStore {
         if providerID != nil { clauses.append("provider_id = ?") }
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let sql = """
-        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived
+        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url
         FROM conversations \(whereSQL)
         ORDER BY is_pinned DESC, last_message_at DESC;
         """
@@ -413,7 +422,8 @@ public actor SQLiteStore {
                 lastMessageAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 10)),
                 lastMessagePreview: colText(stmt, 11) ?? "",
                 isPinned: sqlite3_column_int(stmt, 12) != 0,
-                isArchived: sqlite3_column_int(stmt, 13) != 0
+                isArchived: sqlite3_column_int(stmt, 13) != 0,
+                avatarURL: colText(stmt, 14)
             ))
         }
         return results

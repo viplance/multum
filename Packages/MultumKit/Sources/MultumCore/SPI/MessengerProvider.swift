@@ -58,5 +58,20 @@ public protocol MessengerProvider: Sendable {
         mediaKind: CallMediaKind,
         credentials: AccountCredentials
     ) async throws -> CallSession
+    func markConversationRead(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws
     func disconnect(account: Account) async
+}
+
+public extension MessengerProvider {
+    func markConversationRead(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {}
 }

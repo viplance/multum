@@ -17,10 +17,10 @@ public final class KeychainStore: @unchecked Sendable {
     }
 
     public func save(_ credentials: AccountCredentials, for accountID: UUID) throws {
+        lock.lock()
+        memoryVault[accountID] = credentials
+        lock.unlock()
         if inMemoryOnly {
-            lock.lock()
-            memoryVault[accountID] = credentials
-            lock.unlock()
             return
         }
 
@@ -46,10 +46,14 @@ public final class KeychainStore: @unchecked Sendable {
     }
 
     public func load(for accountID: UUID) -> AccountCredentials {
+        lock.lock()
+        if let cached = memoryVault[accountID] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
         if inMemoryOnly {
-            lock.lock()
-            defer { lock.unlock() }
-            return memoryVault[accountID] ?? .empty
+            return .empty
         }
 
         let query: [String: Any] = [
@@ -62,19 +66,25 @@ public final class KeychainStore: @unchecked Sendable {
 
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess,
-              let data = item as? Data,
-              let decoded = try? JSONDecoder().decode(AccountCredentials.self, from: data) else {
-            return .empty
+        let resolved: AccountCredentials
+        if status == errSecSuccess,
+           let data = item as? Data,
+           let decoded = try? JSONDecoder().decode(AccountCredentials.self, from: data) {
+            resolved = decoded
+        } else {
+            resolved = .empty
         }
-        return decoded
+        lock.lock()
+        memoryVault[accountID] = resolved
+        lock.unlock()
+        return resolved
     }
 
     public func delete(for accountID: UUID) {
+        lock.lock()
+        memoryVault.removeValue(forKey: accountID)
+        lock.unlock()
         if inMemoryOnly {
-            lock.lock()
-            memoryVault.removeValue(forKey: accountID)
-            lock.unlock()
             return
         }
 

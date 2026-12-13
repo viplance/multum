@@ -22,17 +22,23 @@ struct MessageBubbleView: View {
 
     private static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "🎉", "👏", "💯"]
 
+    /// Ensures text-presentation emojis like bare U+2764 (`❤`) render as color emoji (`❤️`).
+    private static func normalizedReactionEmoji(_ raw: String) -> String {
+        raw == "\u{2764}" ? "\u{2764}\u{FE0F}" : raw
+    }
+
     private var groupedReactions: [(emoji: String, count: Int, isMine: Bool)] {
         var order: [String] = []
         var counts: [String: Int] = [:]
         var mine: Set<String> = []
         for item in message.reactions where !item.emoji.isEmpty {
-            if counts[item.emoji] == nil {
-                order.append(item.emoji)
+            let emoji = Self.normalizedReactionEmoji(item.emoji)
+            if counts[emoji] == nil {
+                order.append(emoji)
             }
-            counts[item.emoji, default: 0] += 1
+            counts[emoji, default: 0] += 1
             if item.isFromMe {
-                mine.insert(item.emoji)
+                mine.insert(emoji)
             }
         }
         return order.map { emoji in

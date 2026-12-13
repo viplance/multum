@@ -43,6 +43,7 @@ type conversationDTO struct {
 	LastMessageTimestamp int64  `json:"lastMessageTimestamp"`
 	LastMessagePreview   string `json:"lastMessagePreview"`
 	IsArchived           *bool  `json:"isArchived,omitempty"`
+	AvatarURL            string `json:"avatarURL,omitempty"`
 }
 
 type attachmentDTO struct {
@@ -106,6 +107,9 @@ type TelegramClient struct {
 	chatTitles      map[string]string
 	userNames       map[int64]string
 	readOutboxMaxID map[string]int
+	peerPhotoIDs    map[string]int64
+	avatarAttempted map[string]bool
+	avatarSem       chan struct{}
 }
 
 var safeFileRegex = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -475,6 +479,9 @@ func (t *TelegramClient) SendReaction(chatRemoteID string, messageID int, emoji 
 		AddToRecent: len(rxns) > 0,
 	}
 	_, err := t.client.API().MessagesSendReaction(ctx, req)
+	if err != nil && strings.Contains(err.Error(), "MESSAGE_NOT_MODIFIED") {
+		return nil
+	}
 	return err
 }
 
@@ -505,6 +512,41 @@ func (t *TelegramClient) SetArchived(chatRemoteID string, archived bool) error {
 			Peer:     peer,
 			FolderID: folderID,
 		},
+	})
+	return err
+}
+
+// MarkRead marks incoming messages up to maxMessageID as read on Telegram servers so all devices sync.
+func (t *TelegramClient) MarkRead(chatRemoteID string, maxMessageID int) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	if ch, isChannel := peer.(*tg.InputPeerChannel); isChannel {
+		_, err := t.client.API().ChannelsReadHistory(ctx, &tg.ChannelsReadHistoryRequest{
+			Channel: &tg.InputChannel{
+				ChannelID:  ch.ChannelID,
+				AccessHash: ch.AccessHash,
+			},
+			MaxID: maxMessageID,
+		})
+		return err
+	}
+	_, err := t.client.API().MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{
+		Peer:  peer,
+		MaxID: maxMessageID,
 	})
 	return err
 }
@@ -769,6 +811,9 @@ func (t *TelegramClient) cacheEntities(entities tg.Entities) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	if t.peerPhotoIDs == nil {
+		t.peerPhotoIDs = make(map[string]int64)
+	}
 	for id, u := range entities.Users {
 		if u == nil {
 			continue
@@ -778,6 +823,9 @@ func (t *TelegramClient) cacheEntities(entities tg.Entities) {
 		name := formatUserName(u)
 		t.userNames[id] = name
 		t.chatTitles[key] = name
+		if p, ok := u.Photo.(*tg.UserProfilePhoto); ok && p.PhotoID != 0 {
+			t.peerPhotoIDs[key] = p.PhotoID
+		}
 	}
 	for id, c := range entities.Chats {
 		if c == nil {
@@ -788,6 +836,9 @@ func (t *TelegramClient) cacheEntities(entities tg.Entities) {
 		if strings.TrimSpace(c.Title) != "" {
 			t.chatTitles[key] = strings.TrimSpace(c.Title)
 		}
+		if p, ok := c.Photo.(*tg.ChatPhoto); ok && p.PhotoID != 0 {
+			t.peerPhotoIDs[key] = p.PhotoID
+		}
 	}
 	for id, ch := range entities.Channels {
 		if ch == nil {
@@ -797,6 +848,9 @@ func (t *TelegramClient) cacheEntities(entities tg.Entities) {
 		t.peers[key] = ch.AsInputPeer()
 		if strings.TrimSpace(ch.Title) != "" {
 			t.chatTitles[key] = strings.TrimSpace(ch.Title)
+		}
+		if p, ok := ch.Photo.(*tg.ChatPhoto); ok && p.PhotoID != 0 {
+			t.peerPhotoIDs[key] = p.PhotoID
 		}
 	}
 }
@@ -1128,7 +1182,88 @@ func (t *TelegramClient) downloadIfNeeded(ctx context.Context, rawName string, l
 	return target
 }
 
+func (t *TelegramClient) avatarCachePath(remoteID string) string {
+	if t.mediaDir == "" || remoteID == "" {
+		return ""
+	}
+	dir := filepath.Join(t.mediaDir, "avatars")
+	_ = os.MkdirAll(dir, 0o755)
+	safe := safeFileRegex.ReplaceAllString(remoteID, "_")
+	return filepath.Join(dir, "tg_"+safe+".jpg")
+}
+
+func (t *TelegramClient) scheduleAvatarFetch(conv conversationDTO) {
+	if t.mediaDir == "" || conv.RemoteID == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.avatarAttempted == nil {
+		t.avatarAttempted = make(map[string]bool)
+	}
+	if t.avatarSem == nil {
+		t.avatarSem = make(chan struct{}, 3)
+	}
+	if t.avatarAttempted[conv.RemoteID] {
+		t.mu.Unlock()
+		return
+	}
+	peer, hasPeer := t.peers[conv.RemoteID]
+	photoID := t.peerPhotoIDs[conv.RemoteID]
+	if !hasPeer || photoID == 0 {
+		t.mu.Unlock()
+		return
+	}
+	t.avatarAttempted[conv.RemoteID] = true
+	sem := t.avatarSem
+	t.mu.Unlock()
+
+	go func() {
+		sem <- struct{}{}
+		defer func() { <-sem }()
+
+		baseCtx := t.currentRunCtx()
+		if baseCtx == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+		defer cancel()
+
+		loc := &tg.InputPeerPhotoFileLocation{
+			Peer:    peer,
+			PhotoID: photoID,
+			Big:     false,
+		}
+		target := t.avatarCachePath(conv.RemoteID)
+		if target == "" {
+			return
+		}
+		d := downloader.NewDownloader()
+		if _, err := d.Download(t.client.API(), loc).ToPath(ctx, target); err != nil {
+			_ = os.Remove(target)
+			return
+		}
+		if st, err := os.Stat(target); err != nil || st.Size() == 0 {
+			_ = os.Remove(target)
+			return
+		}
+		conv.AvatarURL = target
+		raw, err := json.Marshal(conv)
+		if err == nil {
+			t.handler.OnConversationJSON(t.accountID, string(raw))
+		}
+	}()
+}
+
 func (t *TelegramClient) emitConversation(conv conversationDTO) {
+	if conv.AvatarURL == "" {
+		if path := t.avatarCachePath(conv.RemoteID); path != "" {
+			if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+				conv.AvatarURL = path
+			} else {
+				t.scheduleAvatarFetch(conv)
+			}
+		}
+	}
 	raw, err := json.Marshal(conv)
 	if err != nil {
 		return

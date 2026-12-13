@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import MultumCore
 
 /// Direct local IMAP4rev1 + SMTP email provider.
@@ -65,7 +66,8 @@ public struct EmailProvider: MessengerProvider {
                 participantNames: [displayName, account.accountIdentifier],
                 unreadCount: 0,
                 lastMessageAt: latest?.date ?? Date(),
-                lastMessagePreview: latest?.bodyText.prefix(100).description ?? ""
+                lastMessagePreview: latest?.bodyText.prefix(100).description ?? "",
+                avatarURL: Self.gravatarURL(for: senderAddress)
             )
         }
     }
@@ -159,7 +161,38 @@ public struct EmailProvider: MessengerProvider {
         throw ProviderError.unsupportedCapability("Email accounts do not support live calls.")
     }
 
+    public func markConversationRead(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {
+        guard !account.isDemo else { return }
+        let email = account.config["email"] ?? account.accountIdentifier
+        let imapHost = account.config["imapHost"] ?? ""
+        let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
+        let password = credentials.secrets["password"] ?? ""
+        guard !imapHost.isEmpty, !password.isEmpty else { return }
+
+        let uids = messages.compactMap { msg -> String? in
+            guard msg.remoteID.hasPrefix("imap-") else { return nil }
+            let uid = String(msg.remoteID.dropFirst(5))
+            return uid.allSatisfy(\.isNumber) ? uid : nil
+        }
+        guard !uids.isEmpty else { return }
+        let imap = IMAPClient(host: imapHost, port: imapPort)
+        try await imap.markMessagesSeen(username: email, password: password, uids: uids)
+    }
+
     public func disconnect(account: Account) async {}
+
+    private static func gravatarURL(for email: String) -> String? {
+        let normalized = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard normalized.contains("@") else { return nil }
+        let digest = Insecure.MD5.hash(data: Data(normalized.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "https://www.gravatar.com/avatar/\(hex)?d=404&s=80"
+    }
 
     private func fetchEnvelopes(account: Account, credentials: AccountCredentials) async throws -> [ParsedEmailEnvelope] {
         let email = account.config["email"] ?? account.accountIdentifier

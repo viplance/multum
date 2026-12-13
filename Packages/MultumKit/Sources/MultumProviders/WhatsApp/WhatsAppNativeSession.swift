@@ -220,6 +220,13 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
         try client.setArchived(chatRemoteID, archived: archived)
     }
 
+    public func markRead(chatRemoteID: String, messageIDs: [String], senderID: String = "") throws {
+        guard !messageIDs.isEmpty else { return }
+        let data = try JSONEncoder().encode(messageIDs)
+        let json = String(data: data, encoding: .utf8) ?? "[]"
+        try client.markRead(chatRemoteID, messageIDsJSON: json, senderID: senderID)
+    }
+
     public static func convertMessages(
         _ payloads: [NativeMessagePayload],
         accountID: UUID,

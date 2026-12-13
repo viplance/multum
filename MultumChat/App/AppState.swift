@@ -252,7 +252,9 @@ public final class AppState {
                let acc = account(for: conv.accountID),
                !acc.isDemo,
                let desc = registry.descriptor(for: acc.providerID) {
+                let currentMessages = messages
                 if desc.authStrategy == .qrOrPhone {
+                    nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: currentMessages)
                     if acc.providerID == .telegram {
                         isLoadingMessages = true
                         nativeProtocols.syncMessages(account: acc, conversation: conv)
@@ -283,6 +285,12 @@ public final class AppState {
                     isLoadingMessages = true
                     let creds = keychain.load(for: acc.id)
                     Task {
+                        try? await provider.markConversationRead(
+                            account: acc,
+                            conversation: conv,
+                            messages: currentMessages,
+                            credentials: creds
+                        )
                         defer {
                             if self.selectedConversationID == id {
                                 self.isLoadingMessages = false
@@ -661,7 +669,8 @@ public final class AppState {
             unreadCount: update.unreadCount,
             lastMessageAt: update.lastMessageTimestamp,
             lastMessagePreview: update.lastMessagePreview,
-            isArchived: update.isArchived ?? false
+            isArchived: update.isArchived ?? false,
+            avatarURL: update.avatarURL
         )
         try? await store.upsertConversation(conv)
         if let explicitArchived = update.isArchived {

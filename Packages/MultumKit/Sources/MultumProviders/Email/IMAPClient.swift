@@ -51,6 +51,19 @@ public actor IMAPClient {
         return parseFetchPayload(fetchResponse)
     }
 
+    public func markMessagesSeen(username: String, password: String, uids: [String]) async throws {
+        let validUIDs = uids.filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+        guard !validUIDs.isEmpty else { return }
+        try await connect()
+        defer { disconnect() }
+        _ = try await readGreeting()
+        try await sendCommand("LOGIN \"\(escape(username))\" \"\(escape(password))\"")
+        _ = try await sendCommand("SELECT INBOX")
+        let uidSet = validUIDs.joined(separator: ",")
+        _ = try await sendCommand("UID STORE \(uidSet) +FLAGS.SILENT (\\Seen)")
+        _ = try? await sendCommand("LOGOUT")
+    }
+
     private func connect() async throws {
         let nwPort = NWEndpoint.Port(rawValue: port) ?? 993
         let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tls)

@@ -461,6 +461,8 @@ public final class WebSessionBridge {
                     let unread = (dict["unread"] as? Int) ?? 0
                     let isGroup = (dict["isGroup"] as? Bool) ?? false
                     let timeText = (dict["timeText"] as? String) ?? ""
+                    let rawAvatar = (dict["avatarUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let avatarURL = (rawAvatar?.isEmpty == false) ? rawAvatar : nil
                     let parsedTime = Self.parseWebTimestamp(timeText, referenceNow: now)
                         ?? now.addingTimeInterval(TimeInterval(-index * 5))
                     let remoteID = rawID.isEmpty
@@ -476,7 +478,8 @@ public final class WebSessionBridge {
                         participantNames: [title],
                         unreadCount: unread,
                         lastMessageAt: parsedTime,
-                        lastMessagePreview: preview
+                        lastMessagePreview: preview,
+                        avatarURL: avatarURL
                     )
                 }
                 if convs.isEmpty, let self, let webView, remainingRetries > 0 {
@@ -1037,7 +1040,8 @@ public final class WebSessionBridge {
                 const preview = lines.slice(1).find(l => !/^\\d+[smhdw]$|^\\d{1,2}:\\d{2}/.test(l)) || '';
                 const timeText = extractRowTime(row, lines);
                 const unread = row.querySelector('[aria-label*="unread" i]') ? 1 : 0;
-                items.push({ id, title, preview, unread, isGroup: false, timeText });
+                const avatarUrl = (row.querySelector('img[src]')?.src || '');
+                items.push({ id, title, preview, unread, isGroup: false, timeText, avatarUrl });
                 if (items.length >= 50) break;
             }
             return JSON.stringify(items);
@@ -1117,7 +1121,8 @@ public final class WebSessionBridge {
                     const n = parseInt(elText(badge).replace(/\\D+/g, ''), 10);
                     if (!isNaN(n)) unread = n;
                 }
-                items.push({ id, title, preview, unread, isGroup: false, timeText });
+                const avatarUrl = (row.querySelector('img[src]')?.src || '');
+                items.push({ id, title, preview, unread, isGroup: false, timeText, avatarUrl });
                 if (items.length >= 50) break;
             }
             return JSON.stringify(items);
@@ -1192,7 +1197,8 @@ public final class WebSessionBridge {
                 const aria = (row.getAttribute('aria-label') || '').toLowerCase();
                 const isGroup = aria.includes('group') || aria.includes('meeting') || aria.includes('channel');
                 const unread = aria.includes('unread') ? 1 : 0;
-                items.push({ id: key, title, preview, unread, isGroup, timeText });
+                const avatarUrl = (row.querySelector('img[src]')?.src || '');
+                items.push({ id: key, title, preview, unread, isGroup, timeText, avatarUrl });
                 if (items.length >= 50) break;
             }
             return JSON.stringify(items);
@@ -1265,7 +1271,8 @@ public final class WebSessionBridge {
                 seen.add(key);
                 const preview = lines[1] || '';
                 const timeText = extractRowTime(row, lines);
-                items.push({ id, title, preview, unread: 0, isGroup: false, timeText });
+                const avatarUrl = (row.querySelector('img[src]')?.src || '');
+                items.push({ id, title, preview, unread: 0, isGroup: false, timeText, avatarUrl });
                 if (items.length >= 50) break;
             }
             return JSON.stringify(items);
@@ -1338,7 +1345,8 @@ public final class WebSessionBridge {
                 const preview = lines[1] || '';
                 const timeText = extractRowTime(row, lines);
                 const isGroup = id.startsWith('space/') || Boolean(row.closest('[aria-label*="Spaces" i]'));
-                items.push({ id, title, preview, unread: 0, isGroup, timeText });
+                const avatarUrl = (row.querySelector('img[src]')?.src || '');
+                items.push({ id, title, preview, unread: 0, isGroup, timeText, avatarUrl });
                 if (items.length >= 50) break;
             }
             return JSON.stringify(items);

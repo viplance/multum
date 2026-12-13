@@ -1,5 +1,10 @@
 import SwiftUI
 import MultumCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct ChatRowView: View {
     let conversation: Conversation
@@ -9,20 +14,13 @@ struct ChatRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             ZStack(alignment: .bottomTrailing) {
-                Circle()
-                    .fill(Color(hex: descriptor?.brandColorHex ?? "#64748B").opacity(0.16))
-                    .frame(width: 40, height: 40)
-                    .overlay {
-                        if conversation.isGroup {
-                            Image(systemName: "person.2.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color(hex: descriptor?.brandColorHex ?? "#64748B"))
-                        } else {
-                            Text(initials(for: conversation.title))
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(Color(hex: descriptor?.brandColorHex ?? "#64748B"))
-                        }
-                    }
+                ConversationAvatarView(
+                    avatarURL: conversation.avatarURL,
+                    title: conversation.title,
+                    isGroup: conversation.isGroup,
+                    brandColorHex: descriptor?.brandColorHex ?? "#64748B",
+                    size: 40
+                )
 
                 MessengerBadgeView(descriptor: descriptor, fallbackID: conversation.providerID, size: 17)
                     .overlay(
@@ -75,6 +73,123 @@ struct ChatRowView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+private enum AvatarImageCache {
+    #if os(macOS)
+    nonisolated(unsafe) static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 400
+        return c
+    }()
+
+    static func loadLocalOrData(_ raw: String) -> NSImage? {
+        if let hit = cache.object(forKey: raw as NSString) {
+            return hit
+        }
+        let img: NSImage?
+        if raw.hasPrefix("data:image/"), let comma = raw.firstIndex(of: ",") {
+            let b64 = String(raw[raw.index(after: comma)...])
+            img = Data(base64Encoded: b64).flatMap { NSImage(data: $0) }
+        } else if raw.hasPrefix("file://"), let url = URL(string: raw) {
+            img = NSImage(contentsOf: url)
+        } else if raw.hasPrefix("/") {
+            img = NSImage(contentsOfFile: raw)
+        } else {
+            img = nil
+        }
+        if let img {
+            cache.setObject(img, forKey: raw as NSString)
+        }
+        return img
+    }
+    #else
+    nonisolated(unsafe) static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 400
+        return c
+    }()
+
+    static func loadLocalOrData(_ raw: String) -> UIImage? {
+        if let hit = cache.object(forKey: raw as NSString) {
+            return hit
+        }
+        let img: UIImage?
+        if raw.hasPrefix("data:image/"), let comma = raw.firstIndex(of: ",") {
+            let b64 = String(raw[raw.index(after: comma)...])
+            img = Data(base64Encoded: b64).flatMap { UIImage(data: $0) }
+        } else if raw.hasPrefix("file://"), let url = URL(string: raw), let data = try? Data(contentsOf: url) {
+            img = UIImage(data: data)
+        } else if raw.hasPrefix("/") {
+            img = UIImage(contentsOfFile: raw)
+        } else {
+            img = nil
+        }
+        if let img {
+            cache.setObject(img, forKey: raw as NSString)
+        }
+        return img
+    }
+    #endif
+}
+
+struct ConversationAvatarView: View {
+    let avatarURL: String?
+    let title: String
+    let isGroup: Bool
+    let brandColorHex: String
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let raw = avatarURL, !raw.isEmpty {
+                if raw.hasPrefix("http://") || raw.hasPrefix("https://"), let url = URL(string: raw) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        default:
+                            fallbackAvatar
+                        }
+                    }
+                } else if let platformImage = AvatarImageCache.loadLocalOrData(raw) {
+                    #if os(macOS)
+                    Image(nsImage: platformImage)
+                        .resizable()
+                        .scaledToFill()
+                    #else
+                    Image(uiImage: platformImage)
+                        .resizable()
+                        .scaledToFill()
+                    #endif
+                } else {
+                    fallbackAvatar
+                }
+            } else {
+                fallbackAvatar
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private var fallbackAvatar: some View {
+        Circle()
+            .fill(Color(hex: brandColorHex).opacity(0.16))
+            .overlay {
+                if isGroup {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: size * 0.375, weight: .semibold))
+                        .foregroundStyle(Color(hex: brandColorHex))
+                } else {
+                    Text(initials(for: title))
+                        .font(.system(size: size * 0.35, weight: .bold))
+                        .foregroundStyle(Color(hex: brandColorHex))
+                }
+            }
     }
 
     private func initials(for title: String) -> String {
