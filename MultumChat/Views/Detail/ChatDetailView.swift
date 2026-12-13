@@ -250,7 +250,9 @@ struct ChatDetailView: View {
                                 },
                                 onDownloadAttachment: { att in
                                     Task {
-                                        if let path = await appState.downloadAttachment(message: msg, attachment: att) {
+                                        if let path = await appState.downloadAttachment(message: msg, attachment: att),
+                                           !AttachmentBubbleCard.isAudioFile(att)
+                                        {
                                             openAttachmentPreview(AttachmentPreviewItem(
                                                 id: att.id,
                                                 attachment: att.updatingLocalPath(path),
@@ -274,6 +276,9 @@ struct ChatDetailView: View {
                             )
                             .id(msg.id)
                         }
+                        Color.clear
+                            .frame(height: 1)
+                            .id("chat-bottom-anchor")
                     }
                     .padding(16)
                 }
@@ -282,21 +287,39 @@ struct ChatDetailView: View {
             .id(conversation.id)
             .onAppear {
                 loadedStreamConversationID = nil
+                if !appState.messages.isEmpty {
+                    loadedStreamConversationID = conversation.id
+                    scrollToBottom(proxy: proxy, animated: false)
+                }
             }
             .onChange(of: conversation.id) { _, _ in
                 loadedStreamConversationID = nil
             }
             .onChange(of: appState.messages.last?.id) { oldID, lastID in
-                guard let lastID else { return }
-                if loadedStreamConversationID == conversation.id, oldID != nil {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        proxy.scrollTo(lastID, anchor: .bottom)
-                    }
-                } else {
-                    loadedStreamConversationID = conversation.id
-                    proxy.scrollTo(lastID, anchor: .bottom)
+                guard lastID != nil else { return }
+                let isIncrementalUpdate = loadedStreamConversationID == conversation.id && oldID != nil
+                loadedStreamConversationID = conversation.id
+                scrollToBottom(proxy: proxy, animated: isIncrementalUpdate)
+            }
+            .onChange(of: appState.smartReplies.count) { _, _ in
+                if loadedStreamConversationID == conversation.id && !appState.messages.isEmpty {
+                    scrollToBottom(proxy: proxy, animated: false)
                 }
             }
+        }
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+        if animated {
+            withAnimation(.easeOut(duration: 0.18)) {
+                proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+            }
+        } else {
+            proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(70))
+            proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
         }
     }
 

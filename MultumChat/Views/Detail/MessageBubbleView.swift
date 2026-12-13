@@ -65,6 +65,36 @@ struct MessageBubbleView: View {
         return "Original message"
     }
 
+    private var shouldRenderBodyText: Bool {
+        let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let hasAudio = message.attachments.contains { AttachmentBubbleCard.isAudioFile($0) }
+        if hasAudio {
+            let normalized = trimmed.lowercased()
+            let placeholders: Set<String> = [
+                "[voice message]",
+                "[audio]",
+                "voice message",
+                "audio message",
+                "🎤 voice message",
+                "🎵 audio",
+                "voice_message.ogg",
+                "voice message.ogg"
+            ]
+            if placeholders.contains(normalized) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private var isVoiceOnlyMessage: Bool {
+        !message.attachments.isEmpty
+            && message.attachments.allSatisfy { AttachmentBubbleCard.isAudioFile($0) }
+            && !shouldRenderBodyText
+            && message.replyToMessageID == nil
+    }
+
     var body: some View {
         HStack(alignment: .bottom) {
             if message.isOutgoing { Spacer(minLength: 48) }
@@ -77,7 +107,7 @@ struct MessageBubbleView: View {
                         .padding(.horizontal, 4)
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: isVoiceOnlyMessage ? .trailing : .leading, spacing: isVoiceOnlyMessage ? 2 : 6) {
                     if message.replyToMessageID != nil {
                         HStack(alignment: .top, spacing: 6) {
                             RoundedRectangle(cornerRadius: 1.5)
@@ -116,7 +146,7 @@ struct MessageBubbleView: View {
                         }
                     }
 
-                    if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if shouldRenderBodyText {
                         Text(message.body)
                             .font(.body)
                             .foregroundStyle(message.isOutgoing ? .white : .primary)
@@ -246,7 +276,7 @@ struct DeliveryStatusBadge: View {
     }
 }
 
-private struct AttachmentBubbleCard: View {
+struct AttachmentBubbleCard: View {
     let attachment: MessageAttachment
     let isOutgoing: Bool
     let isDownloading: Bool
@@ -278,10 +308,20 @@ private struct AttachmentBubbleCard: View {
         return !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    static func isAudioFile(_ attachment: MessageAttachment) -> Bool {
+        if attachment.mimeType.hasPrefix("audio/") { return true }
+        let ext = (attachment.filename as NSString).pathExtension.lowercased()
+        return ["ogg", "oga", "opus", "m4a", "mp3", "wav", "aac", "caf", "amr"].contains(ext)
+    }
+
     private var isImage: Bool {
         if attachment.mimeType.hasPrefix("image/") { return true }
         let ext = (attachment.filename as NSString).pathExtension.lowercased()
         return ["jpg", "jpeg", "png", "webp", "heic", "gif"].contains(ext)
+    }
+
+    private var isAudio: Bool {
+        Self.isAudioFile(attachment)
     }
 
     private var isPDF: Bool {
@@ -293,6 +333,16 @@ private struct AttachmentBubbleCard: View {
         VStack(alignment: .leading, spacing: 6) {
             if isImage {
                 imageAttachmentView
+            } else if isAudio {
+                VoiceMessageAttachmentView(
+                    attachment: attachment,
+                    localURL: localURL,
+                    hasRemotePayload: hasRemotePayload,
+                    isOutgoing: isOutgoing,
+                    isDownloading: isDownloading,
+                    onDownload: onDownload,
+                    onSave: onSave
+                )
             } else {
                 documentAttachmentView
             }
@@ -565,5 +615,212 @@ private struct AttachmentBubbleCard: View {
         guard let uiImage = UIImage(contentsOfFile: path) else { return nil }
         return Image(uiImage: uiImage)
         #endif
+    }
+}
+
+private struct VoiceMessageAttachmentView: View {
+    let attachment: MessageAttachment
+    let localURL: URL?
+    let hasRemotePayload: Bool
+    let isOutgoing: Bool
+    let isDownloading: Bool
+    let onDownload: () -> Void
+    let onSave: (URL) -> Void
+
+    @ObservedObject private var player = VoiceMessagePlayer.shared
+
+    private let barCount = 42
+    private let barWidth: CGFloat = 2
+    private let barSpacing: CGFloat = 2
+
+    private var waveformTotalWidth: CGFloat {
+        CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * barSpacing
+    }
+
+    private var isThisActive: Bool {
+        player.activeAttachmentID == attachment.id
+    }
+
+    private var isThisPlaying: Bool {
+        isThisActive && player.isPlaying
+    }
+
+    private var totalDuration: Double? {
+        if isThisActive && player.duration > 0 {
+            return player.duration
+        }
+        return player.durations[attachment.id]
+    }
+
+    private var progress: Double {
+        guard isThisActive, let total = totalDuration, total > 0 else { return 0 }
+        return min(1, max(0, player.currentTime / total))
+    }
+
+    private var displayDurationText: String {
+        if isThisActive && (player.isPlaying || player.currentTime > 0) {
+            return player.formatDuration(player.currentTime)
+        }
+        if let totalDuration, totalDuration > 0 {
+            return player.formatDuration(totalDuration)
+        }
+        return "--:--"
+    }
+
+    private var sizeText: String? {
+        guard attachment.byteSize > 0 else { return nil }
+        return ByteCountFormatter.string(fromByteCount: attachment.byteSize, countStyle: .file)
+    }
+
+    private var metadataLine: String {
+        if let sizeText {
+            return "\(displayDurationText), \(sizeText)"
+        }
+        return displayDurationText
+    }
+
+    private var isUnplayed: Bool {
+        !player.playedIDs.contains(attachment.id)
+    }
+
+    private var playButtonFill: Color {
+        isOutgoing
+            ? Color(red: 0.30, green: 0.64, blue: 0.96)
+            : Color.accentColor
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 10) {
+                Button {
+                    handlePlayTap()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(playButtonFill)
+                            .frame(width: 42, height: 42)
+                        if isDownloading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: isThisPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(.white)
+                                .offset(x: isThisPlaying ? 0 : 1.5)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(localURL == nil && (!hasRemotePayload || isDownloading))
+                .help(isThisPlaying ? "Pause voice message" : "Play voice message")
+
+                VStack(alignment: .leading, spacing: 5) {
+                    waveformView
+
+                    HStack(spacing: 5) {
+                        Text(metadataLine)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(isOutgoing ? Color.white.opacity(0.82) : Color.secondary)
+
+                        if isUnplayed {
+                            Circle()
+                                .fill(isOutgoing ? Color(red: 0.42, green: 0.78, blue: 1.0) : Color.accentColor)
+                                .frame(width: 5.5, height: 5.5)
+                        }
+                    }
+                }
+            }
+
+            if let err = player.playbackError, isThisActive {
+                Text(err)
+                    .font(.caption2)
+                    .foregroundStyle(isOutgoing ? Color.yellow : .red)
+            }
+        }
+        .padding(.top, 2)
+        .task(id: localURL) {
+            guard let localURL else { return }
+            player.preloadMetadata(attachmentID: attachment.id, url: localURL)
+            if player.pendingAutoPlayID == attachment.id {
+                player.pendingAutoPlayID = nil
+                player.togglePlay(attachmentID: attachment.id, url: localURL)
+            }
+        }
+        .contextMenu {
+            if let localURL {
+                #if os(macOS)
+                Button("Save Audio...", systemImage: "square.and.arrow.down") {
+                    onSave(localURL)
+                }
+                #else
+                ShareLink(item: localURL) {
+                    Label("Save Audio", systemImage: "square.and.arrow.up")
+                }
+                #endif
+            } else if hasRemotePayload && !isDownloading {
+                Button("Download Voice Message", systemImage: "arrow.down.circle") {
+                    onDownload()
+                }
+            }
+        }
+    }
+
+    private var waveformView: some View {
+        let bars = player.waveform(for: attachment.id, barCount: barCount)
+        return HStack(alignment: .center, spacing: barSpacing) {
+            ForEach(0..<bars.count, id: \.self) { index in
+                let barProgress = Double(index) / Double(max(1, bars.count - 1))
+                let isBarPlayed = isThisActive && barProgress <= progress
+                Capsule()
+                    .fill(barColor(isPlayed: isBarPlayed))
+                    .frame(width: barWidth, height: max(3, bars[index] * 21))
+            }
+        }
+        .frame(width: waveformTotalWidth, height: 22, alignment: .leading)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let fraction = min(1, max(0, value.location.x / max(1, waveformTotalWidth)))
+                    if isThisActive {
+                        player.seek(attachmentID: attachment.id, progress: fraction)
+                    }
+                }
+                .onEnded { value in
+                    let fraction = min(1, max(0, value.location.x / max(1, waveformTotalWidth)))
+                    if isThisActive {
+                        player.seek(attachmentID: attachment.id, progress: fraction)
+                    } else if let localURL {
+                        player.togglePlay(attachmentID: attachment.id, url: localURL)
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(80))
+                            player.seek(attachmentID: attachment.id, progress: fraction)
+                        }
+                    } else if hasRemotePayload && !isDownloading {
+                        player.pendingAutoPlayID = attachment.id
+                        onDownload()
+                    }
+                }
+        )
+    }
+
+    private func barColor(isPlayed: Bool) -> Color {
+        if isThisActive {
+            if isPlayed {
+                return isOutgoing ? Color.white : Color.accentColor
+            }
+            return isOutgoing ? Color.white.opacity(0.45) : Color.secondary.opacity(0.38)
+        }
+        return isOutgoing ? Color.white.opacity(0.65) : Color.secondary.opacity(0.55)
+    }
+
+    private func handlePlayTap() {
+        if let localURL {
+            player.togglePlay(attachmentID: attachment.id, url: localURL)
+        } else if hasRemotePayload && !isDownloading {
+            player.pendingAutoPlayID = attachment.id
+            onDownload()
+        }
     }
 }
