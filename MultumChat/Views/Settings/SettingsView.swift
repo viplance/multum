@@ -42,7 +42,7 @@ struct SettingsView: View {
                         accountID: account.id,
                         descriptor: desc,
                         manager: appState.nativeProtocols
-                    ) { detectedID in
+                    ) { _, detectedID in
                         Task {
                             if !detectedID.isEmpty,
                                account.accountIdentifier.hasSuffix("Session") || account.accountIdentifier.isEmpty {
@@ -104,7 +104,7 @@ struct SettingsView: View {
         let descriptor = appState.registry.descriptor(for: account.providerID)
         return HStack(spacing: 12) {
             MessengerBadgeView(descriptor: descriptor, fallbackID: account.providerID, size: 32)
-                .help(descriptor?.displayName ?? account.providerID.rawValue)
+                .hoverTooltip(descriptor?.displayName ?? account.providerID.rawValue)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -139,12 +139,12 @@ struct SettingsView: View {
             .toggleStyle(.switch)
             #endif
             .labelsHidden()
-            .help("Enable or mute notifications for \(account.displayName)")
+            .hoverTooltip(account.notificationsEnabled ? "Mute notifications for \(account.displayName)" : "Enable notifications for \(account.displayName)")
 
             Image(systemName: account.notificationsEnabled ? "bell.fill" : "bell.slash.fill")
                 .foregroundStyle(account.notificationsEnabled ? Color.accentColor : Color.secondary)
                 .font(.caption)
-                .help(account.notificationsEnabled ? "Notifications enabled for \(account.displayName)" : "Notifications muted for \(account.displayName)")
+                .hoverTooltip(account.notificationsEnabled ? "Notifications active for \(account.displayName)" : "Notifications muted for \(account.displayName)")
 
             if descriptor?.authStrategy == .qrOrPhone {
                 Button {
@@ -154,7 +154,7 @@ struct SettingsView: View {
                     Image(systemName: "qrcode")
                 }
                 .buttonStyle(.borderless)
-                .help("Connect or re-link \(descriptor?.displayName ?? "account") via QR code")
+                .hoverTooltip("Connect or re-link \(descriptor?.displayName ?? "account") via QR code")
             } else if descriptor?.webLoginURL != nil {
                 Button {
                     webAuthAccount = account
@@ -162,7 +162,7 @@ struct SettingsView: View {
                     Image(systemName: "globe")
                 }
                 .buttonStyle(.borderless)
-                .help("Sign in or refresh \(descriptor?.displayName ?? "account") session")
+                .hoverTooltip("Sign in or refresh \(descriptor?.displayName ?? "account") session")
             }
 
             Button(role: .destructive) {
@@ -171,7 +171,7 @@ struct SettingsView: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
-            .help("Remove \(account.displayName) account")
+            .hoverTooltip("Remove \(account.displayName) account")
         }
         .padding(.vertical, 4)
     }

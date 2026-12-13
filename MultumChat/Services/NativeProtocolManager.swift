@@ -27,6 +27,7 @@ public final class NativeProtocolManager {
 
     private var whatsappSessions: [UUID: WhatsAppNativeSession] = [:]
     private var telegramSessions: [UUID: TelegramNativeSession] = [:]
+    private var whatsAppSyncTimers: [UUID: Task<Void, Never>] = [:]
 
     private static let telegramAPIIDKey = "multum.telegram.apiID"
     private static let telegramAPIHashKey = "multum.telegram.apiHash"
@@ -87,18 +88,23 @@ public final class NativeProtocolManager {
         switch account.providerID {
         case .whatsapp:
             guard hasSavedSession(for: account.id, providerID: .whatsapp) else {
-                authErrorByAccount[account.id] = "WhatsApp native link required. Open Settings -> QR icon for \(account.displayName)."
+                let errMsg = "WhatsApp native link required. Open Settings -> QR icon for \(account.displayName)."
+                authErrorByAccount[account.id] = errMsg
+                onSyncStatusChange?(account.id, false, errMsg)
                 return
             }
             if let existing = whatsappSessions[account.id], existing.isLoggedIn {
                 isConnectedByAccount[account.id] = true
+                markWhatsAppSyncActivity(accountID: account.id, idleSeconds: 3.5)
                 return
             }
             startWhatsAppSession(accountID: account.id, forAuth: false)
 
         case .telegram:
             guard hasSavedSession(for: account.id, providerID: .telegram), hasSavedTelegramAPICredentials else {
-                authErrorByAccount[account.id] = "Telegram native link required. Open Settings -> QR icon for \(account.displayName)."
+                let errMsg = "Telegram native link required. Open Settings -> QR icon for \(account.displayName)."
+                authErrorByAccount[account.id] = errMsg
+                onSyncStatusChange?(account.id, false, errMsg)
                 return
             }
             if let existing = telegramSessions[account.id], existing.isConnected {
@@ -336,6 +342,8 @@ public final class NativeProtocolManager {
     }
 
     public func disconnect(accountID: UUID) {
+        whatsAppSyncTimers.removeValue(forKey: accountID)?.cancel()
+        onSyncStatusChange?(accountID, false, nil)
         whatsappSessions.removeValue(forKey: accountID)?.stop()
         telegramSessions.removeValue(forKey: accountID)?.stop()
         isConnectedByAccount.removeValue(forKey: accountID)
@@ -344,6 +352,8 @@ public final class NativeProtocolManager {
     }
 
     public func logout(accountID: UUID) {
+        whatsAppSyncTimers.removeValue(forKey: accountID)?.cancel()
+        onSyncStatusChange?(accountID, false, nil)
         if let wa = whatsappSessions.removeValue(forKey: accountID) {
             Task.detached { try? wa.logout() }
         }
@@ -360,9 +370,23 @@ public final class NativeProtocolManager {
 
     // MARK: - Private Session Builders
 
+    private func markWhatsAppSyncActivity(accountID: UUID, idleSeconds: Double) {
+        onSyncStatusChange?(accountID, true, nil)
+        whatsAppSyncTimers[accountID]?.cancel()
+        whatsAppSyncTimers[accountID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(idleSeconds))
+            guard !Task.isCancelled, let self else { return }
+            self.whatsAppSyncTimers.removeValue(forKey: accountID)
+            self.onSyncStatusChange?(accountID, false, nil)
+        }
+    }
+
     private func startWhatsAppSession(accountID: UUID, forAuth: Bool) {
         whatsappSessions.removeValue(forKey: accountID)?.stop()
         authStatusByAccount[accountID] = forAuth ? "Connecting to WhatsApp servers..." : "Reconnecting WhatsApp..."
+        if !forAuth {
+            markWhatsAppSyncActivity(accountID: accountID, idleSeconds: 12.0)
+        }
 
         let callbacks = WhatsAppNativeCallbacks(
             onQRCode: { [weak self] id, qr in
@@ -386,6 +410,9 @@ public final class NativeProtocolManager {
                         self.connectedIdentifierByAccount[id] = "WhatsApp"
                     }
                     self.authStatusByAccount[id] = "Connected"
+                    if !forAuth || self.whatsAppSyncTimers[id] != nil {
+                        self.markWhatsAppSyncActivity(accountID: id, idleSeconds: 4.0)
+                    }
                     protocolLogger.info("WhatsApp connected for \(id.uuidString, privacy: .public)")
                 }
             },
@@ -394,17 +421,27 @@ public final class NativeProtocolManager {
                     guard let self else { return }
                     self.isConnectedByAccount[id] = false
                     self.authStatusByAccount[id] = reason
+                    self.whatsAppSyncTimers.removeValue(forKey: id)?.cancel()
+                    self.onSyncStatusChange?(id, false, nil)
                     protocolLogger.warning("WhatsApp disconnected (\(id.uuidString, privacy: .public)): \(reason, privacy: .public)")
                 }
             },
             onConversation: { [weak self] conv in
                 Task { @MainActor in
-                    self?.onConversationUpdate?(conv)
+                    guard let self else { return }
+                    if self.whatsAppSyncTimers[conv.accountID] != nil {
+                        self.markWhatsAppSyncActivity(accountID: conv.accountID, idleSeconds: 2.5)
+                    }
+                    self.onConversationUpdate?(conv)
                 }
             },
             onMessages: { [weak self] id, payloads in
                 Task { @MainActor in
-                    self?.onMessagesReceived?(id, .whatsapp, payloads)
+                    guard let self else { return }
+                    if self.whatsAppSyncTimers[id] != nil {
+                        self.markWhatsAppSyncActivity(accountID: id, idleSeconds: 2.5)
+                    }
+                    self.onMessagesReceived?(id, .whatsapp, payloads)
                 }
             },
             onReaction: { [weak self] id, reaction in
@@ -434,19 +471,26 @@ public final class NativeProtocolManager {
             whatsappSessions[accountID] = session
             try session.start()
         } catch {
+            whatsAppSyncTimers.removeValue(forKey: accountID)?.cancel()
             authErrorByAccount[accountID] = error.localizedDescription
             authStatusByAccount[accountID] = "Failed to start WhatsApp"
+            onSyncStatusChange?(accountID, false, error.localizedDescription)
             protocolLogger.error("WhatsApp start failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     private func startTelegramSession(accountID: UUID, forAuth: Bool) {
         guard hasSavedTelegramAPICredentials else {
-            authErrorByAccount[accountID] = "Telegram API ID and API Hash are required."
+            let errMsg = "Telegram API ID and API Hash are required."
+            authErrorByAccount[accountID] = errMsg
+            onSyncStatusChange?(accountID, false, errMsg)
             return
         }
         telegramSessions.removeValue(forKey: accountID)?.stop()
         authStatusByAccount[accountID] = forAuth ? "Connecting to Telegram MTProto..." : "Reconnecting Telegram..."
+        if !forAuth {
+            onSyncStatusChange?(accountID, true, nil)
+        }
 
         let callbacks = TelegramNativeCallbacks(
             onQRCode: { [weak self] id, loginURL in
@@ -478,6 +522,9 @@ public final class NativeProtocolManager {
                         self.onAccountIdentifierDetected?(id, resolved)
                     }
                     self.authStatusByAccount[id] = "Connected"
+                    if !forAuth, let activeSession = self.telegramSessions[id] {
+                        self.syncTelegramDialogs(accountID: id, session: activeSession)
+                    }
                     protocolLogger.info("Telegram MTProto connected for \(id.uuidString, privacy: .public)")
                 }
             },
@@ -487,6 +534,7 @@ public final class NativeProtocolManager {
                     self.isConnectedByAccount[id] = false
                     self.authErrorByAccount[id] = reason
                     self.authStatusByAccount[id] = "Disconnected: \(reason)"
+                    self.onSyncStatusChange?(id, false, reason)
                     protocolLogger.warning("Telegram disconnected (\(id.uuidString, privacy: .public)): \(reason, privacy: .public)")
                 }
             },
@@ -521,6 +569,7 @@ public final class NativeProtocolManager {
         } catch {
             authErrorByAccount[accountID] = error.localizedDescription
             authStatusByAccount[accountID] = "Failed to start Telegram"
+            onSyncStatusChange?(accountID, false, error.localizedDescription)
             protocolLogger.error("Telegram start failed: \(error.localizedDescription, privacy: .public)")
         }
     }

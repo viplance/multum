@@ -11,6 +11,7 @@
 		0852A25C3CC2C26244A0C2C0 /* RootSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776214F3ED963B57AA121159 /* RootSplitView.swift */; };
 		0E6BB93B09713AB7B773F242 /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC82BA95FD7BFC647E8114B /* ChatDetailView.swift */; };
 		0FE58CC374EC2CF01D7DF6AC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094D59841E91C97503B0C17C /* SettingsView.swift */; };
+		15845AD0C4A387904737ABCF /* HoverTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E852F43A75C271DA6949516 /* HoverTooltip.swift */; };
 		1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4113F543649CA585C831B8 /* MessageBubbleView.swift */; };
 		2362B7DB1CE46222432B9249 /* MultumCore in Frameworks */ = {isa = PBXBuildFile; productRef = E93B9E1F3F3D8AC0985534B0 /* MultumCore */; };
 		2624FA755269DCF1EA103C33 /* WebAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294F14551B1BDAA596033223 /* WebAuthSheet.swift */; };
@@ -20,6 +21,7 @@
 		3F9C623E133DC7CBB987611A /* AddAccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */; };
 		487B3C56D3511126E88E17CD /* CallOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7651D4C193FA1394920FF392 /* CallOverlayView.swift */; };
 		51AACB86DEBF3F4AE59C0A2B /* NativeProtocolAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3673963B9DEA81C6ABE074C6 /* NativeProtocolAuthSheet.swift */; };
+		564F30688B0EF0F34F0500C5 /* HoverTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E852F43A75C271DA6949516 /* HoverTooltip.swift */; };
 		5B8B7ADA3736BCE636D4C5AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 15C608FA180C1DA8A653C7CA /* Assets.xcassets */; };
 		5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776214F3ED963B57AA121159 /* RootSplitView.swift */; };
 		5FF2BD1686B21534B6AAB60D /* AttachmentPreviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426E984473B95004B771D27D /* AttachmentPreviewSheet.swift */; };
@@ -61,6 +63,7 @@
 		3673963B9DEA81C6ABE074C6 /* NativeProtocolAuthSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeProtocolAuthSheet.swift; sourceTree = "<group>"; };
 		3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		426E984473B95004B771D27D /* AttachmentPreviewSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPreviewSheet.swift; sourceTree = "<group>"; };
+		4E852F43A75C271DA6949516 /* HoverTooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverTooltip.swift; sourceTree = "<group>"; };
 		5AFC923B9EB5C91F3B6660B3 /* MultumChatApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultumChatApp.swift; sourceTree = "<group>"; };
 		6331BBB2F164ABEB55FA91B0 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		7651D4C193FA1394920FF392 /* CallOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallOverlayView.swift; sourceTree = "<group>"; };
@@ -136,6 +139,7 @@
 		2686640F76880CEF996568F6 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				4E852F43A75C271DA6949516 /* HoverTooltip.swift */,
 				AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */,
 			);
 			path = Components;
@@ -338,6 +342,7 @@
 				FDEA9EED069F6B6229A1EC8E /* ChatRowView.swift in Sources */,
 				DA8CB5F7AA3142612BC32125 /* ChatSidebarView.swift in Sources */,
 				D9BDAB95E5D4A5D8F2579B20 /* EmailThreadView.swift in Sources */,
+				564F30688B0EF0F34F0500C5 /* HoverTooltip.swift in Sources */,
 				77BF8FE8768CFDDBABDADF3F /* MessageBubbleView.swift in Sources */,
 				ED5459B561B28F581CAF9D8B /* MessengerBadgeView.swift in Sources */,
 				DAA7ADD37DAB2931D70D743D /* MultumChatApp.swift in Sources */,
@@ -362,6 +367,7 @@
 				90779BBC04A1A769F23CD7A0 /* ChatRowView.swift in Sources */,
 				01ED86C0395DD25AF5E83F2F /* ChatSidebarView.swift in Sources */,
 				EC74D65CB25C62E1C4FE4803 /* EmailThreadView.swift in Sources */,
+				15845AD0C4A387904737ABCF /* HoverTooltip.swift in Sources */,
 				1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */,
 				2AC392CDAABA3332A91EDBB0 /* MessengerBadgeView.swift in Sources */,
 				D2D777434B18C6B7400A491D /* MultumChatApp.swift in Sources */,

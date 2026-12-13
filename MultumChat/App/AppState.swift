@@ -37,6 +37,14 @@ public enum StorageProfile: String, Sendable {
     }
 }
 
+public struct SyncingAccountNotice: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let providerID: ProviderID
+    public let accountName: String
+    public let providerName: String
+    public let detail: String
+}
+
 @MainActor
 @Observable
 public final class AppState {
@@ -65,6 +73,7 @@ public final class AppState {
     public private(set) var attachmentErrorByID: [UUID: String] = [:]
     public var isSyncing: Bool = false
     public var syncStatusMessage: String?
+    public private(set) var syncingAccounts: [UUID: SyncingAccountNotice] = [:]
     public var lastSyncBanner: String?
     public var engineStatusText: String = "Apple On-Device Intelligence"
     public var dbStats: (accounts: Int, conversations: Int, messages: Int) = (0, 0, 0)
@@ -82,7 +91,6 @@ public final class AppState {
     private var store: SQLiteStore?
     private var syncCoordinator: SyncCoordinator?
     private var didBootstrap = false
-    private var syncingAccountLabels: [UUID: String] = [:]
     private var lastOlderLoadByConversation: [UUID: Date] = [:]
     private var activeOlderLoadToken: UUID?
     private var pendingNativePersistence: Task<Void, Never>?
@@ -147,6 +155,22 @@ public final class AppState {
 
     public var registeredDescriptors: [ProviderDescriptor] {
         registry.allDescriptors()
+    }
+
+    public var visibleSyncingNotices: [SyncingAccountNotice] {
+        syncingAccounts.values
+            .filter { notice in
+                if let filter = selectedProviderFilter {
+                    return notice.providerID == filter
+                }
+                return true
+            }
+            .sorted {
+                if $0.providerName != $1.providerName {
+                    return $0.providerName < $1.providerName
+                }
+                return $0.accountName < $1.accountName
+            }
     }
 
     public var filteredConversations: [Conversation] {
@@ -494,7 +518,7 @@ public final class AppState {
                 syncWebAccount(account, descriptor: desc)
             } else if let provider = registry.provider(for: providerID) {
                 let label = registry.descriptor(for: providerID)?.displayName ?? providerID.rawValue
-                beginAccountSync(accountID: account.id, label: label)
+                beginAccountSync(accountID: account.id, providerID: providerID, label: label)
                 Task {
                     defer { self.endAccountSync(accountID: account.id) }
                     do {
@@ -550,6 +574,20 @@ public final class AppState {
         guard let syncCoordinator else { return }
         isSyncing = true
         defer { isSyncing = false }
+
+        let directAccounts = accounts.filter { acc in
+            guard !acc.isDemo, let desc = registry.descriptor(for: acc.providerID) else { return false }
+            return desc.authStrategy != .qrOrPhone && desc.webLoginURL == nil
+        }
+        for acc in directAccounts {
+            beginAccountSync(accountID: acc.id, providerID: acc.providerID)
+        }
+        defer {
+            for acc in directAccounts {
+                endAccountSync(accountID: acc.id)
+            }
+        }
+
         let summary = await syncCoordinator.syncAllAccounts()
         connectNativeAccounts()
         syncWebAccounts()
@@ -716,10 +754,10 @@ public final class AppState {
 
         nativeProtocols.onSyncStatusChange = { [weak self] accountID, isSyncingNow, errorText in
             guard let self else { return }
-            let label = self.account(for: accountID)
-                .flatMap { self.registry.descriptor(for: $0.providerID)?.displayName } ?? "Native"
+            let acc = self.account(for: accountID)
+            let label = acc.flatMap { self.registry.descriptor(for: $0.providerID)?.displayName } ?? "Native"
             if isSyncingNow {
-                self.beginAccountSync(accountID: accountID, label: label)
+                self.beginAccountSync(accountID: accountID, providerID: acc?.providerID, label: label)
             } else {
                 self.endAccountSync(accountID: accountID)
                 if let selID = self.selectedConversationID,
@@ -841,18 +879,36 @@ public final class AppState {
         await reloadAll()
     }
 
-    private func beginAccountSync(accountID: UUID, label: String) {
-        syncingAccountLabels[accountID] = label
+    private func beginAccountSync(
+        accountID: UUID,
+        providerID: ProviderID? = nil,
+        label: String? = nil,
+        detail: String? = nil
+    ) {
+        let acc = account(for: accountID)
+        let resolvedProviderID = providerID ?? acc?.providerID ?? .whatsapp
+        let resolvedProviderName = registry.descriptor(for: resolvedProviderID)?.displayName
+            ?? label
+            ?? resolvedProviderID.rawValue
+        let resolvedAccountName = acc?.displayName ?? resolvedProviderName
+        let resolvedDetail = detail ?? "Synchronizing \(resolvedProviderName) chats..."
+        syncingAccounts[accountID] = SyncingAccountNotice(
+            id: accountID,
+            providerID: resolvedProviderID,
+            accountName: resolvedAccountName,
+            providerName: resolvedProviderName,
+            detail: resolvedDetail
+        )
         refreshSyncStatusMessage()
     }
 
     private func endAccountSync(accountID: UUID) {
-        syncingAccountLabels.removeValue(forKey: accountID)
+        syncingAccounts.removeValue(forKey: accountID)
         refreshSyncStatusMessage()
     }
 
     private func refreshSyncStatusMessage() {
-        let labels = Array(syncingAccountLabels.values).sorted()
+        let labels = syncingAccounts.values.map(\.providerName).sorted()
         if labels.isEmpty {
             syncStatusMessage = nil
         } else {
@@ -862,7 +918,7 @@ public final class AppState {
 
     private func syncWebAccount(_ account: Account, descriptor: ProviderDescriptor) {
         guard let store else { return }
-        beginAccountSync(accountID: account.id, label: descriptor.displayName)
+        beginAccountSync(accountID: account.id, providerID: descriptor.id, label: descriptor.displayName)
 
         webBridge.syncConversations(account: account, descriptor: descriptor) { [weak self] result in
             guard let self else { return }

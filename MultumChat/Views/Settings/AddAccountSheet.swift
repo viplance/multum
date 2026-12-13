@@ -6,7 +6,13 @@ struct AddAccountSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
+    private struct NativeAuthTarget: Identifiable {
+        let id: UUID
+        let descriptor: ProviderDescriptor
+    }
+
     @State private var draftAccountID = UUID()
+    @State private var authenticatedNativeAccountID: UUID?
     @State private var selectedProviderID: ProviderID = .whatsapp
     @State private var displayName: String = ""
     @State private var identifier: String = ""
@@ -15,7 +21,7 @@ struct AddAccountSheet: View {
     @State private var capturedCookies: [String: String] = [:]
     @State private var capturedWebView: WKWebView?
     @State private var showWebLogin = false
-    @State private var showNativeAuth = false
+    @State private var nativeAuthTarget: NativeAuthTarget?
     @State private var isNativeAuthenticated = false
     @State private var isSaving = false
 
@@ -77,7 +83,7 @@ struct AddAccountSheet: View {
                 if let desc = currentDescriptor, desc.authStrategy == .qrOrPhone {
                     Section {
                         Button {
-                            showNativeAuth = true
+                            nativeAuthTarget = NativeAuthTarget(id: draftAccountID, descriptor: desc)
                         } label: {
                             Label("Sign In with \(desc.displayName)", systemImage: "qrcode.viewfinder")
                         }
@@ -127,18 +133,18 @@ struct AddAccountSheet: View {
                     .disabled(!canSaveAccount || isSaving)
                 }
             }
-            .sheet(isPresented: $showNativeAuth) {
-                if let desc = currentDescriptor, desc.authStrategy == .qrOrPhone {
-                    NativeProtocolAuthSheet(
-                        accountID: draftAccountID,
-                        descriptor: desc,
-                        manager: appState.nativeProtocols
-                    ) { detectedID in
-                        isNativeAuthenticated = true
-                        if identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                           !detectedID.isEmpty {
-                            identifier = detectedID
-                        }
+            .sheet(item: $nativeAuthTarget) { target in
+                NativeProtocolAuthSheet(
+                    accountID: target.id,
+                    descriptor: target.descriptor,
+                    manager: appState.nativeProtocols
+                ) { authID, detectedID in
+                    authenticatedNativeAccountID = authID
+                    draftAccountID = authID
+                    isNativeAuthenticated = true
+                    if identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       !detectedID.isEmpty {
+                        identifier = detectedID
                     }
                 }
             }
@@ -165,6 +171,7 @@ struct AddAccountSheet: View {
             appState.clearBufferedNativeEvents(for: draftAccountID)
             appState.nativeProtocols.disconnect(accountID: draftAccountID)
             draftAccountID = UUID()
+            authenticatedNativeAccountID = nil
             identifier = ""
             fieldValues = [:]
             capturedCookies = [:]
@@ -244,11 +251,12 @@ struct AddAccountSheet: View {
         }
 
         Task {
+            let finalAccountID = authenticatedNativeAccountID ?? draftAccountID
             if let capturedWebView {
-                appState.webBridge.adopt(webView: capturedWebView, for: draftAccountID)
+                appState.webBridge.adopt(webView: capturedWebView, for: finalAccountID)
             }
             await appState.addAccount(
-                id: draftAccountID,
+                id: finalAccountID,
                 providerID: selectedProviderID,
                 displayName: effectiveDisplayName,
                 identifier: resolvedIdentifierForSave,

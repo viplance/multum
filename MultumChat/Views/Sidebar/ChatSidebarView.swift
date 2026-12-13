@@ -18,6 +18,7 @@ struct ChatSidebarView: View {
                         appState.selectedProviderFilter = nil
                         appState.showOnlyUnread = false
                     }
+                    .hoverTooltip("All chats")
 
                     FilterChip(
                         title: "Unread",
@@ -25,6 +26,7 @@ struct ChatSidebarView: View {
                     ) {
                         appState.showOnlyUnread.toggle()
                     }
+                    .hoverTooltip("Unread chats")
 
                     ForEach(appState.registeredDescriptors) { desc in
                         FilterChip(
@@ -34,6 +36,7 @@ struct ChatSidebarView: View {
                         ) {
                             appState.selectedProviderFilter = (appState.selectedProviderFilter == desc.id) ? nil : desc.id
                         }
+                        .hoverTooltip(desc.displayName)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -42,20 +45,7 @@ struct ChatSidebarView: View {
 
             Divider()
 
-            if let status = appState.syncStatusMessage {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color.accentColor.opacity(0.08))
-                Divider()
-            } else if let note = appState.lastSyncBanner {
+            if let note = appState.lastSyncBanner {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle")
                         .foregroundStyle(.orange)
@@ -84,6 +74,14 @@ struct ChatSidebarView: View {
                     Task { await appState.selectConversation(newID) }
                 }
             )) {
+                ForEach(appState.visibleSyncingNotices) { notice in
+                    SyncingAccountRowView(
+                        notice: notice,
+                        descriptor: appState.registry.descriptor(for: notice.providerID)
+                    )
+                    .listRowBackground(Color.accentColor.opacity(0.08))
+                }
+
                 ForEach(appState.filteredConversations) { conv in
                     ChatRowView(
                         conversation: conv,
@@ -118,7 +116,7 @@ struct ChatSidebarView: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                .help("Sync all live accounts")
+                .hoverTooltip("Sync all live accounts")
 
                 Button {
                     appState.isSettingsPresented = true
@@ -126,7 +124,7 @@ struct ChatSidebarView: View {
                     Image(systemName: "gearshape.fill")
                 }
                 .buttonStyle(.borderless)
-                .help("Accounts & Settings")
+                .hoverTooltip("Accounts & Settings")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -166,5 +164,47 @@ private struct FilterChip: View {
             )
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct SyncingAccountRowView: View {
+    let notice: SyncingAccountNotice
+    let descriptor: ProviderDescriptor?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            ZStack(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(Color(hex: descriptor?.brandColorHex ?? "#64748B").opacity(0.16))
+                    .frame(width: 40, height: 40)
+                    .overlay {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                MessengerBadgeView(descriptor: descriptor, fallbackID: notice.providerID, size: 17)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(.background, lineWidth: 1.5)
+                    )
+                    .offset(x: 3, y: 3)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("Syncing \(notice.accountName)…")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                Text(notice.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Syncing \(notice.accountName), \(notice.detail)")
     }
 }

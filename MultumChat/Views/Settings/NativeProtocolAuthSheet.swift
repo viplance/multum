@@ -9,7 +9,7 @@ struct NativeProtocolAuthSheet: View {
     let accountID: UUID
     let descriptor: ProviderDescriptor
     let manager: NativeProtocolManager
-    let onAuthenticated: (_ detectedIdentifier: String) -> Void
+    let onAuthenticated: (_ authenticatedAccountID: UUID, _ detectedIdentifier: String) -> Void
 
     @State private var apiIDInput: String = ""
     @State private var apiHashInput: String = ""
@@ -156,7 +156,7 @@ struct NativeProtocolAuthSheet: View {
             guard let id = newValue, !didComplete else { return }
             didComplete = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                onAuthenticated(id)
+                onAuthenticated(accountID, id)
                 dismiss()
             }
         }
