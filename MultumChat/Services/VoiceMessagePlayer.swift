@@ -208,6 +208,10 @@ public final class VoiceMessagePlayer: NSObject, ObservableObject {
         self.isPlaying = true
     }
 
+    func playableURL(attachmentID: UUID, sourceURL: URL) async -> URL? {
+        await resolvePlayableURL(attachmentID: attachmentID, sourceURL: sourceURL)
+    }
+
     private func resolvePlayableURL(attachmentID: UUID, sourceURL: URL) async -> URL? {
         if let cached = playableURLCache[attachmentID],
            FileManager.default.fileExists(atPath: cached.path)

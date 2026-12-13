@@ -628,6 +628,7 @@ private struct VoiceMessageAttachmentView: View {
     let onSave: (URL) -> Void
 
     @ObservedObject private var player = VoiceMessagePlayer.shared
+    @ObservedObject private var transcriber = VoiceTranscriptionService.shared
 
     private let barCount = 42
     private let barWidth: CGFloat = 2
@@ -730,6 +731,104 @@ private struct VoiceMessageAttachmentView: View {
                         }
                     }
                 }
+
+                if transcriber.transcribingIDs.contains(attachment.id) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(isOutgoing ? .white : .accentColor)
+                        .frame(width: 30, height: 30)
+                } else if transcriber.transcripts[attachment.id] == nil,
+                          (localURL != nil || (hasRemotePayload && !isDownloading))
+                {
+                    Button {
+                        handleTranscribeTap()
+                    } label: {
+                        HStack(spacing: 1.5) {
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 9, weight: .bold))
+                            Text("A")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                        }
+                        .foregroundStyle(isOutgoing ? Color.white.opacity(0.95) : Color.accentColor)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isOutgoing ? Color.white.opacity(0.18) : Color.accentColor.opacity(0.14))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Transcribe voice message locally")
+                }
+            }
+
+            if let transcript = transcriber.transcripts[attachment.id] {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(transcript.text)
+                        .font(.callout)
+                        .foregroundStyle(isOutgoing ? .white : .primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 4) {
+                        Text(transcript.languageCode)
+                            .font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule()
+                                    .fill(isOutgoing ? Color.white.opacity(0.2) : Color.secondary.opacity(0.16))
+                            )
+                            .foregroundStyle(isOutgoing ? Color.white.opacity(0.9) : Color.secondary)
+
+                        Text("On-device")
+                            .font(.caption2)
+                            .foregroundStyle(isOutgoing ? Color.white.opacity(0.68) : Color.secondary.opacity(0.8))
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: 270, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isOutgoing ? Color.black.opacity(0.15) : Color.secondary.opacity(0.09))
+                )
+            }
+
+            if let transcribeError = transcriber.errors[attachment.id] {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(transcribeError.message)
+                        .font(.caption2)
+                        .foregroundStyle(isOutgoing ? Color.yellow : .red)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 6) {
+                        if let action = transcribeError.action {
+                            Button {
+                                transcriber.openSettings(for: action)
+                            } label: {
+                                Label(
+                                    action == .openDictationSettings ? "Open Dictation Settings" : "Open Privacy Settings",
+                                    systemImage: "gearshape"
+                                )
+                                .font(.caption2.weight(.medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .tint(isOutgoing ? .white : .accentColor)
+                        }
+
+                        Button {
+                            handleTranscribeTap()
+                        } label: {
+                            Label("Retry", systemImage: "arrow.clockwise")
+                                .font(.caption2.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(isOutgoing ? .white : .accentColor)
+                    }
+                }
+                .frame(maxWidth: 270, alignment: .leading)
             }
 
             if let err = player.playbackError, isThisActive {
@@ -745,6 +844,10 @@ private struct VoiceMessageAttachmentView: View {
             if player.pendingAutoPlayID == attachment.id {
                 player.pendingAutoPlayID = nil
                 player.togglePlay(attachmentID: attachment.id, url: localURL)
+            }
+            if transcriber.pendingAutoTranscribeID == attachment.id {
+                transcriber.pendingAutoTranscribeID = nil
+                await transcriber.transcribe(attachmentID: attachment.id, sourceURL: localURL)
             }
         }
         .contextMenu {
@@ -820,6 +923,17 @@ private struct VoiceMessageAttachmentView: View {
             player.togglePlay(attachmentID: attachment.id, url: localURL)
         } else if hasRemotePayload && !isDownloading {
             player.pendingAutoPlayID = attachment.id
+            onDownload()
+        }
+    }
+
+    private func handleTranscribeTap() {
+        if let localURL {
+            Task {
+                await transcriber.transcribe(attachmentID: attachment.id, sourceURL: localURL)
+            }
+        } else if hasRemotePayload && !isDownloading {
+            transcriber.pendingAutoTranscribeID = attachment.id
             onDownload()
         }
     }

@@ -47,11 +47,13 @@
 		D9BDAB95E5D4A5D8F2579B20 /* EmailThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B802C93D707DC65F2636DD3 /* EmailThreadView.swift */; };
 		DA8CB5F7AA3142612BC32125 /* ChatSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 851736805D04FF0C9C7481A9 /* ChatSidebarView.swift */; };
 		DAA7ADD37DAB2931D70D743D /* MultumChatApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AFC923B9EB5C91F3B6660B3 /* MultumChatApp.swift */; };
+		E083C1FEDC1793652B9A1E40 /* VoiceTranscriptionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B5214A064044B1DB6D88E4E /* VoiceTranscriptionService.swift */; };
 		E1D6657BDB767CAABA39481E /* MultumProviders in Frameworks */ = {isa = PBXBuildFile; productRef = B1661C3722D585441AF07130 /* MultumProviders */; };
 		E2023DBF917267E62F0C61AB /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6331BBB2F164ABEB55FA91B0 /* AppState.swift */; };
 		EC74D65CB25C62E1C4FE4803 /* EmailThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B802C93D707DC65F2636DD3 /* EmailThreadView.swift */; };
 		ED5459B561B28F581CAF9D8B /* MessengerBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */; };
 		F3A43B2495F4D839E1E2E46B /* CallOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7651D4C193FA1394920FF392 /* CallOverlayView.swift */; };
+		FD810A8BBBC5C00989B6219B /* VoiceTranscriptionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B5214A064044B1DB6D88E4E /* VoiceTranscriptionService.swift */; };
 		FDEA9EED069F6B6229A1EC8E /* ChatRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */; };
 /* End PBXBuildFile section */
 
@@ -62,6 +64,7 @@
 		15C608FA180C1DA8A653C7CA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		294F14551B1BDAA596033223 /* WebAuthSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAuthSheet.swift; sourceTree = "<group>"; };
 		29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatRowView.swift; sourceTree = "<group>"; };
+		2B5214A064044B1DB6D88E4E /* VoiceTranscriptionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceTranscriptionService.swift; sourceTree = "<group>"; };
 		3673963B9DEA81C6ABE074C6 /* NativeProtocolAuthSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeProtocolAuthSheet.swift; sourceTree = "<group>"; };
 		3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		426E984473B95004B771D27D /* AttachmentPreviewSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPreviewSheet.swift; sourceTree = "<group>"; };
@@ -200,6 +203,7 @@
 			children = (
 				9B4605697A9D4FBE6C73C4B3 /* NativeProtocolManager.swift */,
 				70E73F58D99BB56602F98873 /* VoiceMessagePlayer.swift */,
+				2B5214A064044B1DB6D88E4E /* VoiceTranscriptionService.swift */,
 				EE9D1FEF0C7D00933F7FE0C5 /* WebSessionBridge.swift */,
 			);
 			name = Services;
@@ -355,6 +359,7 @@
 				0852A25C3CC2C26244A0C2C0 /* RootSplitView.swift in Sources */,
 				B92DB8D6EE423558988174AD /* SettingsView.swift in Sources */,
 				0FC8E53EA0723DC74F409FFF /* VoiceMessagePlayer.swift in Sources */,
+				FD810A8BBBC5C00989B6219B /* VoiceTranscriptionService.swift in Sources */,
 				2624FA755269DCF1EA103C33 /* WebAuthSheet.swift in Sources */,
 				CD7D39CA6032508DB34BF349 /* WebSessionBridge.swift in Sources */,
 			);
@@ -381,6 +386,7 @@
 				5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */,
 				0FE58CC374EC2CF01D7DF6AC /* SettingsView.swift in Sources */,
 				1AAA6DD20E4DC8A91A4CFC0D /* VoiceMessagePlayer.swift in Sources */,
+				E083C1FEDC1793652B9A1E40 /* VoiceTranscriptionService.swift in Sources */,
 				3A834C15A3CF33D7E1EB87EB /* WebAuthSheet.swift in Sources */,
 				A4C8B198A26E3CDEF5DE4CA2 /* WebSessionBridge.swift in Sources */,
 			);

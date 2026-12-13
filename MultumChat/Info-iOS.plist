@@ -26,6 +26,8 @@
 	<string>Multum Chat uses the camera for video calls.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Multum Chat uses the microphone for audio and video calls.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Multum Chat uses on-device speech recognition to transcribe voice messages locally.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
