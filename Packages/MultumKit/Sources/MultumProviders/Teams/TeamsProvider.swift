@@ -20,7 +20,13 @@ public struct TeamsProvider: MessengerProvider {
         webLoginURL: URL(string: "https://teams.live.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Teams Work)",
         identifierFieldLabel: "Microsoft Account Email (e.g. you@company.com)",
-        identifierRequired: false
+        identifierRequired: false,
+        attachmentLimits: ProviderAttachmentLimits(
+            maxFileSizeBytes: 250_000_000,
+            maxImageSizeBytes: 25_000_000,
+            maxFilesPerBatch: 10,
+            maxBatchTotalBytes: 250_000_000
+        )
     )
 
     public init() {}

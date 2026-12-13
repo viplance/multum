@@ -53,6 +53,61 @@ public struct ProviderCapabilities: OptionSet, Hashable, Codable, Sendable {
     public static let attachments    = ProviderCapabilities(rawValue: 1 << 6)
 }
 
+public struct ProviderAttachmentLimits: Hashable, Codable, Sendable {
+    public let maxFileSizeBytes: Int64
+    public let maxImageSizeBytes: Int64
+    public let maxFilesPerBatch: Int
+    public let maxBatchTotalBytes: Int64
+
+    public static let `default` = ProviderAttachmentLimits(
+        maxFileSizeBytes: 25_000_000,
+        maxImageSizeBytes: 25_000_000,
+        maxFilesPerBatch: 10,
+        maxBatchTotalBytes: 25_000_000
+    )
+
+    public init(
+        maxFileSizeBytes: Int64,
+        maxImageSizeBytes: Int64,
+        maxFilesPerBatch: Int,
+        maxBatchTotalBytes: Int64
+    ) {
+        self.maxFileSizeBytes = max(1, maxFileSizeBytes)
+        self.maxImageSizeBytes = max(1, maxImageSizeBytes)
+        self.maxFilesPerBatch = max(1, maxFilesPerBatch)
+        self.maxBatchTotalBytes = max(1, maxBatchTotalBytes)
+    }
+
+    public func limitBytes(isImage: Bool) -> Int64 {
+        isImage ? maxImageSizeBytes : maxFileSizeBytes
+    }
+
+    public func partitionIntoBatches<T>(_ items: [T], byteSize: (T) -> Int64) -> [[T]] {
+        guard !items.isEmpty else { return [] }
+        var batches: [[T]] = []
+        var current: [T] = []
+        var currentBytes: Int64 = 0
+
+        for item in items {
+            let size = max(0, byteSize(item))
+            let wouldExceedCount = current.count >= maxFilesPerBatch
+            let wouldExceedBytes = !current.isEmpty && (currentBytes + size > maxBatchTotalBytes)
+            if wouldExceedCount || wouldExceedBytes {
+                batches.append(current)
+                current = [item]
+                currentBytes = size
+            } else {
+                current.append(item)
+                currentBytes += size
+            }
+        }
+        if !current.isEmpty {
+            batches.append(current)
+        }
+        return batches
+    }
+}
+
 public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
     public let id: ProviderID
     public let displayName: String
@@ -67,6 +122,7 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
     public let accountLabelPlaceholder: String
     public let identifierFieldLabel: String
     public let identifierRequired: Bool
+    public let attachmentLimits: ProviderAttachmentLimits
 
     public init(
         id: ProviderID,
@@ -81,7 +137,8 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
         webLoginURL: URL? = nil,
         accountLabelPlaceholder: String = "Account Label",
         identifierFieldLabel: String = "Account Identifier",
-        identifierRequired: Bool = true
+        identifierRequired: Bool = true,
+        attachmentLimits: ProviderAttachmentLimits = .default
     ) {
         self.id = id
         self.displayName = displayName
@@ -96,5 +153,6 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
         self.accountLabelPlaceholder = accountLabelPlaceholder
         self.identifierFieldLabel = identifierFieldLabel
         self.identifierRequired = identifierRequired
+        self.attachmentLimits = attachmentLimits
     }
 }

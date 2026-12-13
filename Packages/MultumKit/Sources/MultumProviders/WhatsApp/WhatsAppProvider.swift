@@ -22,7 +22,13 @@ public struct WhatsAppProvider: MessengerProvider {
         webLoginURL: nil,
         accountLabelPlaceholder: "Account Label (e.g. WhatsApp Work)",
         identifierFieldLabel: "Phone Number",
-        identifierRequired: false
+        identifierRequired: false,
+        attachmentLimits: ProviderAttachmentLimits(
+            maxFileSizeBytes: 100_000_000,
+            maxImageSizeBytes: 16_000_000,
+            maxFilesPerBatch: 30,
+            maxBatchTotalBytes: 100_000_000
+        )
     )
 
     public init() {}

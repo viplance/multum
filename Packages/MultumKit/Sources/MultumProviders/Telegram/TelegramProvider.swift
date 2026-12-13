@@ -20,7 +20,13 @@ public struct TelegramProvider: MessengerProvider {
         webLoginURL: nil,
         accountLabelPlaceholder: "Account Label (e.g. Telegram Personal)",
         identifierFieldLabel: "Username or Phone (e.g. @username or +1...)",
-        identifierRequired: false
+        identifierRequired: false,
+        attachmentLimits: ProviderAttachmentLimits(
+            maxFileSizeBytes: 2_000_000_000,
+            maxImageSizeBytes: 10_000_000,
+            maxFilesPerBatch: 10,
+            maxBatchTotalBytes: 2_000_000_000
+        )
     )
 
     public init() {}

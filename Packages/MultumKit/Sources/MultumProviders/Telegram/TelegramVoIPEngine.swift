@@ -1,6 +1,8 @@
 import Foundation
 import OSLog
 #if os(macOS)
+import AudioToolbox
+import AVFoundation
 import CoreAudio
 import Darwin
 #endif
@@ -144,6 +146,7 @@ private final class NTGCallsDynamicAPI: @unchecked Sendable {
         UnsafePointer<CChar>?
     ) -> Int32
     typealias SendSignalingDataFn = @convention(c) (OpaquePointer?, Int64, UnsafePointer<UInt8>?, Int) -> Int32
+    typealias SendExternalFrameFn = @convention(c) (OpaquePointer?, Int64, Int32, UnsafePointer<UInt8>?, Int, Int64, UInt64) -> Int32
     typealias MuteFn = @convention(c) (OpaquePointer?, Int64, UnsafeMutablePointer<Bool>?) -> Int32
     typealias UnmuteFn = @convention(c) (OpaquePointer?, Int64, UnsafeMutablePointer<Bool>?) -> Int32
     typealias StopFn = @convention(c) (OpaquePointer?, Int64) -> Int32
@@ -174,6 +177,7 @@ private final class NTGCallsDynamicAPI: @unchecked Sendable {
     let setStreamSources: SetStreamSourcesFn
     let connectP2P: ConnectP2PFn
     let sendSignalingData: SendSignalingDataFn
+    let sendExternalFrame: SendExternalFrameFn
     let mute: MuteFn
     let unmute: UnmuteFn
     let stop: StopFn
@@ -200,6 +204,7 @@ private final class NTGCallsDynamicAPI: @unchecked Sendable {
               let setStreamSources: SetStreamSourcesFn = sym("ntg_set_stream_sources"),
               let connectP2P: ConnectP2PFn = sym("ntg_connect_p2p"),
               let sendSignalingData: SendSignalingDataFn = sym("ntg_send_signaling_data"),
+              let sendExternalFrame: SendExternalFrameFn = sym("ntg_send_external_frame"),
               let mute: MuteFn = sym("ntg_mute"),
               let unmute: UnmuteFn = sym("ntg_unmute"),
               let stop: StopFn = sym("ntg_stop"),
@@ -222,6 +227,7 @@ private final class NTGCallsDynamicAPI: @unchecked Sendable {
         self.setStreamSources = setStreamSources
         self.connectP2P = connectP2P
         self.sendSignalingData = sendSignalingData
+        self.sendExternalFrame = sendExternalFrame
         self.mute = mute
         self.unmute = unmute
         self.stop = stop
@@ -317,9 +323,18 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     private let lock = NSLock()
     private var activeCallID: String?
     #if os(macOS)
+    private let voipQueue = DispatchQueue(label: "enotix.MultumChat.telegramVoIP", qos: .userInitiated)
+    private let jokePacerQueue = DispatchQueue(label: "enotix.MultumChat.telegramVoIP.pacer", qos: .userInteractive)
+    private let jokeBufferLock = NSLock()
     private var activeChatKey: Int64 = 0
     private var ntgInstance: OpaquePointer?
     private var callbackContext: Unmanaged<NTGCallCallbackContext>?
+    private var isMutedState: Bool = false
+    private var jokeVoiceEnabled: Bool = false
+    private var jokeAudioEngine: AVAudioEngine?
+    private var jokePacerTimer: DispatchSourceTimer?
+    private var jokePendingPCM = Data()
+    private var cachedMicMetadata: String = ""
     #endif
 
     public init() {}
@@ -341,9 +356,22 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     }
 
     public func start(payload: TelegramCallReadyPayload) {
-        stop()
-
         #if os(macOS)
+        voipQueue.async { [weak self] in
+            self?.performStart(payload: payload)
+        }
+        #else
+        lock.lock()
+        activeCallID = payload.callID
+        lock.unlock()
+        voipLogger.info("Telegram call \(payload.callID, privacy: .public) DH key established on iOS (\(payload.connections.count) servers); handoff via Telegram iOS app.")
+        #endif
+    }
+
+    #if os(macOS)
+    private func performStart(payload: TelegramCallReadyPayload) {
+        performStop()
+
         guard let api = NTGCallsDynamicAPI.shared else {
             voipLogger.error("libntgcalls.dylib not loaded; run `pnpm run build:tgcalls`.")
             return
@@ -380,7 +408,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         let createRes = api.createP2PCall(handle, chatKey)
         if createRes != 0 {
             voipLogger.error("ntg_create_p2p_call failed: \(api.errorDescription(code: createRes), privacy: .public)")
-            stop()
+            performStop()
             return
         }
 
@@ -389,7 +417,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         }
         if exchangeRes != 0 {
             voipLogger.error("ntg_skip_exchange failed: \(api.errorDescription(code: exchangeRes), privacy: .public)")
-            stop()
+            performStop()
             return
         }
 
@@ -465,35 +493,33 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         }
         if connectRes != 0 {
             voipLogger.error("ntg_connect_p2p failed: \(api.errorDescription(code: connectRes), privacy: .public)")
-            stop()
+            performStop()
             return
         }
 
         voipLogger.info("Started ntgcalls P2P call \(payload.callID, privacy: .public) (outgoing=\(payload.isOutgoing, privacy: .public), servers=\(serverCount, privacy: .public))")
-        #else
-        lock.lock()
-        activeCallID = payload.callID
-        lock.unlock()
-        voipLogger.info("Telegram call \(payload.callID, privacy: .public) DH key established on iOS (\(payload.connections.count) servers); handoff via Telegram iOS app.")
-        #endif
     }
+    #endif
 
     public func receiveSignalingData(callID: String, dataBase64: String) {
         #if os(macOS)
-        lock.lock()
-        let current = activeCallID
-        let chatKey = activeChatKey
-        let handle = ntgInstance
-        lock.unlock()
+        voipQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let current = self.activeCallID
+            let chatKey = self.activeChatKey
+            let handle = self.ntgInstance
+            self.lock.unlock()
 
-        guard current == callID, let handle, let api = NTGCallsDynamicAPI.shared else { return }
-        guard let data = Data(base64Encoded: dataBase64), !data.isEmpty else { return }
+            guard current == callID, let handle, let api = NTGCallsDynamicAPI.shared else { return }
+            guard let data = Data(base64Encoded: dataBase64), !data.isEmpty else { return }
 
-        let res = data.withUnsafeBytes { bytes in
-            api.sendSignalingData(handle, chatKey, bytes.bindMemory(to: UInt8.self).baseAddress, data.count)
-        }
-        if res != 0 {
-            voipLogger.warning("ntg_send_signaling_data failed: \(api.errorDescription(code: res), privacy: .public)")
+            let res = data.withUnsafeBytes { bytes in
+                api.sendSignalingData(handle, chatKey, bytes.bindMemory(to: UInt8.self).baseAddress, data.count)
+            }
+            if res != 0 {
+                voipLogger.warning("ntg_send_signaling_data failed: \(api.errorDescription(code: res), privacy: .public)")
+            }
         }
         #else
         _ = (callID, dataBase64)
@@ -503,38 +529,73 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     public func setMuted(_ muted: Bool) {
         #if os(macOS)
         lock.lock()
-        let handle = ntgInstance
-        let chatKey = activeChatKey
+        isMutedState = muted
         lock.unlock()
 
-        guard let handle, let api = NTGCallsDynamicAPI.shared else { return }
-        var state = false
-        let res = muted ? api.mute(handle, chatKey, &state) : api.unmute(handle, chatKey, &state)
-        if res != 0 {
-            voipLogger.warning("ntg_\(muted ? "mute" : "unmute", privacy: .public) failed: \(api.errorDescription(code: res), privacy: .public)")
+        voipQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let handle = self.ntgInstance
+            let chatKey = self.activeChatKey
+            self.lock.unlock()
+
+            guard let handle, let api = NTGCallsDynamicAPI.shared else { return }
+            var state = false
+            let res = muted ? api.mute(handle, chatKey, &state) : api.unmute(handle, chatKey, &state)
+            if res != 0 {
+                voipLogger.warning("ntg_\(muted ? "mute" : "unmute", privacy: .public) failed: \(api.errorDescription(code: res), privacy: .public)")
+            }
         }
         #else
         _ = muted
         #endif
     }
 
-    public func stop() {
+    /// Toggles +1 octave pitch shift asynchronously on `voipQueue`, keeping UI responsive.
+    public func setJokeVoiceEnabled(_ enabled: Bool) {
         #if os(macOS)
         lock.lock()
-        let handle = ntgInstance
-        let chatKey = activeChatKey
-        let ctx = callbackContext
-        activeCallID = nil
-        activeChatKey = 0
-        ntgInstance = nil
-        callbackContext = nil
+        jokeVoiceEnabled = enabled
         lock.unlock()
 
-        if let handle, let api = NTGCallsDynamicAPI.shared {
-            _ = api.stop(handle, chatKey)
-            api.instanceDestroy(handle)
+        voipQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let handle = self.ntgInstance
+            let chatKey = self.activeChatKey
+            let micMeta = self.cachedMicMetadata
+            let stillWanted = self.jokeVoiceEnabled
+            let hasExternalEngine = self.jokeAudioEngine != nil
+            self.lock.unlock()
+
+            guard let handle, chatKey != 0, let api = NTGCallsDynamicAPI.shared else { return }
+
+            if stillWanted && !hasExternalEngine {
+                if !self.startCaptureAudioPipeline(api: api, handle: handle, chatKey: chatKey) {
+                    self.setCaptureSource(
+                        api: api,
+                        handle: handle,
+                        chatKey: chatKey,
+                        mediaSource: 4, // NTG_MEDIA_SOURCE_DEVICE
+                        channelCount: 1,
+                        input: micMeta
+                    )
+                }
+            }
+            // When Joke is toggled OFF mid-call, keep the external 20ms pacer running
+            // in clean bypass instead of switching back to NTG_MEDIA_SOURCE_DEVICE
+            // (which can fail CoreAudio re-initialization mid-call and drop the mic).
         }
-        ctx?.release()
+        #else
+        _ = enabled
+        #endif
+    }
+
+    public func stop() {
+        #if os(macOS)
+        voipQueue.async { [weak self] in
+            self?.performStop()
+        }
         #else
         lock.lock()
         activeCallID = nil
@@ -543,6 +604,224 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     }
 
     #if os(macOS)
+    private func performStop() {
+        stopCaptureAudioPipeline()
+
+        lock.lock()
+        let handle = ntgInstance
+        let chatKey = activeChatKey
+        let ctx = callbackContext
+        activeCallID = nil
+        activeChatKey = 0
+        ntgInstance = nil
+        callbackContext = nil
+        isMutedState = false
+        jokeVoiceEnabled = false
+        lock.unlock()
+
+        if let handle, let api = NTGCallsDynamicAPI.shared {
+            _ = api.stop(handle, chatKey)
+            api.instanceDestroy(handle)
+        }
+        ctx?.release()
+    }
+
+    private func setCaptureSource(
+        api: NTGCallsDynamicAPI,
+        handle: OpaquePointer,
+        chatKey: Int64,
+        mediaSource: Int32,
+        channelCount: UInt8,
+        input: String
+    ) {
+        let inputCStr = strdup(input)
+        let micAudioRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.audioDescSize, alignment: 8)
+        let capMediaRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.mediaDescSize, alignment: 8)
+        micAudioRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.audioDescSize)
+        capMediaRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.mediaDescSize)
+        defer {
+            free(inputCStr)
+            micAudioRaw.deallocate()
+            capMediaRaw.deallocate()
+        }
+
+        micAudioRaw.storeBytes(of: mediaSource, toByteOffset: NTGABI.audioDescMediaSourceOffset, as: Int32.self)
+        micAudioRaw.storeBytes(of: UInt32(48_000), toByteOffset: NTGABI.audioDescSampleRateOffset, as: UInt32.self)
+        micAudioRaw.storeBytes(of: channelCount, toByteOffset: NTGABI.audioDescChannelCountOffset, as: UInt8.self)
+        micAudioRaw.storeBytes(of: inputCStr, toByteOffset: NTGABI.audioDescInputOffset, as: UnsafeMutablePointer<CChar>?.self)
+        micAudioRaw.storeBytes(of: false, toByteOffset: NTGABI.audioDescKeepOpenOffset, as: Bool.self)
+        capMediaRaw.storeBytes(of: micAudioRaw, toByteOffset: NTGABI.mediaDescMicrophoneOffset, as: UnsafeMutableRawPointer?.self)
+
+        let capRes = api.setStreamSources(handle, chatKey, 0, UnsafeRawPointer(capMediaRaw))
+        if capRes != 0 {
+            voipLogger.warning("ntg_set_stream_sources(capture=\(mediaSource, privacy: .public)) failed: \(api.errorDescription(code: capRes), privacy: .public)")
+        }
+    }
+
+    private func startCaptureAudioPipeline(api: NTGCallsDynamicAPI, handle: OpaquePointer, chatKey: Int64) -> Bool {
+        stopCaptureAudioPipeline()
+
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let hwFormat = inputNode.outputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
+            voipLogger.warning("Invalid CoreAudio input format for Joke voice mode")
+            return false
+        }
+
+        guard let monoInt16Format = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: 48_000,
+            channels: 1,
+            interleaved: true
+        ),
+        let converter = AVAudioConverter(from: hwFormat, to: monoInt16Format),
+        let pitchShifter = OctavePitchShifter() else {
+            voipLogger.warning("Failed to configure CoreAudio NewTimePitch processor for Joke voice mode")
+            return false
+        }
+
+        setCaptureSource(
+            api: api,
+            handle: handle,
+            chatKey: chatKey,
+            mediaSource: 6, // NTG_MEDIA_SOURCE_EXTERNAL
+            channelCount: 1,
+            input: ""
+        )
+
+        let frameByteSize = 1920 // 960 samples (20 ms) @ 48 kHz mono Int16
+        let maxBufferedBytes = 19_200 // ~200 ms cap to avoid lag accumulation
+
+        jokeBufferLock.lock()
+        jokePendingPCM.removeAll(keepingCapacity: true)
+        jokeBufferLock.unlock()
+
+        inputNode.installTap(onBus: 0, bufferSize: 960, format: hwFormat) { [weak self] buffer, _ in
+            guard let self else { return }
+            self.lock.lock()
+            let muted = self.isMutedState
+            let pitchEnabled = self.jokeVoiceEnabled
+            self.lock.unlock()
+            guard !muted else { return }
+
+            let ratio = monoInt16Format.sampleRate / max(1, hwFormat.sampleRate)
+            let outCapacity = AVAudioFrameCount(max(480, Int(ceil(Double(buffer.frameLength) * ratio)) + 64))
+            guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: monoInt16Format, frameCapacity: outCapacity) else {
+                return
+            }
+
+            var provided = false
+            var convError: NSError?
+            let status = converter.convert(to: pcmBuffer, error: &convError) { _, outStatus in
+                if provided {
+                    outStatus.pointee = .noDataNow
+                    return nil
+                }
+                provided = true
+                outStatus.pointee = .haveData
+                return buffer
+            }
+
+            guard status != .error, convError == nil, pcmBuffer.frameLength > 0,
+                  let int16Ptr = pcmBuffer.int16ChannelData?[0]
+            else {
+                return
+            }
+
+            let sampleCount = Int(pcmBuffer.frameLength)
+            pitchShifter.processInPlace(int16Ptr, count: sampleCount, enabled: pitchEnabled)
+
+            let byteCount = sampleCount * MemoryLayout<Int16>.size
+            let pcmData = Data(bytes: int16Ptr, count: byteCount)
+
+            self.jokeBufferLock.lock()
+            self.jokePendingPCM.append(pcmData)
+            if self.jokePendingPCM.count > maxBufferedBytes {
+                let overflow = self.jokePendingPCM.count - maxBufferedBytes
+                self.jokePendingPCM.removeFirst(overflow)
+            }
+            self.jokeBufferLock.unlock()
+        }
+
+        let silenceFrame = Data(repeating: 0, count: frameByteSize)
+        let timer = DispatchSource.makeTimerSource(queue: jokePacerQueue)
+        timer.schedule(deadline: .now() + .milliseconds(20), repeating: .milliseconds(20), leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let currentHandle = self.ntgInstance
+            let currentChatKey = self.activeChatKey
+            let muted = self.isMutedState
+            self.lock.unlock()
+
+            guard let currentHandle, currentChatKey != 0 else { return }
+
+            let chunk: Data
+            if muted {
+                chunk = silenceFrame
+            } else {
+                self.jokeBufferLock.lock()
+                if self.jokePendingPCM.count >= frameByteSize {
+                    chunk = Data(self.jokePendingPCM.prefix(frameByteSize))
+                    self.jokePendingPCM.removeFirst(frameByteSize)
+                } else {
+                    chunk = silenceFrame
+                }
+                self.jokeBufferLock.unlock()
+            }
+
+            let timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
+            chunk.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
+                _ = api.sendExternalFrame(
+                    currentHandle,
+                    currentChatKey,
+                    0, // NTG_STREAM_DEVICE_MICROPHONE
+                    base,
+                    frameByteSize,
+                    timestampMs,
+                    0
+                )
+            }
+        }
+
+        do {
+            engine.prepare()
+            try engine.start()
+            timer.resume()
+            lock.lock()
+            self.jokeAudioEngine = engine
+            self.jokePacerTimer = timer
+            lock.unlock()
+            voipLogger.info("Started Joke (+1 octave) 20ms external audio pacer")
+            return true
+        } catch {
+            timer.cancel()
+            inputNode.removeTap(onBus: 0)
+            voipLogger.error("Failed to start Joke AVAudioEngine: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    private func stopCaptureAudioPipeline() {
+        lock.lock()
+        let engine = jokeAudioEngine
+        let timer = jokePacerTimer
+        jokeAudioEngine = nil
+        jokePacerTimer = nil
+        lock.unlock()
+
+        timer?.cancel()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        jokeBufferLock.lock()
+        jokePendingPCM.removeAll(keepingCapacity: false)
+        jokeBufferLock.unlock()
+    }
+
     private func configureAudioStreams(api: NTGCallsDynamicAPI, handle: OpaquePointer, chatKey: Int64) {
         let devicesRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.mediaDevicesSize, alignment: 8)
         devicesRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.mediaDevicesSize)
@@ -565,35 +844,16 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         let micMetadata = pickDeviceMetadata(ptr: micPtr, count: micLen, preferredUID: defaultMicUID) ?? ""
         let spkMetadata = pickDeviceMetadata(ptr: spkPtr, count: spkLen, preferredUID: defaultSpkUID) ?? ""
 
-        let micInputCStr = strdup(micMetadata)
+        // Configure speaker playback first
         let spkInputCStr = strdup(spkMetadata)
-        let micAudioRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.audioDescSize, alignment: 8)
         let spkAudioRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.audioDescSize, alignment: 8)
-        let capMediaRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.mediaDescSize, alignment: 8)
         let playMediaRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.mediaDescSize, alignment: 8)
-        micAudioRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.audioDescSize)
         spkAudioRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.audioDescSize)
-        capMediaRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.mediaDescSize)
         playMediaRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.mediaDescSize)
         defer {
-            free(micInputCStr)
             free(spkInputCStr)
-            micAudioRaw.deallocate()
             spkAudioRaw.deallocate()
-            capMediaRaw.deallocate()
             playMediaRaw.deallocate()
-        }
-
-        micAudioRaw.storeBytes(of: Int32(4), toByteOffset: NTGABI.audioDescMediaSourceOffset, as: Int32.self)
-        micAudioRaw.storeBytes(of: UInt32(48_000), toByteOffset: NTGABI.audioDescSampleRateOffset, as: UInt32.self)
-        micAudioRaw.storeBytes(of: UInt8(1), toByteOffset: NTGABI.audioDescChannelCountOffset, as: UInt8.self)
-        micAudioRaw.storeBytes(of: micInputCStr, toByteOffset: NTGABI.audioDescInputOffset, as: UnsafeMutablePointer<CChar>?.self)
-        micAudioRaw.storeBytes(of: false, toByteOffset: NTGABI.audioDescKeepOpenOffset, as: Bool.self)
-        capMediaRaw.storeBytes(of: micAudioRaw, toByteOffset: NTGABI.mediaDescMicrophoneOffset, as: UnsafeMutableRawPointer?.self)
-
-        let capRes = api.setStreamSources(handle, chatKey, 0, UnsafeRawPointer(capMediaRaw))
-        if capRes != 0 {
-            voipLogger.warning("ntg_set_stream_sources(capture) failed: \(api.errorDescription(code: capRes), privacy: .public)")
         }
 
         spkAudioRaw.storeBytes(of: Int32(4), toByteOffset: NTGABI.audioDescMediaSourceOffset, as: Int32.self)
@@ -606,6 +866,23 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         let playRes = api.setStreamSources(handle, chatKey, 1, UnsafeRawPointer(playMediaRaw))
         if playRes != 0 {
             voipLogger.warning("ntg_set_stream_sources(playback) failed: \(api.errorDescription(code: playRes), privacy: .public)")
+        }
+
+        lock.lock()
+        cachedMicMetadata = micMetadata
+        let shouldStartJoke = jokeVoiceEnabled
+        lock.unlock()
+
+        // Use native WebRTC CoreAudio mic for normal calls; switch to pitched external pacer only in Joke mode
+        if !shouldStartJoke || !startCaptureAudioPipeline(api: api, handle: handle, chatKey: chatKey) {
+            setCaptureSource(
+                api: api,
+                handle: handle,
+                chatKey: chatKey,
+                mediaSource: 4, // NTG_MEDIA_SOURCE_DEVICE
+                channelCount: 1,
+                input: micMetadata
+            )
         }
     }
 
@@ -633,3 +910,218 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     }
     #endif
 }
+
+#if os(macOS)
+/// Real-time +1 octave pitch shifter (preserving 1.0x speaking tempo) backed directly by
+/// CoreAudio's `kAudioUnitSubType_NewTimePitch` AudioUnit (48 kHz mono Int16 interface).
+internal final class OctavePitchShifter: @unchecked Sendable {
+    private final class InputFIFO: @unchecked Sendable {
+        var samples: [Float] = []
+        var readOffset: Int = 0
+
+        func appendInt16(_ ptr: UnsafePointer<Int16>, count: Int) {
+            if readOffset > 4096 {
+                samples.removeFirst(readOffset)
+                readOffset = 0
+            }
+            samples.reserveCapacity(samples.count + count)
+            for i in 0..<count {
+                samples.append(Float(ptr[i]) / 32768.0)
+            }
+        }
+
+        func pop(into dest: UnsafeMutablePointer<Float>, count: Int) {
+            let available = max(0, samples.count - readOffset)
+            let toCopy = min(count, available)
+            if toCopy > 0 {
+                samples.withUnsafeBufferPointer { buf in
+                    guard let base = buf.baseAddress else { return }
+                    dest.update(from: base.advanced(by: readOffset), count: toCopy)
+                }
+                readOffset += toCopy
+            }
+            if toCopy < count {
+                dest.advanced(by: toCopy).initialize(repeating: 0, count: count - toCopy)
+            }
+        }
+
+        func clear() {
+            samples.removeAll(keepingCapacity: true)
+            readOffset = 0
+        }
+    }
+
+    private static let inputRenderCallback: AURenderCallback = { (
+        inRefCon: UnsafeMutableRawPointer,
+        _: UnsafeMutablePointer<AudioUnitRenderActionFlags>,
+        _: UnsafePointer<AudioTimeStamp>,
+        _: UInt32,
+        inNumberFrames: UInt32,
+        ioData: UnsafeMutablePointer<AudioBufferList>?
+    ) -> OSStatus in
+        guard let ioData else { return kAudioUnitErr_InvalidParameter }
+        let fifo = Unmanaged<InputFIFO>.fromOpaque(inRefCon).takeUnretainedValue()
+        let abl = UnsafeMutableAudioBufferListPointer(ioData)
+        guard let mData = abl[0].mData else { return noErr }
+        let dest = mData.assumingMemoryBound(to: Float.self)
+        fifo.pop(into: dest, count: Int(inNumberFrames))
+        return noErr
+    }
+
+    private let lock = NSLock()
+    private let maxSliceFrames = 4096
+    private let audioUnit: AudioUnit
+    private let fifo = InputFIFO()
+    private let unmanagedFIFO: Unmanaged<InputFIFO>
+    private var renderScratch: [Float]
+    private var sampleTime: Double = 0.0
+    private var wasEnabled: Bool = false
+
+    init?() {
+        var desc = AudioComponentDescription(
+            componentType: kAudioUnitType_FormatConverter,
+            componentSubType: kAudioUnitSubType_NewTimePitch,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0
+        )
+        guard let component = AudioComponentFindNext(nil, &desc) else {
+            return nil
+        }
+
+        var unitOpt: AudioUnit?
+        guard AudioComponentInstanceNew(component, &unitOpt) == noErr, let unit = unitOpt else {
+            return nil
+        }
+
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: 48_000,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 32,
+            mReserved: 0
+        )
+        let asbdSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+
+        guard AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, asbdSize) == noErr,
+              AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, asbdSize) == noErr
+        else {
+            AudioComponentInstanceDispose(unit)
+            return nil
+        }
+
+        var maxFrames = UInt32(4096)
+        guard AudioUnitSetProperty(
+            unit,
+            kAudioUnitProperty_MaximumFramesPerSlice,
+            kAudioUnitScope_Global,
+            0,
+            &maxFrames,
+            UInt32(MemoryLayout<UInt32>.size)
+        ) == noErr else {
+            AudioComponentInstanceDispose(unit)
+            return nil
+        }
+
+        let retainedFIFO = Unmanaged.passRetained(fifo)
+        var callbackStruct = AURenderCallbackStruct(
+            inputProc: Self.inputRenderCallback,
+            inputProcRefCon: retainedFIFO.toOpaque()
+        )
+        guard AudioUnitSetProperty(
+            unit,
+            kAudioUnitProperty_SetRenderCallback,
+            kAudioUnitScope_Input,
+            0,
+            &callbackStruct,
+            UInt32(MemoryLayout<AURenderCallbackStruct>.size)
+        ) == noErr else {
+            retainedFIFO.release()
+            AudioComponentInstanceDispose(unit)
+            return nil
+        }
+
+        guard AudioUnitSetParameter(unit, kNewTimePitchParam_Rate, kAudioUnitScope_Global, 0, 1.0, 0) == noErr,
+              AudioUnitSetParameter(unit, kNewTimePitchParam_Pitch, kAudioUnitScope_Global, 0, 1200.0, 0) == noErr,
+              AudioUnitSetParameter(unit, kNewTimePitchParam_Smoothness, kAudioUnitScope_Global, 0, 8.0, 0) == noErr,
+              AudioUnitInitialize(unit) == noErr
+        else {
+            retainedFIFO.release()
+            AudioComponentInstanceDispose(unit)
+            return nil
+        }
+
+        self.audioUnit = unit
+        self.unmanagedFIFO = retainedFIFO
+        self.renderScratch = Array(repeating: 0, count: 4096)
+    }
+
+    deinit {
+        AudioUnitUninitialize(audioUnit)
+        AudioComponentInstanceDispose(audioUnit)
+        unmanagedFIFO.release()
+    }
+
+    func processInPlace(_ samples: UnsafeMutablePointer<Int16>, count: Int, enabled: Bool) {
+        guard count > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard enabled else {
+            if wasEnabled {
+                AudioUnitReset(audioUnit, kAudioUnitScope_Global, 0)
+                fifo.clear()
+                sampleTime = 0.0
+                wasEnabled = false
+            }
+            return
+        }
+
+        if !wasEnabled {
+            AudioUnitReset(audioUnit, kAudioUnitScope_Global, 0)
+            fifo.clear()
+            sampleTime = 0.0
+            wasEnabled = true
+        }
+
+        fifo.appendInt16(samples, count: count)
+
+        var rendered = 0
+        while rendered < count {
+            let sliceFrames = min(maxSliceFrames, count - rendered)
+            var actionFlags: AudioUnitRenderActionFlags = []
+            var timeStamp = AudioTimeStamp()
+            timeStamp.mSampleTime = sampleTime
+            timeStamp.mFlags = .sampleTimeValid
+
+            let status: OSStatus = renderScratch.withUnsafeMutableBufferPointer { buf in
+                var bufferList = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(
+                        mNumberChannels: 1,
+                        mDataByteSize: UInt32(sliceFrames * MemoryLayout<Float>.size),
+                        mData: UnsafeMutableRawPointer(buf.baseAddress)
+                    )
+                )
+                return AudioUnitRender(audioUnit, &actionFlags, &timeStamp, 0, UInt32(sliceFrames), &bufferList)
+            }
+            sampleTime += Double(sliceFrames)
+
+            guard status == noErr else {
+                voipLogger.warning("NewTimePitch AudioUnitRender failed with OSStatus \(status, privacy: .public)")
+                break
+            }
+
+            for j in 0..<sliceFrames {
+                let clamped = max(-1.0, min(1.0, renderScratch[j]))
+                samples[rendered + j] = Int16((clamped * 32767.0).rounded())
+            }
+            rendered += sliceFrames
+        }
+    }
+}
+#endif

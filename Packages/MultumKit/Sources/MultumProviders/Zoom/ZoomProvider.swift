@@ -20,7 +20,13 @@ public struct ZoomProvider: MessengerProvider {
         webLoginURL: URL(string: "https://app.zoom.us/wc"),
         accountLabelPlaceholder: "Account Label (e.g. Zoom Work)",
         identifierFieldLabel: "Zoom Email (e.g. you@company.com)",
-        identifierRequired: false
+        identifierRequired: false,
+        attachmentLimits: ProviderAttachmentLimits(
+            maxFileSizeBytes: 512_000_000,
+            maxImageSizeBytes: 25_000_000,
+            maxFilesPerBatch: 10,
+            maxBatchTotalBytes: 512_000_000
+        )
     )
 
     public init() {}

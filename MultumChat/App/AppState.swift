@@ -79,6 +79,7 @@ public final class AppState {
     public var engineStatusText: String = "Apple On-Device Intelligence"
     public var dbStats: (accounts: Int, conversations: Int, messages: Int) = (0, 0, 0)
     public var isSettingsPresented: Bool = false
+    public var isJokeVoiceEnabled: Bool = false
 
     public let storageProfile: StorageProfile
     public let callCoordinator = CallCoordinator()
@@ -123,6 +124,7 @@ public final class AppState {
                 await self?.nativeProtocols.acceptCall(session: session)
             }
             self.callCoordinator.onEndOrDeclineCall = { [weak self] session in
+                self?.isJokeVoiceEnabled = false
                 self?.telegramVoIP.stop()
                 await self?.nativeProtocols.endOrDeclineCall(session: session)
             }
@@ -502,6 +504,74 @@ public final class AppState {
             await reloadAll()
         } catch {
             lastSyncBanner = "Send failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func sendAttachments(
+        fileURLs: [URL],
+        caption: String = "",
+        explicitReplyTo: Message? = nil,
+        explicitSubject: String? = nil
+    ) async {
+        guard !fileURLs.isEmpty,
+              let conv = selectedConversation,
+              let acc = account(for: conv.accountID)
+        else {
+            return
+        }
+
+        let desc = registry.descriptor(for: acc.providerID)
+        let limits = desc?.attachmentLimits ?? .default
+        let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "tiff", "bmp"]
+
+        struct ValidFile {
+            let url: URL
+            let byteSize: Int64
+        }
+
+        var validFiles: [ValidFile] = []
+        var oversizedNames: [String] = []
+
+        for url in fileURLs {
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didAccess { url.stopAccessingSecurityScopedResource() }
+            }
+            let ext = url.pathExtension.lowercased()
+            let utType = UTType(filenameExtension: ext)
+            let isImage = (utType?.conforms(to: .image) == true) || imageExtensions.contains(ext)
+            let maxBytes = limits.limitBytes(isImage: isImage)
+            let byteSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
+
+            if byteSize > maxBytes {
+                oversizedNames.append(url.lastPathComponent)
+            } else {
+                validFiles.append(ValidFile(url: url, byteSize: byteSize))
+            }
+        }
+
+        if !oversizedNames.isEmpty {
+            let formattedMax = ByteCountFormatter.string(fromByteCount: limits.maxFileSizeBytes, countStyle: .file)
+            let formattedImgMax = ByteCountFormatter.string(fromByteCount: limits.maxImageSizeBytes, countStyle: .file)
+            lastSyncBanner = "Skipped oversized file(s) for \(desc?.displayName ?? "provider") (max img \(formattedImgMax), file \(formattedMax)): \(oversizedNames.joined(separator: ", "))"
+        }
+
+        guard !validFiles.isEmpty else { return }
+
+        let batches = limits.partitionIntoBatches(validFiles, byteSize: { $0.byteSize })
+        for (batchIndex, batch) in batches.enumerated() {
+            for (itemIndex, item) in batch.enumerated() {
+                let isFirstOverall = (batchIndex == 0 && itemIndex == 0)
+                await sendAttachment(
+                    fileURL: item.url,
+                    caption: isFirstOverall ? caption : "",
+                    explicitReplyTo: isFirstOverall ? explicitReplyTo : nil,
+                    explicitSubject: isFirstOverall ? explicitSubject : nil
+                )
+            }
+            if batches.count > 1 && batchIndex < batches.count - 1 {
+                try? await Task.sleep(for: .milliseconds(150))
+            }
         }
     }
 
@@ -1160,6 +1230,7 @@ public final class AppState {
 
         nativeProtocols.onCallEnded = { [weak self] _, callID, _ in
             guard let self else { return }
+            self.isJokeVoiceEnabled = false
             self.telegramVoIP.stop()
             guard let current = self.callCoordinator.activeSession,
                   current.remoteCallID == callID else { return }
@@ -1269,6 +1340,7 @@ public final class AppState {
     public func startCall(mediaKind: CallMediaKind) async {
         guard let conv = selectedConversation,
               let acc = account(for: conv.accountID) else { return }
+        isJokeVoiceEnabled = false
         let provider = registry.provider(for: acc.providerID)
         let creds = keychain.load(for: acc.id)
         do {
@@ -1287,6 +1359,24 @@ public final class AppState {
         } catch {
             lastSyncBanner = error.localizedDescription
         }
+    }
+
+    public func supportsJokeVoice(for session: CallSession) -> Bool {
+        #if os(macOS)
+        return session.providerID == .telegram && telegramVoIP.isNativeEngineLinked
+        #else
+        return false
+        #endif
+    }
+
+    public func toggleJokeVoice() {
+        isJokeVoiceEnabled.toggle()
+        telegramVoIP.setJokeVoiceEnabled(isJokeVoiceEnabled)
+    }
+
+    public func toggleCallMute() {
+        callCoordinator.toggleMute()
+        telegramVoIP.setMuted(callCoordinator.isMuted)
     }
 
     public func downloadAttachment(message: Message, attachment: MessageAttachment) async -> String? {

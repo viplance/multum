@@ -81,7 +81,7 @@ struct CallOverlayView: View {
 
                 HStack(spacing: 18) {
                     Button {
-                        coordinator.toggleMute()
+                        appState.toggleCallMute()
                     } label: {
                         Label(coordinator.isMuted ? "Unmute" : "Mute", systemImage: coordinator.isMuted ? "mic.slash.fill" : "mic.fill")
                     }
@@ -102,14 +102,41 @@ struct CallOverlayView: View {
                     .buttonStyle(.bordered)
                 }
 
-                if let launchURL = session.externalLaunchURL {
-                    Button {
-                        openURL(launchURL)
-                    } label: {
-                        Label("Open Native \(descriptor?.displayName ?? "Provider") Call", systemImage: "arrow.up.right.square")
+                if session.externalLaunchURL != nil || appState.supportsJokeVoice(for: session) {
+                    HStack(spacing: 10) {
+                        if let launchURL = session.externalLaunchURL {
+                            Button {
+                                openURL(launchURL)
+                            } label: {
+                                Label("Open Native \(descriptor?.displayName ?? "Provider") Call", systemImage: "arrow.up.right.square")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+
+                        if appState.supportsJokeVoice(for: session) {
+                            if appState.isJokeVoiceEnabled {
+                                Button {
+                                    appState.toggleJokeVoice()
+                                } label: {
+                                    Label("Joke", systemImage: "face.smiling.inverse")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.orange)
+                                .controlSize(.small)
+                                .help("Shift voice up 1 octave (active)")
+                            } else {
+                                Button {
+                                    appState.toggleJokeVoice()
+                                } label: {
+                                    Label("Joke", systemImage: "face.smiling")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("Shift voice up 1 octave")
+                            }
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
 
                 Button(role: .destructive) {

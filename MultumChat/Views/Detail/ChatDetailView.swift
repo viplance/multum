@@ -1,6 +1,19 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import MultumCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+private struct PendingComposerAttachment: Identifiable, Equatable {
+    let id = UUID()
+    let url: URL
+    let filename: String
+    let byteSize: Int64
+    let isImage: Bool
+}
 
 struct ChatDetailView: View {
     @Environment(AppState.self) private var appState
@@ -11,8 +24,11 @@ struct ChatDetailView: View {
     @State private var previewItem: AttachmentPreviewItem?
     @State private var isEmojiPickerPresented: Bool = false
     @State private var isFileImporterPresented: Bool = false
-    @State private var pendingAttachmentURL: URL?
+    @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
+    #if os(macOS)
+    @State private var pasteKeyMonitor: Any?
+    #endif
 
     private static let composerEmojis: [String] = [
         "😀", "😂", "🥹", "😍", "🥳", "😎", "🤔", "😢",
@@ -69,6 +85,17 @@ struct ChatDetailView: View {
         .sheet(item: $previewItem) { item in
             AttachmentPreviewSheet(item: item)
         }
+        #if os(macOS)
+        .onAppear {
+            installPasteMonitorIfNeeded()
+        }
+        .onDisappear {
+            if let monitor = pasteKeyMonitor {
+                NSEvent.removeMonitor(monitor)
+                pasteKeyMonitor = nil
+            }
+        }
+        #endif
     }
 
     private var headerBar: some View {
@@ -423,26 +450,8 @@ struct ChatDetailView: View {
                     .font(.caption)
             }
 
-            if let pendingURL = pendingAttachmentURL {
-                HStack(spacing: 6) {
-                    Image(systemName: "doc.fill")
-                        .font(.caption)
-                        .foregroundStyle(Color.accentColor)
-                    Text(pendingURL.lastPathComponent)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                    Spacer()
-                    Button {
-                        pendingAttachmentURL = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
+            if !pendingAttachments.isEmpty {
+                pendingAttachmentsStrip
             }
 
             HStack(alignment: .bottom, spacing: 8) {
@@ -460,14 +469,14 @@ struct ChatDetailView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("Attach file")
+                .help("Attach files or images")
                 .fileImporter(
                     isPresented: $isFileImporterPresented,
                     allowedContentTypes: [.item],
-                    allowsMultipleSelection: false
+                    allowsMultipleSelection: true
                 ) { result in
-                    if case .success(let urls) = result, let picked = urls.first {
-                        pendingAttachmentURL = picked
+                    if case .success(let urls) = result {
+                        appendAttachments(from: urls)
                     }
                 }
 
@@ -516,6 +525,11 @@ struct ChatDetailView: View {
                     .onSubmit {
                         sendCurrentDraft()
                     }
+                    .contextMenu {
+                        Button("Paste", systemImage: "doc.on.clipboard") {
+                            pasteFromSystemClipboard()
+                        }
+                    }
 
                 Button {
                     sendCurrentDraft()
@@ -527,7 +541,7 @@ struct ChatDetailView: View {
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(
-                                    (draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingAttachmentURL == nil)
+                                    (draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingAttachments.isEmpty)
                                     ? Color.accentColor.opacity(0.4)
                                     : Color.accentColor
                                 )
@@ -536,12 +550,60 @@ struct ChatDetailView: View {
                 .buttonStyle(.plain)
                 .disabled(
                     draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    && pendingAttachmentURL == nil
+                    && pendingAttachments.isEmpty
                 )
             }
         }
         .padding(12)
         .background(.bar)
+        .modifier(ComposerPasteModifier { providers in
+            handleItemProvidersPaste(providers)
+        })
+    }
+
+    @ViewBuilder
+    private var pendingAttachmentsStrip: some View {
+        let limits = descriptor?.attachmentLimits ?? .default
+        let validItems = pendingAttachments.filter { $0.byteSize <= limits.limitBytes(isImage: $0.isImage) }
+        let oversizedItems = pendingAttachments.filter { $0.byteSize > limits.limitBytes(isImage: $0.isImage) }
+        let batches = limits.partitionIntoBatches(validItems, byteSize: { $0.byteSize })
+
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(pendingAttachments) { item in
+                        let maxBytes = limits.limitBytes(isImage: item.isImage)
+                        let isOversized = item.byteSize > maxBytes
+                        PendingComposerAttachmentCard(
+                            item: item,
+                            isOversized: isOversized,
+                            onRemove: {
+                                pendingAttachments.removeAll { $0.id == item.id }
+                            }
+                        )
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            if !oversizedItems.isEmpty {
+                let maxFileStr = ByteCountFormatter.string(fromByteCount: limits.maxFileSizeBytes, countStyle: .file)
+                let maxImgStr = ByteCountFormatter.string(fromByteCount: limits.maxImageSizeBytes, countStyle: .file)
+                Text("Exceeds \(descriptor?.displayName ?? "messenger") limit (img \(maxImgStr), file \(maxFileStr)): \(oversizedItems.map(\.filename).joined(separator: ", "))")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            } else if batches.count > 1 {
+                let batchMaxStr = ByteCountFormatter.string(fromByteCount: limits.maxBatchTotalBytes, countStyle: .file)
+                Text("Will send \(validItems.count) files in \(batches.count) batches (max \(limits.maxFilesPerBatch) files / \(batchMaxStr) per batch for \(descriptor?.displayName ?? "messenger"))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.10)))
     }
 
     private func openAttachmentPreview(_ item: AttachmentPreviewItem) {
@@ -555,15 +617,15 @@ struct ChatDetailView: View {
     private func sendCurrentDraft() {
         let text = draftText
         let subj = draftSubject
-        let attachmentURL = pendingAttachmentURL
+        let queued = pendingAttachments
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard hasText || attachmentURL != nil else { return }
+        guard hasText || !queued.isEmpty else { return }
         draftText = ""
-        pendingAttachmentURL = nil
+        pendingAttachments = []
         Task {
-            if let attachmentURL {
-                await appState.sendAttachment(
-                    fileURL: attachmentURL,
+            if !queued.isEmpty {
+                await appState.sendAttachments(
+                    fileURLs: queued.map(\.url),
                     caption: text,
                     explicitReplyTo: appState.replyTarget,
                     explicitSubject: subj.isEmpty ? nil : subj
@@ -577,6 +639,300 @@ struct ChatDetailView: View {
             }
             draftSubject = ""
         }
+    }
+
+    private func appendAttachments(from urls: [URL]) {
+        let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "tiff", "bmp"]
+        for url in urls {
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didAccess { url.stopAccessingSecurityScopedResource() }
+            }
+
+            let ext = url.pathExtension.lowercased()
+            let utType = UTType(filenameExtension: ext)
+            let isImage = (utType?.conforms(to: .image) == true) || imageExtensions.contains(ext)
+            let filename = url.lastPathComponent.isEmpty ? "Attachment" : url.lastPathComponent
+            let byteSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
+
+            // Stage security-scoped URL immediately into temp if needed so thumbnails & sending never lose permission
+            var stagedURL = url
+            if didAccess || !FileManager.default.isReadableFile(atPath: url.path) {
+                if let copied = stageTempFile(from: url, filename: filename) {
+                    stagedURL = copied
+                }
+            }
+
+            let item = PendingComposerAttachment(
+                url: stagedURL,
+                filename: filename,
+                byteSize: byteSize,
+                isImage: isImage
+            )
+            pendingAttachments.append(item)
+        }
+    }
+
+    private func stageTempFile(from sourceURL: URL, filename: String) -> URL? {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("multum-pasted-media", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent("\(UUID().uuidString)-\(filename)")
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: dest)
+            return dest
+        } catch {
+            return nil
+        }
+    }
+
+    private func writePastedPNG(_ pngData: Data, prefix: String = "Clipboard Image") -> URL? {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("multum-pasted-media", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stamp = Int(Date().timeIntervalSince1970)
+        let dest = dir.appendingPathComponent("\(prefix)-\(stamp)-\(UUID().uuidString.prefix(6)).png")
+        do {
+            try pngData.write(to: dest, options: .atomic)
+            return dest
+        } catch {
+            return nil
+        }
+    }
+
+    #if os(macOS)
+    private func installPasteMonitorIfNeeded() {
+        guard pasteKeyMonitor == nil else { return }
+        pasteKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" else {
+                return event
+            }
+            if pasteClipboardMediaIfPresent() {
+                return nil
+            }
+            return event
+        }
+    }
+
+    @discardableResult
+    private func pasteClipboardMediaIfPresent() -> Bool {
+        let pb = NSPasteboard.general
+
+        // Check file URLs first (Finder puts both a file URL and an icon TIFF on the pasteboard)
+        if let fileURLs = pb.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !fileURLs.isEmpty {
+            appendAttachments(from: fileURLs)
+            return true
+        }
+
+        // Check raw bitmap image (screenshots, browser "Copy Image", Preview)
+        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           !images.isEmpty
+        {
+            var addedAny = false
+            for img in images {
+                if let tiff = img.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]),
+                   let url = writePastedPNG(png)
+                {
+                    appendAttachments(from: [url])
+                    addedAny = true
+                }
+            }
+            if addedAny { return true }
+        }
+
+        return false
+    }
+    #endif
+
+    private func pasteFromSystemClipboard() {
+        #if os(macOS)
+        if pasteClipboardMediaIfPresent() {
+            return
+        }
+        if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+            draftText += text
+        }
+        #else
+        let pb = UIPasteboard.general
+        if pb.hasImages, let images = pb.images, !images.isEmpty {
+            for img in images {
+                if let png = img.pngData(), let url = writePastedPNG(png) {
+                    appendAttachments(from: [url])
+                }
+            }
+        } else if pb.hasURLs, let url = pb.url, url.isFileURL {
+            appendAttachments(from: [url])
+        } else if let text = pb.string, !text.isEmpty {
+            draftText += text
+        }
+        #endif
+    }
+
+    private func handleItemProvidersPaste(_ providers: [NSItemProvider]) {
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let resolvedURL: URL?
+                    if let data = item as? Data {
+                        resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let url = item as? URL {
+                        resolvedURL = url
+                    } else {
+                        resolvedURL = nil
+                    }
+                    guard let resolvedURL else { return }
+                    Task { @MainActor in
+                        self.appendAttachments(from: [resolvedURL])
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.png.identifier) { data, _ in
+                    if let data {
+                        Task { @MainActor in
+                            if let url = self.writePastedPNG(data) {
+                                self.appendAttachments(from: [url])
+                            }
+                        }
+                        return
+                    }
+                    provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { rawData, _ in
+                        guard let rawData else { return }
+                        #if os(macOS)
+                        let pngData = NSImage(data: rawData).flatMap { img in
+                            img.tiffRepresentation
+                                .flatMap { NSBitmapImageRep(data: $0) }?
+                                .representation(using: .png, properties: [:])
+                        } ?? rawData
+                        #else
+                        let pngData = UIImage(data: rawData)?.pngData() ?? rawData
+                        #endif
+                        Task { @MainActor in
+                            if let url = self.writePastedPNG(pngData) {
+                                self.appendAttachments(from: [url])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct PendingComposerAttachmentCard: View {
+    let item: PendingComposerAttachment
+    let isOversized: Bool
+    let onRemove: () -> Void
+
+    @State private var thumbnail: Image?
+
+    var body: some View {
+        Group {
+            if item.isImage {
+                ZStack(alignment: .topTrailing) {
+                    Group {
+                        if let thumbnail {
+                            thumbnail
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.secondary.opacity(0.18))
+                                .overlay {
+                                    Image(systemName: "photo")
+                                        .foregroundStyle(.secondary)
+                                }
+                        }
+                    }
+                    .frame(width: 60, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(isOversized ? Color.red : Color.secondary.opacity(0.25), lineWidth: isOversized ? 2 : 0.75)
+                    )
+                    .overlay(alignment: .bottomLeading) {
+                        Text(ByteCountFormatter.string(fromByteCount: item.byteSize, countStyle: .file))
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(isOversized ? Color.red.opacity(0.85) : Color.black.opacity(0.6)))
+                            .padding(3)
+                    }
+
+                    Button(action: onRemove) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.black.opacity(0.7))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(2)
+                    .help("Remove \(item.filename)")
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.fill")
+                        .font(.caption)
+                        .foregroundStyle(isOversized ? .red : .accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.filename)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Text(ByteCountFormatter.string(fromByteCount: item.byteSize, countStyle: .file))
+                            .font(.caption2)
+                            .foregroundStyle(isOversized ? .red : .secondary)
+                    }
+                    Button(action: onRemove) {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: 190, minHeight: 60, maxHeight: 60)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.secondary.opacity(0.12))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(isOversized ? Color.red : Color.clear, lineWidth: 1.5)
+                )
+            }
+        }
+        .task(id: item.url) {
+            guard item.isImage, thumbnail == nil else { return }
+            let path = item.url.path
+            #if os(macOS)
+            if let nsImage = NSImage(contentsOfFile: path) {
+                thumbnail = Image(nsImage: nsImage)
+            }
+            #else
+            if let uiImage = UIImage(contentsOfFile: path) {
+                thumbnail = Image(uiImage: uiImage)
+            }
+            #endif
+        }
+    }
+}
+
+private struct ComposerPasteModifier: ViewModifier {
+    let onPaste: ([NSItemProvider]) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.onPasteCommand(of: [.image, .png, .tiff, .fileURL], perform: onPaste)
+        #else
+        content
+        #endif
     }
 }
 

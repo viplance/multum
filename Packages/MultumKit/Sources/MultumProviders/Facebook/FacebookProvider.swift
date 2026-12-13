@@ -19,7 +19,13 @@ public struct FacebookProvider: MessengerProvider {
         webLoginURL: URL(string: "https://www.messenger.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Facebook Personal)",
         identifierFieldLabel: "Facebook Profile or Email (e.g. alex.rivera)",
-        identifierRequired: false
+        identifierRequired: false,
+        attachmentLimits: ProviderAttachmentLimits(
+            maxFileSizeBytes: 25_000_000,
+            maxImageSizeBytes: 25_000_000,
+            maxFilesPerBatch: 10,
+            maxBatchTotalBytes: 25_000_000
+        )
     )
 
     public init() {}

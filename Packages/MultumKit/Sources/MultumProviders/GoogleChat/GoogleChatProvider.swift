@@ -20,7 +20,13 @@ public struct GoogleChatProvider: MessengerProvider {
         webLoginURL: URL(string: "https://chat.google.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Google Chat Personal)",
         identifierFieldLabel: "Google / Gmail Address (e.g. you@gmail.com)",
-        identifierRequired: false
+        identifierRequired: false,
+        attachmentLimits: ProviderAttachmentLimits(
+            maxFileSizeBytes: 200_000_000,
+            maxImageSizeBytes: 20_000_000,
+            maxFilesPerBatch: 10,
+            maxBatchTotalBytes: 200_000_000
+        )
     )
 
     public init() {}

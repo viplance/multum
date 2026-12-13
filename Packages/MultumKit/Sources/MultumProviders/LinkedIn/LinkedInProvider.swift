@@ -20,7 +20,13 @@ public struct LinkedInProvider: MessengerProvider {
         webLoginURL: URL(string: "https://www.linkedin.com/messaging/"),
         accountLabelPlaceholder: "Account Label (e.g. LinkedIn)",
         identifierFieldLabel: "LinkedIn Handle or Email (e.g. alex-rivera)",
-        identifierRequired: false
+        identifierRequired: false,
+        attachmentLimits: ProviderAttachmentLimits(
+            maxFileSizeBytes: 20_000_000,
+            maxImageSizeBytes: 20_000_000,
+            maxFilesPerBatch: 10,
+            maxBatchTotalBytes: 20_000_000
+        )
     )
 
     public init() {}

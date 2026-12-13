@@ -28,7 +28,13 @@ public struct EmailProvider: MessengerProvider {
         unofficialProtocolNote: nil,
         webLoginURL: nil,
         accountLabelPlaceholder: "Account Label (e.g. Work Email)",
-        identifierFieldLabel: "Email Address (e.g. you@example.com)"
+        identifierFieldLabel: "Email Address (e.g. you@example.com)",
+        attachmentLimits: ProviderAttachmentLimits(
+            maxFileSizeBytes: 25_000_000,
+            maxImageSizeBytes: 25_000_000,
+            maxFilesPerBatch: 10,
+            maxBatchTotalBytes: 25_000_000
+        )
     )
 
     public init() {}

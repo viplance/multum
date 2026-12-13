@@ -421,4 +421,45 @@ struct ProviderRegistryTests {
         #expect(ConversationDateFormatter.format(overOneYearAgo, now: now, locale: us, calendar: cal) == "10/01/2025")
         #expect(ConversationDateFormatter.format(Date(timeIntervalSince1970: 0), now: now, locale: us, calendar: cal) == "")
     }
+
+    @Test("Partitions attachment batches by count and byte size and validates provider limits")
+    func attachmentLimitsAndBatchPartitioning() {
+        let registry = ProviderRegistry()
+        ProviderBootstrap.registerAll(into: registry)
+
+        let descriptors = registry.allDescriptors()
+        #expect(descriptors.count == 8)
+        for desc in descriptors {
+            #expect(desc.attachmentLimits.maxFilesPerBatch >= 1)
+            #expect(desc.attachmentLimits.maxFileSizeBytes > 0)
+            #expect(desc.attachmentLimits.maxImageSizeBytes > 0)
+            #expect(desc.attachmentLimits.maxBatchTotalBytes >= desc.attachmentLimits.maxFileSizeBytes)
+        }
+
+        // Verify Telegram and WhatsApp specific caps
+        #expect(registry.descriptor(for: .telegram)?.attachmentLimits.maxFilesPerBatch == 10)
+        #expect(registry.descriptor(for: .telegram)?.attachmentLimits.maxImageSizeBytes == 10_000_000)
+        #expect(registry.descriptor(for: .whatsapp)?.attachmentLimits.maxFilesPerBatch == 30)
+
+        // Split by maxFilesPerBatch (12 items into 10 + 2)
+        let countLimits = ProviderAttachmentLimits(
+            maxFileSizeBytes: 10_000_000,
+            maxImageSizeBytes: 10_000_000,
+            maxFilesPerBatch: 10,
+            maxBatchTotalBytes: 100_000_000
+        )
+        let twelveItems = (0..<12).map { ($0, Int64(1_000_000)) }
+        let byCount = countLimits.partitionIntoBatches(twelveItems, byteSize: { $0.1 })
+        #expect(byCount.count == 2)
+        #expect(byCount[0].count == 10)
+        #expect(byCount[1].count == 2)
+
+        // Split by maxBatchTotalBytes (3 x 12 MB with 25 MB batch limit -> [24 MB, 12 MB])
+        let emailLimits = ProviderAttachmentLimits.default
+        let threeLarge = (0..<3).map { ($0, Int64(12_000_000)) }
+        let byBytes = emailLimits.partitionIntoBatches(threeLarge, byteSize: { $0.1 })
+        #expect(byBytes.count == 2)
+        #expect(byBytes[0].count == 2)
+        #expect(byBytes[1].count == 1)
+    }
 }
