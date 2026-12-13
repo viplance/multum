@@ -26,6 +26,7 @@ struct ChatDetailView: View {
     @State private var isFileImporterPresented: Bool = false
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
+    @FocusState private var isComposerFocused: Bool
     #if os(macOS)
     @State private var pasteKeyMonitor: Any?
     #endif
@@ -85,10 +86,16 @@ struct ChatDetailView: View {
         .sheet(item: $previewItem) { item in
             AttachmentPreviewSheet(item: item)
         }
-        #if os(macOS)
         .onAppear {
+            focusComposer()
+            #if os(macOS)
             installPasteMonitorIfNeeded()
+            #endif
         }
+        .onChange(of: conversation.id) { _, _ in
+            focusComposer()
+        }
+        #if os(macOS)
         .onDisappear {
             if let monitor = pasteKeyMonitor {
                 NSEvent.removeMonitor(monitor)
@@ -278,7 +285,8 @@ struct ChatDetailView: View {
                                 onDownloadAttachment: { att in
                                     Task {
                                         if let path = await appState.downloadAttachment(message: msg, attachment: att),
-                                           !AttachmentBubbleCard.isAudioFile(att)
+                                           !AttachmentBubbleCard.isAudioFile(att),
+                                           !AttachmentBubbleCard.isVideoFile(att)
                                         {
                                             openAttachmentPreview(AttachmentPreviewItem(
                                                 id: att.id,
@@ -311,13 +319,10 @@ struct ChatDetailView: View {
                 }
             }
             .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .id(conversation.id)
             .onAppear {
-                loadedStreamConversationID = nil
-                if !appState.messages.isEmpty {
-                    loadedStreamConversationID = conversation.id
-                    scrollToBottom(proxy: proxy, animated: false)
-                }
+                loadedStreamConversationID = appState.messages.isEmpty ? nil : conversation.id
             }
             .onChange(of: conversation.id) { _, _ in
                 loadedStreamConversationID = nil
@@ -326,11 +331,8 @@ struct ChatDetailView: View {
                 guard lastID != nil else { return }
                 let isIncrementalUpdate = loadedStreamConversationID == conversation.id && oldID != nil
                 loadedStreamConversationID = conversation.id
-                scrollToBottom(proxy: proxy, animated: isIncrementalUpdate)
-            }
-            .onChange(of: appState.smartReplies.count) { _, _ in
-                if loadedStreamConversationID == conversation.id && !appState.messages.isEmpty {
-                    scrollToBottom(proxy: proxy, animated: false)
+                if isIncrementalUpdate {
+                    scrollToBottom(proxy: proxy, animated: true)
                 }
             }
         }
@@ -342,10 +344,6 @@ struct ChatDetailView: View {
                 proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
             }
         } else {
-            proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(70))
             proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
         }
     }
@@ -512,6 +510,7 @@ struct ChatDetailView: View {
                 }
 
                 TextField("Write a message...", text: $draftText, axis: .vertical)
+                    .focused($isComposerFocused)
                     .lineLimit(1...4)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 10)
@@ -700,12 +699,19 @@ struct ChatDetailView: View {
         }
     }
 
+    private func focusComposer() {
+        DispatchQueue.main.async {
+            isComposerFocused = true
+        }
+    }
+
     #if os(macOS)
     private func installPasteMonitorIfNeeded() {
         guard pasteKeyMonitor == nil else { return }
         pasteKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" else {
+            let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            let isVKey = event.keyCode == 9 || event.charactersIgnoringModifiers?.lowercased() == "v"
+            guard flags == .command, isVKey else {
                 return event
             }
             if pasteClipboardMediaIfPresent() {
@@ -728,10 +734,19 @@ struct ChatDetailView: View {
             return true
         }
 
-        // Check raw bitmap image (screenshots, browser "Copy Image", Preview)
-        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
-           !images.isEmpty
+        // Fast path: direct PNG bytes on the pasteboard
+        if let pngData = pb.data(forType: .png),
+           !pngData.isEmpty,
+           let url = writePastedPNG(pngData)
         {
+            appendAttachments(from: [url])
+            return true
+        }
+
+        // Check raw bitmap image objects or NSImage(pasteboard:) fallback (screenshots, browser "Copy Image", Preview)
+        let readImages = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage]
+        let images: [NSImage] = (readImages?.isEmpty == false) ? (readImages ?? []) : (NSImage(pasteboard: pb).map { [$0] } ?? [])
+        if !images.isEmpty {
             var addedAny = false
             for img in images {
                 if let tiff = img.tiffRepresentation,

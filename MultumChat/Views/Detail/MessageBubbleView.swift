@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import SwiftUI
 import MultumCore
 #if os(macOS)
@@ -314,6 +316,12 @@ struct AttachmentBubbleCard: View {
         return ["ogg", "oga", "opus", "m4a", "mp3", "wav", "aac", "caf", "amr"].contains(ext)
     }
 
+    static func isVideoFile(_ attachment: MessageAttachment) -> Bool {
+        if attachment.mimeType.hasPrefix("video/") { return true }
+        let ext = (attachment.filename as NSString).pathExtension.lowercased()
+        return ["mp4", "m4v", "mov"].contains(ext)
+    }
+
     private var isImage: Bool {
         if attachment.mimeType.hasPrefix("image/") { return true }
         let ext = (attachment.filename as NSString).pathExtension.lowercased()
@@ -322,6 +330,10 @@ struct AttachmentBubbleCard: View {
 
     private var isAudio: Bool {
         Self.isAudioFile(attachment)
+    }
+
+    private var isVideo: Bool {
+        Self.isVideoFile(attachment)
     }
 
     private var isPDF: Bool {
@@ -333,6 +345,18 @@ struct AttachmentBubbleCard: View {
         VStack(alignment: .leading, spacing: 6) {
             if isImage {
                 imageAttachmentView
+            } else if isVideo {
+                VideoMessageAttachmentView(
+                    attachment: attachment,
+                    localURL: localURL,
+                    thumbnailURL: thumbnailURL,
+                    hasRemotePayload: hasRemotePayload,
+                    isOutgoing: isOutgoing,
+                    isDownloading: isDownloading,
+                    onDownload: onDownload,
+                    onPreview: onPreview,
+                    onSave: onSave
+                )
             } else if isAudio {
                 VoiceMessageAttachmentView(
                     attachment: attachment,
@@ -358,20 +382,19 @@ struct AttachmentBubbleCard: View {
     @ViewBuilder
     private var imageAttachmentView: some View {
         if let localURL, let fullImage = loadPlatformImage(path: localURL.path) {
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    onPreview(localURL)
-                } label: {
-                    fullImage
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: 260, maxHeight: 220)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help("View \(attachment.filename)")
-
-                actionRow(url: localURL, primaryTitle: "View")
+            Button {
+                onPreview(localURL)
+            } label: {
+                fullImage
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: 260, maxHeight: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("View \(attachment.filename)")
+            .contextMenu {
+                attachmentContextMenu(url: localURL, primaryTitle: "View")
             }
         } else {
             Button {
@@ -515,23 +538,23 @@ struct AttachmentBubbleCard: View {
             .buttonStyle(.plain)
             .disabled(localURL == nil && (!hasRemotePayload || isDownloading))
 
-            if let localURL {
-                actionRow(url: localURL, primaryTitle: "View")
-            } else if hasRemotePayload {
-                Button {
-                    if !isDownloading { onDownload() }
-                } label: {
-                    Label(isDownloading ? "Downloading..." : "Download", systemImage: "arrow.down.circle")
-                        .font(.caption.weight(.medium))
+            if localURL == nil {
+                if hasRemotePayload {
+                    Button {
+                        if !isDownloading { onDownload() }
+                    } label: {
+                        Label(isDownloading ? "Downloading..." : "Download", systemImage: "arrow.down.circle")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(isOutgoing ? .white : .accentColor)
+                    .disabled(isDownloading)
+                } else {
+                    Text("Re-link in Settings to fetch older file")
+                        .font(.caption2)
+                        .foregroundStyle(isOutgoing ? .white.opacity(0.75) : .secondary)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .tint(isOutgoing ? .white : .accentColor)
-                .disabled(isDownloading)
-            } else {
-                Text("Re-link in Settings to fetch older file")
-                    .font(.caption2)
-                    .foregroundStyle(isOutgoing ? .white.opacity(0.75) : .secondary)
             }
         }
         .padding(8)
@@ -540,41 +563,47 @@ struct AttachmentBubbleCard: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isOutgoing ? Color.black.opacity(0.15) : Color.secondary.opacity(0.1))
         )
+        .contextMenu {
+            if let localURL {
+                attachmentContextMenu(url: localURL, primaryTitle: "View")
+            }
+        }
     }
 
     @ViewBuilder
-    private func actionRow(url: URL, primaryTitle: String) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                onPreview(url)
-            } label: {
-                Label(primaryTitle, systemImage: "eye")
-                    .font(.caption.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .tint(isOutgoing ? .white : .accentColor)
+    private func attachmentContextMenu(url: URL, primaryTitle: String) -> some View {
+        Self.contextMenuItems(
+            url: url,
+            primaryTitle: primaryTitle,
+            onPreview: onPreview,
+            onSave: onSave
+        )
+    }
 
-            #if os(macOS)
-            Button {
-                onSave(url)
-            } label: {
-                Label("Save", systemImage: "square.and.arrow.down")
-                    .font(.caption.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .tint(isOutgoing ? .white : .accentColor)
-            #else
-            ShareLink(item: url) {
-                Label("Save", systemImage: "square.and.arrow.up")
-                    .font(.caption.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .tint(isOutgoing ? .white : .accentColor)
-            #endif
+    @ViewBuilder
+    static func contextMenuItems(
+        url: URL,
+        primaryTitle: String,
+        onPreview: @escaping (URL) -> Void,
+        onSave: @escaping (URL) -> Void
+    ) -> some View {
+        Button {
+            onPreview(url)
+        } label: {
+            Label(primaryTitle, systemImage: "eye")
         }
+
+        #if os(macOS)
+        Button {
+            onSave(url)
+        } label: {
+            Label("Save", systemImage: "square.and.arrow.down")
+        }
+        #else
+        ShareLink(item: url) {
+            Label("Save", systemImage: "square.and.arrow.up")
+        }
+        #endif
     }
 
     private var iconName: String {
@@ -608,6 +637,10 @@ struct AttachmentBubbleCard: View {
     }
 
     private func loadPlatformImage(path: String) -> Image? {
+        Self.loadPlatformImage(path: path)
+    }
+
+    static func loadPlatformImage(path: String) -> Image? {
         #if os(macOS)
         guard let nsImage = NSImage(contentsOfFile: path) else { return nil }
         return Image(nsImage: nsImage)
@@ -617,6 +650,262 @@ struct AttachmentBubbleCard: View {
         #endif
     }
 }
+
+/// Inline MP4 / video player card for chat attachments with async poster frame,
+/// duration badge, native AppKit/UIKit AVPlayerView controls, and Save / Open actions.
+private struct VideoMessageAttachmentView: View {
+    let attachment: MessageAttachment
+    let localURL: URL?
+    let thumbnailURL: URL?
+    let hasRemotePayload: Bool
+    let isOutgoing: Bool
+    let isDownloading: Bool
+    let onDownload: () -> Void
+    let onPreview: (URL) -> Void
+    let onSave: (URL) -> Void
+
+    @State private var player: AVPlayer?
+    @State private var posterImage: Image?
+    @State private var durationSeconds: Double?
+    @State private var shouldAutoPlayAfterDownload = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let localURL {
+                downloadedPlayerView(url: localURL)
+                    .contextMenu {
+                        AttachmentBubbleCard.contextMenuItems(
+                            url: localURL,
+                            primaryTitle: "Open",
+                            onPreview: { previewURL in
+                                player?.pause()
+                                onPreview(previewURL)
+                            },
+                            onSave: onSave
+                        )
+                    }
+            } else {
+                undownloadedCard
+            }
+        }
+        .onChange(of: localURL) { _, newURL in
+            if shouldAutoPlayAfterDownload, let newURL {
+                shouldAutoPlayAfterDownload = false
+                startPlayback(url: newURL)
+            }
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+        }
+    }
+
+    private func startPlayback(url: URL) {
+        let avPlayer = AVPlayer(url: url)
+        player = avPlayer
+        avPlayer.play()
+    }
+
+    @ViewBuilder
+    private func downloadedPlayerView(url: URL) -> some View {
+        Group {
+            if let player {
+                NativeVideoPlayerView(player: player)
+                    .frame(width: 300, height: 190)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                Button {
+                    startPlayback(url: url)
+                } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.black.opacity(0.75))
+
+                        if let poster = posterImage ?? thumbnailURL.flatMap({ AttachmentBubbleCard.loadPlatformImage(path: $0.path) }) {
+                            poster
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 300, height: 190)
+                                .clipped()
+                        }
+
+                        Circle()
+                            .fill(Color.black.opacity(0.55))
+                            .frame(width: 48, height: 48)
+                            .overlay(
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .offset(x: 1.5)
+                            )
+                    }
+                    .frame(width: 300, height: 190)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        Text(durationBadgeText)
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.black.opacity(0.65)))
+                            .padding(8)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Play \(attachment.filename)")
+                .task(id: url) {
+                    await loadPosterAndDuration(for: url)
+                }
+            }
+        }
+    }
+
+    private var undownloadedCard: some View {
+        Button {
+            if hasRemotePayload && !isDownloading {
+                shouldAutoPlayAfterDownload = true
+                onDownload()
+            }
+        } label: {
+            ZStack {
+                if let thumbURL = thumbnailURL,
+                   let thumb = AttachmentBubbleCard.loadPlatformImage(path: thumbURL.path)
+                {
+                    thumb
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 280, height: 170)
+                        .clipped()
+                        .overlay(Color.black.opacity(0.32))
+                } else {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isOutgoing ? Color.black.opacity(0.24) : Color.secondary.opacity(0.16))
+                }
+
+                VStack(spacing: 6) {
+                    if isDownloading {
+                        ProgressView()
+                            .tint(.white)
+                        Text("Downloading...")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.white)
+                    } else if hasRemotePayload {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 34))
+                            .foregroundStyle(.white)
+                        Text("Download Video")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.black.opacity(0.5)))
+                    } else {
+                        Image(systemName: "film.fill")
+                            .font(.title2)
+                            .foregroundStyle(isOutgoing ? .white.opacity(0.85) : .secondary)
+                        Text("Re-link in Settings to fetch video")
+                            .font(.caption2)
+                            .foregroundStyle(isOutgoing ? .white.opacity(0.85) : .secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 12)
+                    }
+                }
+            }
+            .frame(width: 280, height: 170)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(alignment: .bottomLeading) {
+                Text(compactMetaText)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.55)))
+                    .padding(8)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!hasRemotePayload || isDownloading)
+    }
+
+    private var durationBadgeText: String {
+        if let durationSeconds, durationSeconds.isFinite, durationSeconds > 0 {
+            return Self.formatDuration(durationSeconds)
+        }
+        let ext = (attachment.filename as NSString).pathExtension.uppercased()
+        return ext.isEmpty ? "VIDEO" : ext
+    }
+
+    private var compactMetaText: String {
+        let ext = (attachment.filename as NSString).pathExtension.uppercased()
+        let sizeText = attachment.byteSize > 0
+            ? ByteCountFormatter.string(fromByteCount: attachment.byteSize, countStyle: .file)
+            : nil
+        if let sizeText, !ext.isEmpty { return "\(ext) · \(sizeText)" }
+        if !ext.isEmpty { return ext }
+        return sizeText ?? "Video"
+    }
+
+    private static func formatDuration(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    private func loadPosterAndDuration(for url: URL) async {
+        let asset = AVURLAsset(url: url)
+        if let duration = try? await asset.load(.duration) {
+            let secs = CMTimeGetSeconds(duration)
+            if secs.isFinite && secs > 0 {
+                durationSeconds = secs
+            }
+        }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 640, height: 480)
+        if let result = try? await generator.image(at: .zero) {
+            posterImage = Image(decorative: result.image, scale: 1.0)
+        }
+    }
+}
+
+#if os(macOS)
+private struct NativeVideoPlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.videoGravity = .resizeAspect
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
+        }
+    }
+}
+#else
+private struct NativeVideoPlayerView: UIViewControllerRepresentable {
+    let player: AVPlayer
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.showsPlaybackControls = true
+        controller.player = player
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
+        if uiViewController.player !== player {
+            uiViewController.player = player
+        }
+    }
+}
+#endif
 
 private struct VoiceMessageAttachmentView: View {
     let attachment: MessageAttachment
