@@ -159,6 +159,30 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
         return messageID
     }
 
+    public func sendMediaMessage(
+        chatRemoteID: String,
+        filePath: String,
+        filename: String,
+        mimeType: String,
+        caption: String,
+        replyToID: String?
+    ) throws -> String {
+        var sendErr: NSError?
+        let messageID = client.sendMediaMessage(
+            chatRemoteID,
+            filePath: filePath,
+            filename: filename,
+            mimeType: mimeType,
+            caption: caption,
+            replyToID: replyToID ?? "",
+            error: &sendErr
+        )
+        if let sendErr {
+            throw sendErr
+        }
+        return messageID
+    }
+
     public func requestOlderHistory(
         chatRemoteID: String,
         oldestMessageID: String,

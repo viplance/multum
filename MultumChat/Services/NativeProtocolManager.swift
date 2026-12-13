@@ -253,6 +253,62 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func sendAttachment(
+        account: Account,
+        conversation: Conversation,
+        fileURL: URL,
+        filename: String,
+        mimeType: String,
+        caption: String,
+        replyTo: Message?
+    ) async throws -> String? {
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp native session is not connected.")
+            }
+            let remoteID = conversation.remoteID
+            let replyID = replyTo?.remoteID
+            let filePath = fileURL.path
+            return try await Task.detached(priority: .userInitiated) {
+                try session.sendMediaMessage(
+                    chatRemoteID: remoteID,
+                    filePath: filePath,
+                    filename: filename,
+                    mimeType: mimeType,
+                    caption: caption,
+                    replyToID: replyID
+                )
+            }.value
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram native session is not connected.")
+            }
+            let remoteID = conversation.remoteID
+            let filePath = fileURL.path
+            let replyInt: Int = {
+                guard let raw = replyTo?.remoteID else { return 0 }
+                let trimmed = raw.hasPrefix("tg-") ? String(raw.dropFirst(3)) : raw
+                return Int(trimmed) ?? 0
+            }()
+            let sentID = try await Task.detached(priority: .userInitiated) {
+                try session.sendMediaMessage(
+                    chatRemoteID: remoteID,
+                    filePath: filePath,
+                    filename: filename,
+                    mimeType: mimeType,
+                    caption: caption,
+                    replyToMessageID: replyInt
+                )
+            }.value
+            return sentID > 0 ? "tg-\(sentID)" : nil
+
+        default:
+            return nil
+        }
+    }
+
     public func downloadAttachment(
         account: Account,
         messageRemoteID: String,

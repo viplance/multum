@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import UniformTypeIdentifiers
 import MultumCore
 
 /// Direct local IMAP4rev1 + SMTP email provider.
@@ -154,6 +155,78 @@ public struct EmailProvider: MessengerProvider {
             emailMessageID: generatedMsgID,
             inReplyToHeader: replyTo?.emailMessageID,
             referencesHeader: refs
+        )
+    }
+
+    public func sendAttachment(
+        account: Account,
+        conversation: Conversation,
+        fileURL: URL,
+        caption: String,
+        replyTo: Message?,
+        subject: String?,
+        credentials: AccountCredentials
+    ) async throws -> Message {
+        let email = account.config["email"] ?? account.accountIdentifier
+        let smtpHost = account.config["smtpHost"] ?? ""
+        let smtpPort = UInt16(account.config["smtpPort"] ?? "465") ?? 465
+        let password = credentials.secrets["password"] ?? ""
+
+        let data = (try? Data(contentsOf: fileURL)) ?? Data()
+        let filename = fileURL.lastPathComponent.isEmpty ? "Attachment" : fileURL.lastPathComponent
+        let mimeType = UTType(filenameExtension: fileURL.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let effectiveSubject: String
+        if let subject, !subject.isEmpty {
+            effectiveSubject = subject
+        } else if let replySubject = replyTo?.subject, !replySubject.isEmpty {
+            effectiveSubject = replySubject.lowercased().hasPrefix("re:") ? replySubject : "Re: \(replySubject)"
+        } else {
+            effectiveSubject = "Attachment: \(filename)"
+        }
+
+        let generatedMsgID = "<\(UUID().uuidString.lowercased())@multum.local>"
+        let recipient = conversation.senderAddress ?? conversation.remoteID.replacingOccurrences(of: "sender:", with: "")
+        let refs = (replyTo?.referencesHeader ?? []) + (replyTo?.emailMessageID.map { [$0] } ?? [])
+
+        if !smtpHost.isEmpty && !password.isEmpty && !account.isDemo {
+            let smtp = SMTPClient(host: smtpHost, port: smtpPort)
+            try await smtp.sendEmail(
+                username: email,
+                password: password,
+                from: email,
+                to: recipient,
+                subject: effectiveSubject,
+                body: caption,
+                messageID: generatedMsgID,
+                inReplyTo: replyTo?.emailMessageID,
+                references: refs,
+                attachments: [(filename: filename, mimeType: mimeType, data: data)]
+            )
+        }
+
+        let attachment = MessageAttachment(
+            filename: filename,
+            mimeType: mimeType,
+            byteSize: Int64(data.count),
+            localPath: fileURL.path
+        )
+        return Message(
+            conversationID: conversation.id,
+            accountID: account.id,
+            providerID: .email,
+            remoteID: "sent-\(UUID().uuidString)",
+            senderID: email,
+            senderName: "You",
+            senderAddress: recipient,
+            body: caption,
+            subject: effectiveSubject,
+            timestamp: Date(),
+            isOutgoing: true,
+            replyToMessageID: replyTo?.remoteID,
+            emailMessageID: generatedMsgID,
+            inReplyToHeader: replyTo?.emailMessageID,
+            referencesHeader: refs,
+            attachments: [attachment]
         )
     }
 

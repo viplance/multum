@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 import MultumCore
 import MultumProviders
 
@@ -493,6 +494,173 @@ public final class AppState {
             await reloadAll()
         } catch {
             lastSyncBanner = "Send failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func sendAttachment(
+        fileURL: URL,
+        caption: String = "",
+        explicitReplyTo: Message? = nil,
+        explicitSubject: String? = nil
+    ) async {
+        guard let conv = selectedConversation,
+              let acc = account(for: conv.accountID),
+              let store else { return }
+
+        let didAccess = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess { fileURL.stopAccessingSecurityScopedResource() }
+        }
+
+        let filename = fileURL.lastPathComponent.isEmpty ? "Attachment" : fileURL.lastPathComponent
+        let ext = fileURL.pathExtension
+        let mimeType = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+        let trimmedCaption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let stagedURL: URL
+        do {
+            let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            let outgoingDir = supportDir
+                .appendingPathComponent("MultumChat", isDirectory: true)
+                .appendingPathComponent("outgoing_media", isDirectory: true)
+            try FileManager.default.createDirectory(at: outgoingDir, withIntermediateDirectories: true)
+            let destURL = outgoingDir.appendingPathComponent("\(UUID().uuidString)-\(filename)")
+            try FileManager.default.copyItem(at: fileURL, to: destURL)
+            stagedURL = destURL
+        } catch {
+            lastSyncBanner = "Attachment error: \(error.localizedDescription)"
+            return
+        }
+
+        let byteSize = (try? stagedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
+        let localAttachment = MessageAttachment(
+            filename: filename,
+            mimeType: mimeType,
+            byteSize: byteSize,
+            localPath: stagedURL.path
+        )
+
+        let targetReply = explicitReplyTo ?? replyTarget
+        let replyPreviewText: String? = {
+            guard let targetReply else { return nil }
+            let trimmedBody = targetReply.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedBody.isEmpty { return trimmedBody }
+            if let firstAtt = targetReply.attachments.first { return "📎 \(firstAtt.filename)" }
+            return nil
+        }()
+        let credentials = keychain.load(for: acc.id)
+        let provider = registry.provider(for: acc.providerID)
+
+        do {
+            var newMessage: Message
+            if let provider {
+                let draft = try await provider.sendAttachment(
+                    account: acc,
+                    conversation: conv,
+                    fileURL: stagedURL,
+                    caption: trimmedCaption,
+                    replyTo: targetReply,
+                    subject: explicitSubject,
+                    credentials: credentials
+                )
+                newMessage = Message(
+                    id: draft.id,
+                    conversationID: draft.conversationID,
+                    accountID: draft.accountID,
+                    providerID: draft.providerID,
+                    remoteID: draft.remoteID,
+                    senderID: draft.senderID,
+                    senderName: draft.senderName,
+                    senderAddress: draft.senderAddress,
+                    body: draft.body,
+                    subject: draft.subject,
+                    timestamp: draft.timestamp,
+                    isOutgoing: draft.isOutgoing,
+                    deliveryStatus: draft.deliveryStatus,
+                    replyToMessageID: draft.replyToMessageID ?? targetReply?.remoteID,
+                    replyToSenderName: targetReply?.senderName,
+                    replyToPreview: replyPreviewText,
+                    emailMessageID: draft.emailMessageID,
+                    inReplyToHeader: draft.inReplyToHeader,
+                    referencesHeader: draft.referencesHeader,
+                    threadID: draft.threadID,
+                    attachments: draft.attachments.isEmpty ? [localAttachment] : draft.attachments,
+                    reactions: draft.reactions
+                )
+            } else {
+                newMessage = Message(
+                    conversationID: conv.id,
+                    accountID: acc.id,
+                    providerID: conv.providerID,
+                    remoteID: UUID().uuidString,
+                    senderID: acc.accountIdentifier,
+                    senderName: "You",
+                    senderAddress: conv.senderAddress,
+                    body: trimmedCaption,
+                    subject: explicitSubject,
+                    timestamp: Date(),
+                    isOutgoing: true,
+                    replyToMessageID: targetReply?.remoteID,
+                    replyToSenderName: targetReply?.senderName,
+                    replyToPreview: replyPreviewText,
+                    attachments: [localAttachment]
+                )
+            }
+
+            if !acc.isDemo, let desc = registry.descriptor(for: acc.providerID) {
+                if desc.authStrategy == .qrOrPhone {
+                    if let nativeRemoteID = try await nativeProtocols.sendAttachment(
+                        account: acc,
+                        conversation: conv,
+                        fileURL: stagedURL,
+                        filename: filename,
+                        mimeType: mimeType,
+                        caption: trimmedCaption,
+                        replyTo: targetReply
+                    ), !nativeRemoteID.isEmpty {
+                        newMessage = Message(
+                            id: newMessage.id,
+                            conversationID: newMessage.conversationID,
+                            accountID: newMessage.accountID,
+                            providerID: newMessage.providerID,
+                            remoteID: nativeRemoteID,
+                            senderID: newMessage.senderID,
+                            senderName: newMessage.senderName,
+                            senderAddress: newMessage.senderAddress,
+                            body: newMessage.body,
+                            subject: newMessage.subject,
+                            timestamp: newMessage.timestamp,
+                            isOutgoing: true,
+                            deliveryStatus: .sent,
+                            replyToMessageID: newMessage.replyToMessageID,
+                            replyToSenderName: newMessage.replyToSenderName,
+                            replyToPreview: newMessage.replyToPreview,
+                            attachments: newMessage.attachments,
+                            reactions: newMessage.reactions
+                        )
+                    }
+                } else if desc.webLoginURL != nil {
+                    webBridge.sendAttachment(
+                        account: acc,
+                        conversation: conv,
+                        descriptor: desc,
+                        fileURL: stagedURL,
+                        caption: trimmedCaption
+                    ) { _ in }
+                }
+            }
+
+            try await store.upsertMessages([newMessage])
+            var updatedConv = conv
+            updatedConv.lastMessageAt = newMessage.timestamp
+            updatedConv.lastMessagePreview = trimmedCaption.isEmpty ? "📎 \(filename)" : trimmedCaption
+            try await store.upsertConversation(updatedConv)
+
+            replyTarget = nil
+            await reloadAll()
+        } catch {
+            lastSyncBanner = "Attachment failed: \(error.localizedDescription)"
         }
     }
 

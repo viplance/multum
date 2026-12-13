@@ -19,6 +19,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth/qrlogin"
 	"github.com/gotd/td/telegram/downloader"
+	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 )
 
@@ -439,6 +440,71 @@ func (t *TelegramClient) SendTextMessage(chatRemoteID, body string, replyToMessa
 	}
 
 	updates, err := t.client.API().MessagesSendMessage(ctx, req)
+	if err != nil {
+		return 0, err
+	}
+	return extractSentMessageID(updates), nil
+}
+
+// SendMediaMessage uploads and sends a photo or document attachment to a Telegram dialog.
+func (t *TelegramClient) SendMediaMessage(chatRemoteID, filePath, filename, mimeType, caption string, replyToMessageID int) (int, error) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return 0, errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 90*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return 0, fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	u := uploader.NewUploader(t.client.API())
+	inputFile, err := u.FromPath(ctx, filePath)
+	if err != nil {
+		return 0, fmt.Errorf("upload Telegram media: %w", err)
+	}
+
+	if strings.TrimSpace(filename) == "" {
+		filename = filepath.Base(filePath)
+	}
+	lowerMime := strings.ToLower(strings.TrimSpace(mimeType))
+	var media tg.InputMediaClass
+	if lowerMime == "image/jpeg" || lowerMime == "image/jpg" || lowerMime == "image/png" {
+		media = &tg.InputMediaUploadedPhoto{
+			File: inputFile,
+		}
+	} else {
+		if lowerMime == "" {
+			lowerMime = "application/octet-stream"
+		}
+		media = &tg.InputMediaUploadedDocument{
+			File:     inputFile,
+			MimeType: lowerMime,
+			Attributes: []tg.DocumentAttributeClass{
+				&tg.DocumentAttributeFilename{FileName: filename},
+			},
+		}
+	}
+
+	req := &tg.MessagesSendMediaRequest{
+		Peer:     peer,
+		Media:    media,
+		Message:  caption,
+		RandomID: randomInt64(),
+	}
+	if replyToMessageID > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{
+			ReplyToMsgID: replyToMessageID,
+		})
+	}
+
+	updates, err := t.client.API().MessagesSendMedia(ctx, req)
 	if err != nil {
 		return 0, err
 	}

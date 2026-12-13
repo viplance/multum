@@ -190,6 +190,31 @@ public final class WebSessionBridge {
         sendGenericWebMessage(spec: spec, webView: webView, account: account, conversation: conversation, body: body, completion: completion)
     }
 
+    public func sendAttachment(
+        account: Account,
+        conversation: Conversation,
+        descriptor: ProviderDescriptor,
+        fileURL: URL,
+        caption: String,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard let loginURL = descriptor.webLoginURL,
+              let spec = Self.domSpec(for: descriptor.id) else {
+            completion(false)
+            return
+        }
+        let webView = ensureWebView(for: account, url: loginURL)
+        sendGenericWebAttachment(
+            spec: spec,
+            webView: webView,
+            account: account,
+            conversation: conversation,
+            fileURL: fileURL,
+            caption: caption,
+            completion: completion
+        )
+    }
+
     // MARK: - WebView Lifecycle
 
     private func ensureWebView(for account: Account, url: URL) -> WKWebView {
@@ -650,6 +675,85 @@ public final class WebSessionBridge {
                 webView.evaluateJavaScript(spec.sendMessageJS(body)) { result, _ in
                     DispatchQueue.main.async {
                         completion((result as? Bool) == true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func sendGenericWebAttachment(
+        spec: WebProviderDOMSpec,
+        webView: WKWebView,
+        account: Account,
+        conversation: Conversation,
+        fileURL: URL,
+        caption: String,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard let data = try? Data(contentsOf: fileURL), data.count <= 25 * 1024 * 1024 else {
+            completion(false)
+            return
+        }
+        let filename = fileURL.lastPathComponent.isEmpty ? "Attachment" : fileURL.lastPathComponent
+        let b64 = data.base64EncodedString()
+        let filenameJSON = Self.jsStringLiteral(filename)
+        let b64JSON = Self.jsStringLiteral(b64)
+
+        waitForChatList(accountID: account.id, webView: webView, probeJS: spec.probeJS, timeoutSeconds: 12) { [weak self] probe in
+            guard let self, probe == .ready else {
+                completion(false)
+                return
+            }
+            self.openGenericWebChat(spec: spec, accountID: account.id, webView: webView, conversation: conversation) { opened in
+                guard opened else {
+                    completion(false)
+                    return
+                }
+                let attachJS = """
+                (() => {
+                    const input = Array.from(document.querySelectorAll('input[type="file"]'))
+                        .find(el => !el.disabled) || document.querySelector('input[type="file"]');
+                    if (!input) return false;
+                    const bin = atob(\(b64JSON));
+                    const bytes = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                    const file = new File([bytes], \(filenameJSON));
+                    const dt = new DataTransfer();
+                    dt.items.add(file);
+                    input.files = dt.files;
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                    return true;
+                })();
+                """
+                webView.evaluateJavaScript(attachJS) { attachedRes, _ in
+                    guard (attachedRes as? Bool) == true else {
+                        DispatchQueue.main.async { completion(false) }
+                        return
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                        webView.evaluateJavaScript(spec.sendMessageJS(caption.isEmpty ? " " : caption)) { sentRes, _ in
+                            DispatchQueue.main.async {
+                                if (sentRes as? Bool) == true {
+                                    completion(true)
+                                } else {
+                                    let triggerJS = """
+                                    (() => {
+                                        const btn = document.querySelector('button[aria-label*="send" i], button[data-tid*="send" i], [role="button"][aria-label*="send" i]');
+                                        if (btn) { btn.click(); return true; }
+                                        const box = document.querySelector('[contenteditable="true"][role="textbox"], div[contenteditable="true"], textarea');
+                                        if (box) {
+                                            box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                                            return true;
+                                        }
+                                        return false;
+                                    })();
+                                    """
+                                    webView.evaluateJavaScript(triggerJS) { r, _ in
+                                        DispatchQueue.main.async { completion((r as? Bool) == true) }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

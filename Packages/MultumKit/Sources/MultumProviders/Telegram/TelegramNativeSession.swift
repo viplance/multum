@@ -164,6 +164,27 @@ public final class TelegramNativeSession: @unchecked Sendable {
         return sentID
     }
 
+    public func sendMediaMessage(
+        chatRemoteID: String,
+        filePath: String,
+        filename: String,
+        mimeType: String,
+        caption: String,
+        replyToMessageID: Int = 0
+    ) throws -> Int {
+        var sentID = 0
+        try client.sendMediaMessage(
+            chatRemoteID,
+            filePath: filePath,
+            filename: filename,
+            mimeType: mimeType,
+            caption: caption,
+            replyToMessageID: replyToMessageID,
+            ret0_: &sentID
+        )
+        return sentID
+    }
+
     public func sendReaction(chatRemoteID: String, messageRemoteID: String, emoji: String) throws {
         let trimmedID = messageRemoteID.hasPrefix("tg-")
             ? String(messageRemoteID.dropFirst(3))

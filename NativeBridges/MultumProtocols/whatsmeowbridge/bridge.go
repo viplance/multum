@@ -272,6 +272,122 @@ func (w *WhatsMeowClient) SendTextMessage(chatJIDStr, body, replyToID string) (s
 	return resp.ID, nil
 }
 
+// SendMediaMessage uploads and sends an image, video, audio, or document attachment to a WhatsApp chat.
+func (w *WhatsMeowClient) SendMediaMessage(chatJIDStr, filePath, filename, mimeType, caption, replyToID string) (string, error) {
+	if w.client == nil || w.client.Store.ID == nil {
+		return "", errors.New("WhatsApp client is not connected")
+	}
+	jid, err := types.ParseJID(chatJIDStr)
+	if err != nil {
+		return "", fmt.Errorf("invalid chat JID %q: %w", chatJIDStr, err)
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return "", fmt.Errorf("read attachment file: %w", err)
+	}
+	if strings.TrimSpace(mimeType) == "" {
+		mimeType = "application/octet-stream"
+	}
+	if strings.TrimSpace(filename) == "" {
+		filename = filepath.Base(filePath)
+	}
+
+	var replyCtx *waE2E.ContextInfo
+	if strings.TrimSpace(replyToID) != "" {
+		replyCtx = &waE2E.ContextInfo{
+			StanzaID: proto.String(replyToID),
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	var mediaType whatsmeow.MediaType
+	lowerMime := strings.ToLower(mimeType)
+	switch {
+	case strings.HasPrefix(lowerMime, "image/"):
+		mediaType = whatsmeow.MediaImage
+	case strings.HasPrefix(lowerMime, "video/"):
+		mediaType = whatsmeow.MediaVideo
+	case strings.HasPrefix(lowerMime, "audio/"):
+		mediaType = whatsmeow.MediaAudio
+	default:
+		mediaType = whatsmeow.MediaDocument
+	}
+
+	uploaded, err := w.client.Upload(ctx, data, mediaType)
+	if err != nil {
+		return "", fmt.Errorf("upload media: %w", err)
+	}
+
+	var msg *waE2E.Message
+	switch mediaType {
+	case whatsmeow.MediaImage:
+		msg = &waE2E.Message{
+			ImageMessage: &waE2E.ImageMessage{
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uint64(len(data))),
+				Mimetype:      proto.String(mimeType),
+				Caption:       proto.String(caption),
+				ContextInfo:   replyCtx,
+			},
+		}
+	case whatsmeow.MediaVideo:
+		msg = &waE2E.Message{
+			VideoMessage: &waE2E.VideoMessage{
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uint64(len(data))),
+				Mimetype:      proto.String(mimeType),
+				Caption:       proto.String(caption),
+				ContextInfo:   replyCtx,
+			},
+		}
+	case whatsmeow.MediaAudio:
+		msg = &waE2E.Message{
+			AudioMessage: &waE2E.AudioMessage{
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uint64(len(data))),
+				Mimetype:      proto.String(mimeType),
+				ContextInfo:   replyCtx,
+			},
+		}
+	default:
+		msg = &waE2E.Message{
+			DocumentMessage: &waE2E.DocumentMessage{
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uint64(len(data))),
+				Mimetype:      proto.String(mimeType),
+				FileName:      proto.String(filename),
+				Title:         proto.String(filename),
+				Caption:       proto.String(caption),
+				ContextInfo:   replyCtx,
+			},
+		}
+	}
+
+	resp, err := w.client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return "", err
+	}
+	return resp.ID, nil
+}
+
 // RequestOlderHistory asks the primary phone for on-demand older history before the given message.
 func (w *WhatsMeowClient) RequestOlderHistory(
 	chatJIDStr string,

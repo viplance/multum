@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 public struct AuthResult: Sendable, Equatable {
     public let isAuthenticated: Bool
@@ -64,6 +65,15 @@ public protocol MessengerProvider: Sendable {
         messages: [Message],
         credentials: AccountCredentials
     ) async throws
+    func sendAttachment(
+        account: Account,
+        conversation: Conversation,
+        fileURL: URL,
+        caption: String,
+        replyTo: Message?,
+        subject: String?,
+        credentials: AccountCredentials
+    ) async throws -> Message
     func disconnect(account: Account) async
 }
 
@@ -74,4 +84,43 @@ public extension MessengerProvider {
         messages: [Message],
         credentials: AccountCredentials
     ) async throws {}
+
+    func sendAttachment(
+        account: Account,
+        conversation: Conversation,
+        fileURL: URL,
+        caption: String,
+        replyTo: Message?,
+        subject: String?,
+        credentials: AccountCredentials
+    ) async throws -> Message {
+        let filename = fileURL.lastPathComponent.isEmpty ? "Attachment" : fileURL.lastPathComponent
+        let ext = fileURL.pathExtension
+        let mimeType = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+        let byteSize = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
+        let attachment = MessageAttachment(
+            filename: filename,
+            mimeType: mimeType,
+            byteSize: byteSize,
+            localPath: fileURL.path
+        )
+        return Message(
+            conversationID: conversation.id,
+            accountID: account.id,
+            providerID: account.providerID,
+            remoteID: UUID().uuidString,
+            senderID: account.accountIdentifier,
+            senderName: "You",
+            senderAddress: conversation.senderAddress,
+            body: caption,
+            subject: subject,
+            timestamp: Date(),
+            isOutgoing: true,
+            deliveryStatus: .sent,
+            replyToMessageID: replyTo?.remoteID,
+            replyToSenderName: replyTo?.senderName,
+            replyToPreview: replyTo?.body,
+            attachments: [attachment]
+        )
+    }
 }

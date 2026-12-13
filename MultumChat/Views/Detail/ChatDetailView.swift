@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import MultumCore
 
 struct ChatDetailView: View {
@@ -9,6 +10,8 @@ struct ChatDetailView: View {
     @State private var draftSubject: String = ""
     @State private var previewItem: AttachmentPreviewItem?
     @State private var isEmojiPickerPresented: Bool = false
+    @State private var isFileImporterPresented: Bool = false
+    @State private var pendingAttachmentURL: URL?
     @State private var loadedStreamConversationID: UUID?
 
     private static let composerEmojis: [String] = [
@@ -397,7 +400,49 @@ struct ChatDetailView: View {
                     .font(.caption)
             }
 
+            if let pendingURL = pendingAttachmentURL {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                    Text(pendingURL.lastPathComponent)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        pendingAttachmentURL = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
+            }
+
             HStack(spacing: 8) {
+                Button {
+                    isFileImporterPresented = true
+                } label: {
+                    Image(systemName: "paperclip")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                }
+                .buttonStyle(.bordered)
+                .help("Attach file")
+                .fileImporter(
+                    isPresented: $isFileImporterPresented,
+                    allowedContentTypes: [.item],
+                    allowsMultipleSelection: false
+                ) { result in
+                    if case .success(let urls) = result, let picked = urls.first {
+                        pendingAttachmentURL = picked
+                    }
+                }
+
                 Button {
                     isEmojiPickerPresented.toggle()
                 } label: {
@@ -438,7 +483,10 @@ struct ChatDetailView: View {
                         .padding(8)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(
+                    draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && pendingAttachmentURL == nil
+                )
             }
         }
         .padding(12)
@@ -456,14 +504,26 @@ struct ChatDetailView: View {
     private func sendCurrentDraft() {
         let text = draftText
         let subj = draftSubject
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let attachmentURL = pendingAttachmentURL
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasText || attachmentURL != nil else { return }
         draftText = ""
+        pendingAttachmentURL = nil
         Task {
-            await appState.sendMessage(
-                text: text,
-                explicitReplyTo: appState.replyTarget,
-                explicitSubject: subj.isEmpty ? nil : subj
-            )
+            if let attachmentURL {
+                await appState.sendAttachment(
+                    fileURL: attachmentURL,
+                    caption: text,
+                    explicitReplyTo: appState.replyTarget,
+                    explicitSubject: subj.isEmpty ? nil : subj
+                )
+            } else {
+                await appState.sendMessage(
+                    text: text,
+                    explicitReplyTo: appState.replyTarget,
+                    explicitSubject: subj.isEmpty ? nil : subj
+                )
+            }
             draftSubject = ""
         }
     }

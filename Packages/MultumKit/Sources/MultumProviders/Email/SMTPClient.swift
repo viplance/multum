@@ -22,7 +22,8 @@ public actor SMTPClient {
         body: String,
         messageID: String,
         inReplyTo: String?,
-        references: [String]
+        references: [String],
+        attachments: [(filename: String, mimeType: String, data: Data)] = []
     ) async throws {
         try await connect()
         defer { disconnect() }
@@ -41,8 +42,7 @@ public actor SMTPClient {
             "To: <\(to)>",
             "Subject: \(subject)",
             "Message-ID: \(messageID)",
-            "MIME-Version: 1.0",
-            "Content-Type: text/plain; charset=UTF-8"
+            "MIME-Version: 1.0"
         ]
         if let inReplyTo {
             headers.append("In-Reply-To: \(inReplyTo)")
@@ -52,7 +52,36 @@ public actor SMTPClient {
         }
 
         let safeBody = body.replacingOccurrences(of: "\r\n.", with: "\r\n..")
-        let payload = headers.joined(separator: "\r\n") + "\r\n\r\n" + safeBody + "\r\n.\r\n"
+        let payload: String
+        if attachments.isEmpty {
+            headers.append("Content-Type: text/plain; charset=UTF-8")
+            payload = headers.joined(separator: "\r\n") + "\r\n\r\n" + safeBody + "\r\n.\r\n"
+        } else {
+            let boundary = "Multum-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+            headers.append("Content-Type: multipart/mixed; boundary=\"\(boundary)\"")
+            var parts: [String] = []
+            parts.append("""
+            --\(boundary)\r
+            Content-Type: text/plain; charset=UTF-8\r
+            Content-Transfer-Encoding: 8bit\r
+            \r
+            \(safeBody)
+            """)
+            for att in attachments {
+                let sanitizedName = att.filename.replacingOccurrences(of: "\"", with: "_")
+                let b64 = att.data.base64EncodedString(options: [.lineLength76Characters, .endLineWithCarriageReturn])
+                parts.append("""
+                --\(boundary)\r
+                Content-Type: \(att.mimeType); name="\(sanitizedName)"\r
+                Content-Disposition: attachment; filename="\(sanitizedName)"\r
+                Content-Transfer-Encoding: base64\r
+                \r
+                \(b64)
+                """)
+            }
+            parts.append("--\(boundary)--")
+            payload = headers.joined(separator: "\r\n") + "\r\n\r\n" + parts.joined(separator: "\r\n") + "\r\n.\r\n"
+        }
         _ = try await sendAndRead(payload, expectedPrefix: "250")
         _ = try? await sendAndRead("QUIT", expectedPrefix: "221")
     }
