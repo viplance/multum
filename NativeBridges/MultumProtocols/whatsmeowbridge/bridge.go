@@ -46,6 +46,8 @@ type EventHandler interface {
 	OnMessageDeleted(accountID string, chatRemoteID string, messageRemoteID string)
 	OnReceiptJSON(accountID string, jsonPayload string)
 	OnArchiveState(accountID string, chatRemoteID string, archived bool)
+	OnIncomingCall(accountID string, chatRemoteID string, peerName string, callID string, isVideo bool)
+	OnCallEnded(accountID string, callID string)
 }
 
 type receiptDTO struct {
@@ -593,6 +595,20 @@ func (w *WhatsMeowClient) MarkRead(chatRemoteID string, messageIDsJSON string, s
 	return w.client.MarkRead(ctx, msgIDs, time.Now(), chatJID, senderJID)
 }
 
+// RejectCall rejects an incoming WhatsApp call on behalf of the user.
+func (w *WhatsMeowClient) RejectCall(chatRemoteID, callID string) error {
+	if w.client == nil || w.client.Store.ID == nil {
+		return errors.New("WhatsApp client is not connected")
+	}
+	chatJID, err := types.ParseJID(chatRemoteID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return w.client.RejectCall(ctx, chatJID, callID)
+}
+
 func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 	switch evt := rawEvt.(type) {
 	case *events.PairSuccess:
@@ -635,6 +651,18 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 	case *events.Archive:
 		if evt != nil && evt.Action != nil {
 			w.handler.OnArchiveState(w.accountID, evt.JID.String(), evt.Action.GetArchived())
+		}
+
+	case *events.CallOffer:
+		if evt != nil && !evt.From.IsEmpty() {
+			chatRemoteID := evt.From.ToNonAD().String()
+			peerName := w.resolveChatTitle(evt.From.ToNonAD(), "", chatRemoteID)
+			w.handler.OnIncomingCall(w.accountID, chatRemoteID, peerName, evt.CallID, false)
+		}
+
+	case *events.CallTerminate:
+		if evt != nil && evt.CallID != "" {
+			w.handler.OnCallEnded(w.accountID, evt.CallID)
 		}
 	}
 }
@@ -1044,6 +1072,8 @@ func (w *WhatsMeowClient) convertEventMessage(evt *events.Message, downloadFullM
 	} else if ext := msg.GetExtendedTextMessage(); ext != nil {
 		body = ext.GetText()
 		applyContext(ext.GetContextInfo())
+	} else if msg.GetCall() != nil {
+		body = "📞 Voice call"
 	}
 
 	if img := msg.GetImageMessage(); img != nil {

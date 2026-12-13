@@ -12,6 +12,8 @@ public struct WhatsAppNativeCallbacks: Sendable {
     public var onMessageDeleted: @Sendable (UUID, String, String) -> Void
     public var onReceipt: @Sendable (UUID, NativeReceiptPayload) -> Void
     public var onArchiveState: @Sendable (UUID, String, Bool) -> Void
+    public var onIncomingCall: @Sendable (UUID, String, String, String, Bool) -> Void
+    public var onCallEnded: @Sendable (UUID, String) -> Void
 
     public init(
         onQRCode: @escaping @Sendable (UUID, String) -> Void = { _, _ in },
@@ -22,7 +24,9 @@ public struct WhatsAppNativeCallbacks: Sendable {
         onReaction: @escaping @Sendable (UUID, NativeReactionPayload) -> Void = { _, _ in },
         onMessageDeleted: @escaping @Sendable (UUID, String, String) -> Void = { _, _, _ in },
         onReceipt: @escaping @Sendable (UUID, NativeReceiptPayload) -> Void = { _, _ in },
-        onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in }
+        onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in },
+        onIncomingCall: @escaping @Sendable (UUID, String, String, String, Bool) -> Void = { _, _, _, _, _ in },
+        onCallEnded: @escaping @Sendable (UUID, String) -> Void = { _, _ in }
     ) {
         self.onQRCode = onQRCode
         self.onConnected = onConnected
@@ -33,6 +37,8 @@ public struct WhatsAppNativeCallbacks: Sendable {
         self.onMessageDeleted = onMessageDeleted
         self.onReceipt = onReceipt
         self.onArchiveState = onArchiveState
+        self.onIncomingCall = onIncomingCall
+        self.onCallEnded = onCallEnded
     }
 }
 
@@ -98,6 +104,16 @@ private final class WhatsAppBridgeDelegate: NSObject, WhatsmeowbridgeEventHandle
     func onArchiveState(_ accountID: String?, chatRemoteID: String?, archived: Bool) {
         guard let chatRemoteID, !chatRemoteID.isEmpty else { return }
         callbacks.onArchiveState(self.accountID, chatRemoteID, archived)
+    }
+
+    func onIncomingCall(_ accountID: String?, chatRemoteID: String?, peerName: String?, callID: String?, isVideo: Bool) {
+        guard let chatRemoteID, let callID, !callID.isEmpty else { return }
+        callbacks.onIncomingCall(self.accountID, chatRemoteID, peerName ?? chatRemoteID, callID, isVideo)
+    }
+
+    func onCallEnded(_ accountID: String?, callID: String?) {
+        guard let callID, !callID.isEmpty else { return }
+        callbacks.onCallEnded(self.accountID, callID)
     }
 }
 
@@ -249,6 +265,10 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
         let data = try JSONEncoder().encode(messageIDs)
         let json = String(data: data, encoding: .utf8) ?? "[]"
         try client.markRead(chatRemoteID, messageIDsJSON: json, senderID: senderID)
+    }
+
+    public func rejectCall(chatRemoteID: String, callID: String) throws {
+        try client.rejectCall(chatRemoteID, callID: callID)
     }
 
     public static func convertMessages(

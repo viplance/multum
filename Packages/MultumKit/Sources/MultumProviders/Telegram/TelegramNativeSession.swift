@@ -12,6 +12,8 @@ public struct TelegramNativeCallbacks: Sendable {
     public var onOutboxRead: @Sendable (UUID, String, Int) -> Void
     public var onMessageReactions: @Sendable (UUID, String, String, [NativeReactionPayload]) -> Void
     public var onArchiveState: @Sendable (UUID, String, Bool) -> Void
+    public var onIncomingCall: @Sendable (UUID, String, String, String, Bool) -> Void
+    public var onCallEnded: @Sendable (UUID, String, String) -> Void
 
     public init(
         onQRCode: @escaping @Sendable (UUID, String) -> Void = { _, _ in },
@@ -22,7 +24,9 @@ public struct TelegramNativeCallbacks: Sendable {
         onMessages: @escaping @Sendable (UUID, [NativeMessagePayload]) -> Void = { _, _ in },
         onOutboxRead: @escaping @Sendable (UUID, String, Int) -> Void = { _, _, _ in },
         onMessageReactions: @escaping @Sendable (UUID, String, String, [NativeReactionPayload]) -> Void = { _, _, _, _ in },
-        onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in }
+        onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in },
+        onIncomingCall: @escaping @Sendable (UUID, String, String, String, Bool) -> Void = { _, _, _, _, _ in },
+        onCallEnded: @escaping @Sendable (UUID, String, String) -> Void = { _, _, _ in }
     ) {
         self.onQRCode = onQRCode
         self.onNeedPassword = onNeedPassword
@@ -33,6 +37,8 @@ public struct TelegramNativeCallbacks: Sendable {
         self.onOutboxRead = onOutboxRead
         self.onMessageReactions = onMessageReactions
         self.onArchiveState = onArchiveState
+        self.onIncomingCall = onIncomingCall
+        self.onCallEnded = onCallEnded
     }
 }
 
@@ -94,6 +100,16 @@ private final class TelegramBridgeDelegate: NSObject, TelegrambridgeTelegramEven
     func onArchiveState(_ accountID: String?, chatRemoteID: String?, archived: Bool) {
         guard let chatRemoteID, !chatRemoteID.isEmpty else { return }
         callbacks.onArchiveState(self.accountID, chatRemoteID, archived)
+    }
+
+    func onIncomingCall(_ accountID: String?, chatRemoteID: String?, peerName: String?, callID: String?, isVideo: Bool) {
+        guard let chatRemoteID, let callID, !callID.isEmpty else { return }
+        callbacks.onIncomingCall(self.accountID, chatRemoteID, peerName ?? chatRemoteID, callID, isVideo)
+    }
+
+    func onCallEnded(_ accountID: String?, callID: String?, reason: String?) {
+        guard let callID, !callID.isEmpty else { return }
+        callbacks.onCallEnded(self.accountID, callID, reason ?? "ended")
     }
 }
 
@@ -201,6 +217,19 @@ public final class TelegramNativeSession: @unchecked Sendable {
 
     public func markRead(chatRemoteID: String, maxMessageID: Int) throws {
         try client.markRead(chatRemoteID, maxMessageID: maxMessageID)
+    }
+
+    public func startCall(chatRemoteID: String, isVideo: Bool) throws -> String {
+        var callErr: NSError?
+        let callID = client.startCall(chatRemoteID, isVideo: isVideo, error: &callErr)
+        if let callErr {
+            throw callErr
+        }
+        return callID
+    }
+
+    public func discardCall(callID: String) throws {
+        try client.discardCall(callID)
     }
 
     public func downloadMedia(messageRemoteID: String, filename: String, remotePayload: String) throws -> String {

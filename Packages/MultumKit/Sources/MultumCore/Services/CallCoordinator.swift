@@ -18,6 +18,9 @@ public final class CallCoordinator: NSObject {
     public private(set) var captureSession: AVCaptureSession?
     public private(set) var elapsedSeconds: Int = 0
 
+    public var onAcceptCall: (@MainActor (CallSession) async -> Void)?
+    public var onEndOrDeclineCall: (@MainActor (CallSession) async -> Void)?
+
     private var timerTask: Task<Void, Never>?
 
     #if os(iOS)
@@ -28,16 +31,42 @@ public final class CallCoordinator: NSObject {
         super.init()
     }
 
+    public func presentIncomingCall(_ session: CallSession) {
+        endCall(notifyRemote: false)
+        var incoming = session
+        incoming.state = .ringing
+        incoming.isIncoming = true
+        activeSession = incoming
+        isMuted = false
+        isCameraEnabled = (incoming.mediaKind == .video)
+        elapsedSeconds = 0
+    }
+
+    public func acceptIncomingCall() {
+        guard var session = activeSession, session.isIncoming else { return }
+        session.state = .connected
+        activeSession = session
+        configureMediaIfPermitted(video: session.mediaKind == .video)
+        startConnectedTimer()
+        let accepted = session
+        if let onAcceptCall {
+            Task { @MainActor in
+                await onAcceptCall(accepted)
+            }
+        }
+    }
+
     public func startCall(
         account: Account,
         conversation: Conversation,
         mediaKind: CallMediaKind,
         provider: (any MessengerProvider)?,
-        credentials: AccountCredentials
+        credentials: AccountCredentials,
+        remoteCallID: String? = nil
     ) async throws {
-        endCall()
+        endCall(notifyRemote: false)
 
-        let session: CallSession
+        var session: CallSession
         if let provider {
             session = try await provider.initiateCall(
                 account: account,
@@ -45,6 +74,12 @@ public final class CallCoordinator: NSObject {
                 mediaKind: mediaKind,
                 credentials: credentials
             )
+            if let remoteCallID {
+                session.remoteCallID = remoteCallID
+            }
+            if session.peerRemoteID == nil {
+                session.peerRemoteID = conversation.remoteID
+            }
         } else {
             session = CallSession(
                 accountID: account.id,
@@ -52,7 +87,9 @@ public final class CallCoordinator: NSObject {
                 conversationID: conversation.id,
                 peerName: conversation.title,
                 mediaKind: mediaKind,
-                state: .dialing
+                state: .dialing,
+                remoteCallID: remoteCallID,
+                peerRemoteID: conversation.remoteID
             )
         }
 
@@ -62,7 +99,11 @@ public final class CallCoordinator: NSObject {
         elapsedSeconds = 0
 
         configureMediaIfPermitted(video: mediaKind == .video)
-        startCallLifecycleSimulation()
+        if session.remoteCallID == nil {
+            startCallLifecycleSimulation()
+        } else {
+            startConnectedTimer()
+        }
     }
 
     public func toggleMute() {
@@ -83,16 +124,34 @@ public final class CallCoordinator: NSObject {
         isSpeakerEnabled.toggle()
     }
 
-    public func endCall() {
+    public func endCall(notifyRemote: Bool = true) {
         timerTask?.cancel()
         timerTask = nil
         stopCaptureSession()
-        if var session = activeSession {
+        let endedSession = activeSession
+        if var session = endedSession {
             session.state = .ended
             activeSession = nil
+            if notifyRemote, let onEndOrDeclineCall {
+                Task { @MainActor in
+                    await onEndOrDeclineCall(session)
+                }
+            }
         }
         micLevel = 0
         elapsedSeconds = 0
+    }
+
+    private func startConnectedTimer() {
+        timerTask?.cancel()
+        timerTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled, self.activeSession != nil {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { break }
+                self.elapsedSeconds += 1
+                self.micLevel = self.isMuted ? 0.0 : Double.random(in: 0.15...0.75)
+            }
+        }
     }
 
     private func startCallLifecycleSimulation() {

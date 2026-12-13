@@ -422,16 +422,21 @@ struct ChatDetailView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
             }
 
-            HStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
                 Button {
                     isFileImporterPresented = true
                 } label: {
                     Image(systemName: "paperclip")
-                        .font(.title3)
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .padding(6)
+                        .frame(width: 32, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.12)))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+                        )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .help("Attach file")
                 .fileImporter(
                     isPresented: $isFileImporterPresented,
@@ -447,11 +452,16 @@ struct ChatDetailView: View {
                     isEmojiPickerPresented.toggle()
                 } label: {
                     Image(systemName: "face.smiling")
-                        .font(.title3)
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .padding(6)
+                        .frame(width: 32, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.12)))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+                        )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .help("Insert emoji")
                 .popover(isPresented: $isEmojiPickerPresented, arrowEdge: .top) {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 6), count: 6), spacing: 6) {
@@ -471,7 +481,15 @@ struct ChatDetailView: View {
 
                 TextField("Write a message...", text: $draftText, axis: .vertical)
                     .lineLimit(1...4)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 32)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.08)))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+                    )
                     .onSubmit {
                         sendCurrentDraft()
                     }
@@ -480,9 +498,19 @@ struct ChatDetailView: View {
                     sendCurrentDraft()
                 } label: {
                     Image(systemName: "paperplane.fill")
-                        .padding(8)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(
+                                    (draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingAttachmentURL == nil)
+                                    ? Color.accentColor.opacity(0.4)
+                                    : Color.accentColor
+                                )
+                        )
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(
                     draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && pendingAttachmentURL == nil

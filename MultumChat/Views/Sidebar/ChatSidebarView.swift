@@ -5,6 +5,11 @@ struct ChatSidebarView: View {
     @Environment(AppState.self) private var appState
     @State private var showingArchivedChats = false
 
+    private var connectedDescriptors: [ProviderDescriptor] {
+        let connectedIDs = Set(appState.accounts.map(\.providerID))
+        return appState.registeredDescriptors.filter { connectedIDs.contains($0.id) }
+    }
+
     var body: some View {
         @Bindable var state = appState
 
@@ -29,7 +34,7 @@ struct ChatSidebarView: View {
                     }
                     .hoverTooltip("Unread chats")
 
-                    ForEach(appState.registeredDescriptors) { desc in
+                    ForEach(connectedDescriptors) { desc in
                         FilterChip(
                             title: desc.shortName,
                             colorHex: desc.brandColorHex,
@@ -142,41 +147,6 @@ struct ChatSidebarView: View {
                     showingArchivedChats = false
                 }
             }
-
-            Divider()
-
-            HStack(spacing: 10) {
-                Image(systemName: "apple.intelligence")
-                    .foregroundStyle(.purple)
-                    .font(.caption)
-                Text(appState.engineStatusText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                Button {
-                    Task { await appState.syncNow() }
-                } label: {
-                    if appState.isSyncing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                    }
-                }
-                .buttonStyle(.borderless)
-                .hoverTooltip("Sync all live accounts")
-
-                Button {
-                    appState.isSettingsPresented = true
-                } label: {
-                    Image(systemName: "gearshape.fill")
-                }
-                .buttonStyle(.borderless)
-                .hoverTooltip("Accounts & Settings")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(.bar)
         }
         .navigationTitle("Multum Chat")
         .searchable(text: $state.searchText, prompt: "Search chats & emails")
@@ -214,22 +184,51 @@ struct ChatSidebarView: View {
 
     @ViewBuilder
     private var syncToolbarIndicator: some View {
-        let notices = appState.visibleSyncingNotices
-        if !notices.isEmpty {
-            let label = notices.count == 1
-                ? "Syncing \(notices[0].accountName)…"
-                : "Syncing \(notices.count) accounts…"
-            let tooltip = notices.map(\.detail).joined(separator: "\n")
+        HStack(spacing: 8) {
+            let notices = appState.visibleSyncingNotices
+            if !notices.isEmpty {
+                let label = notices.count == 1
+                    ? "Syncing \(notices[0].accountName)…"
+                    : "Syncing \(notices.count) accounts…"
+                let tooltip = notices.map(\.detail).joined(separator: "\n")
 
-            HStack(spacing: 5) {
-                ProgressView()
-                    .controlSize(.mini)
-                Text(label)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .hoverTooltip(tooltip)
             }
-            .hoverTooltip(tooltip)
+
+            if !appState.engineStatusText.isEmpty {
+                Image(systemName: "apple.intelligence")
+                    .foregroundStyle(.purple)
+                    .font(.caption)
+                    .hoverTooltip(appState.engineStatusText)
+            }
+
+            Button {
+                Task { await appState.syncNow() }
+            } label: {
+                if appState.isSyncing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+            }
+            .buttonStyle(.borderless)
+            .hoverTooltip("Sync all live accounts")
+
+            Button {
+                appState.isSettingsPresented = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+            }
+            .buttonStyle(.borderless)
+            .hoverTooltip("Accounts & Settings")
         }
     }
 
@@ -327,26 +326,27 @@ private struct FilterChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                if let colorHex {
-                    Circle()
-                        .fill(Color(hex: colorHex))
-                        .frame(width: 7, height: 7)
-                }
-                Text(title)
-                    .font(.caption.weight(.medium))
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1)
-            )
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(colorHex != nil ? .white : .primary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(backgroundColor)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                )
         }
         .buttonStyle(.plain)
+    }
+
+    private var backgroundColor: Color {
+        if let colorHex {
+            return Color(hex: colorHex).opacity(isSelected ? 1.0 : 0.72)
+        }
+        return isSelected ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12)
     }
 }

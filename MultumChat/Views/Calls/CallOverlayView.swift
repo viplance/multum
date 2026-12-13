@@ -53,52 +53,74 @@ struct CallOverlayView: View {
                 }
             }
 
-            // Mic level indicator
-            ProgressView(value: coordinator.isMuted ? 0 : coordinator.micLevel)
-                .tint(.green)
-                .frame(maxWidth: 260)
+            if session.isIncoming && session.state == .ringing {
+                HStack(spacing: 16) {
+                    Button {
+                        coordinator.acceptIncomingCall()
+                    } label: {
+                        Label("Answer", systemImage: "phone.fill")
+                            .frame(maxWidth: 160)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
 
-            HStack(spacing: 18) {
-                Button {
-                    coordinator.toggleMute()
-                } label: {
-                    Label(coordinator.isMuted ? "Unmute" : "Mute", systemImage: coordinator.isMuted ? "mic.slash.fill" : "mic.fill")
+                    Button(role: .destructive) {
+                        coordinator.endCall()
+                    } label: {
+                        Label("Decline", systemImage: "phone.down.fill")
+                            .frame(maxWidth: 160)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
                 }
-                .buttonStyle(.bordered)
+            } else {
+                // Mic level indicator
+                ProgressView(value: coordinator.isMuted ? 0 : coordinator.micLevel)
+                    .tint(.green)
+                    .frame(maxWidth: 260)
 
-                Button {
-                    coordinator.toggleCamera()
-                } label: {
-                    Label(coordinator.isCameraEnabled ? "Camera Off" : "Camera On", systemImage: coordinator.isCameraEnabled ? "video.fill" : "video.slash.fill")
-                }
-                .buttonStyle(.bordered)
+                HStack(spacing: 18) {
+                    Button {
+                        coordinator.toggleMute()
+                    } label: {
+                        Label(coordinator.isMuted ? "Unmute" : "Mute", systemImage: coordinator.isMuted ? "mic.slash.fill" : "mic.fill")
+                    }
+                    .buttonStyle(.bordered)
 
-                Button {
-                    coordinator.toggleSpeaker()
-                } label: {
-                    Label("Speaker", systemImage: coordinator.isSpeakerEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    Button {
+                        coordinator.toggleCamera()
+                    } label: {
+                        Label(coordinator.isCameraEnabled ? "Camera Off" : "Camera On", systemImage: coordinator.isCameraEnabled ? "video.fill" : "video.slash.fill")
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        coordinator.toggleSpeaker()
+                    } label: {
+                        Label("Speaker", systemImage: coordinator.isSpeakerEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
+
+                if let launchURL = session.externalLaunchURL {
+                    Button {
+                        openURL(launchURL)
+                    } label: {
+                        Label("Open Native \(descriptor?.displayName ?? "Provider") Call", systemImage: "arrow.up.right.square")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Button(role: .destructive) {
+                    coordinator.endCall()
+                } label: {
+                    Label("End Call", systemImage: "phone.down.fill")
+                        .frame(maxWidth: 220)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
             }
-
-            if let launchURL = session.externalLaunchURL {
-                Button {
-                    openURL(launchURL)
-                } label: {
-                    Label("Open Native \(descriptor?.displayName ?? "Provider") Call", systemImage: "arrow.up.right.square")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            Button(role: .destructive) {
-                coordinator.endCall()
-            } label: {
-                Label("End Call", systemImage: "phone.down.fill")
-                    .frame(maxWidth: 220)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
         }
         .padding(24)
         #if os(macOS)

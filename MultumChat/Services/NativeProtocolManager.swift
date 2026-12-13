@@ -26,6 +26,8 @@ public final class NativeProtocolManager {
     public var onArchiveStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
     public var onAccountIdentifierDetected: (@MainActor (UUID, String) -> Void)?
     public var onSyncStatusChange: (@MainActor (UUID, Bool, String?) -> Void)?
+    public var onIncomingCall: (@MainActor (UUID, ProviderID, String, String, String, Bool) -> Void)?
+    public var onCallEnded: (@MainActor (UUID, String, String) -> Void)?
 
     private var whatsappSessions: [UUID: WhatsAppNativeSession] = [:]
     private var telegramSessions: [UUID: TelegramNativeSession] = [:]
@@ -475,6 +477,45 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func startCall(
+        account: Account,
+        conversation: Conversation,
+        mediaKind: CallMediaKind
+    ) async throws -> String? {
+        switch account.providerID {
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram native session is not connected.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let isVideo = (mediaKind == .video)
+            return try await Task.detached(priority: .userInitiated) {
+                try session.startCall(chatRemoteID: chatRemoteID, isVideo: isVideo)
+            }.value
+        default:
+            return nil
+        }
+    }
+
+    public func endOrDeclineCall(session: CallSession) async {
+        guard let callID = session.remoteCallID, !callID.isEmpty else { return }
+        switch session.providerID {
+        case .telegram:
+            guard let tgSession = telegramSessions[session.accountID], tgSession.isConnected else { return }
+            await Task.detached(priority: .userInitiated) {
+                try? tgSession.discardCall(callID: callID)
+            }.value
+        case .whatsapp:
+            guard let waSession = whatsappSessions[session.accountID], waSession.isLoggedIn,
+                  let peerID = session.peerRemoteID, !peerID.isEmpty else { return }
+            await Task.detached(priority: .userInitiated) {
+                try? waSession.rejectCall(chatRemoteID: peerID, callID: callID)
+            }.value
+        default:
+            break
+        }
+    }
+
     public func disconnect(accountID: UUID) {
         whatsAppSyncTimers.removeValue(forKey: accountID)?.cancel()
         onSyncStatusChange?(accountID, false, nil)
@@ -597,6 +638,16 @@ public final class NativeProtocolManager {
                 Task { @MainActor in
                     self?.onArchiveStateChanged?(id, chatRemoteID, archived)
                 }
+            },
+            onIncomingCall: { [weak self] id, chatRemoteID, peerName, callID, isVideo in
+                Task { @MainActor in
+                    self?.onIncomingCall?(id, .whatsapp, chatRemoteID, peerName, callID, isVideo)
+                }
+            },
+            onCallEnded: { [weak self] id, callID in
+                Task { @MainActor in
+                    self?.onCallEnded?(id, callID, "ended")
+                }
             }
         )
 
@@ -700,6 +751,16 @@ public final class NativeProtocolManager {
             onArchiveState: { [weak self] id, chatRemoteID, archived in
                 Task { @MainActor in
                     self?.onArchiveStateChanged?(id, chatRemoteID, archived)
+                }
+            },
+            onIncomingCall: { [weak self] id, chatRemoteID, peerName, callID, isVideo in
+                Task { @MainActor in
+                    self?.onIncomingCall?(id, .telegram, chatRemoteID, peerName, callID, isVideo)
+                }
+            },
+            onCallEnded: { [weak self] id, callID, reason in
+                Task { @MainActor in
+                    self?.onCallEnded?(id, callID, reason)
                 }
             }
         )

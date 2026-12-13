@@ -3,6 +3,7 @@ package telegrambridge
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,8 @@ type TelegramEventHandler interface {
 	OnOutboxRead(accountID string, chatRemoteID string, maxMessageID int)
 	OnMessageReactionsJSON(accountID string, chatRemoteID string, messageRemoteID string, jsonPayload string)
 	OnArchiveState(accountID string, chatRemoteID string, archived bool)
+	OnIncomingCall(accountID string, chatRemoteID string, peerName string, callID string, isVideo bool)
+	OnCallEnded(accountID string, callID string, reason string)
 }
 
 type conversationDTO struct {
@@ -109,6 +112,7 @@ type TelegramClient struct {
 	userNames       map[int64]string
 	readOutboxMaxID map[string]int
 	peerPhotoIDs    map[string]int64
+	activeCallHashes map[int64]int64
 	avatarAttempted map[string]bool
 	avatarSem       chan struct{}
 }
@@ -205,6 +209,40 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 				continue
 			}
 			t.handler.OnArchiveState(t.accountID, remoteID, fp.GetFolderID() == 1)
+		}
+		return nil
+	})
+	dispatcher.OnPhoneCall(func(ctx context.Context, e tg.Entities, update *tg.UpdatePhoneCall) error {
+		t.cacheEntities(e)
+		switch call := update.GetPhoneCall().(type) {
+		case *tg.PhoneCallRequested:
+			t.mu.Lock()
+			if t.activeCallHashes == nil {
+				t.activeCallHashes = make(map[int64]int64)
+			}
+			t.activeCallHashes[call.ID] = call.AccessHash
+			t.mu.Unlock()
+			_, _ = t.client.API().PhoneReceivedCall(ctx, tg.InputPhoneCall{
+				ID:         call.ID,
+				AccessHash: call.AccessHash,
+			})
+			chatRemoteID := fmt.Sprintf("tg-peer:%d", call.AdminID)
+			peerName := t.resolvePeerTitle(&tg.PeerUser{UserID: call.AdminID}, e)
+			isVideo := call.GetVideo()
+			t.handler.OnIncomingCall(t.accountID, chatRemoteID, peerName, fmt.Sprintf("%d", call.ID), isVideo)
+		case *tg.PhoneCallDiscarded:
+			reason := "ended"
+			if r, ok := call.GetReason(); ok && r != nil {
+				switch r.(type) {
+				case *tg.PhoneCallDiscardReasonBusy:
+					reason = "busy"
+				case *tg.PhoneCallDiscardReasonMissed:
+					reason = "missed"
+				case *tg.PhoneCallDiscardReasonHangup:
+					reason = "hangup"
+				}
+			}
+			t.handler.OnCallEnded(t.accountID, fmt.Sprintf("%d", call.ID), reason)
 		}
 		return nil
 	})
@@ -617,6 +655,113 @@ func (t *TelegramClient) MarkRead(chatRemoteID string, maxMessageID int) error {
 	return err
 }
 
+// StartCall initiates an outgoing Telegram VoIP call signal (PhoneRequestCall) and returns the server call ID.
+func (t *TelegramClient) StartCall(chatRemoteID string, isVideo bool) (string, error) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return "", errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return "", fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+	userPeer, isUser := peer.(*tg.InputPeerUser)
+	if !isUser {
+		return "", errors.New("Telegram 1-on-1 calls are only supported for user chats")
+	}
+
+	dhCfg, err := t.client.API().MessagesGetDhConfig(ctx, &tg.MessagesGetDhConfigRequest{
+		Version:      0,
+		RandomLength: 256,
+	})
+	if err != nil {
+		return "", fmt.Errorf("dh config: %w", err)
+	}
+	var dhRand []byte
+	if modified, ok := dhCfg.(*tg.MessagesDhConfig); ok {
+		dhRand = modified.Random
+	}
+	if len(dhRand) < 32 {
+		dhRand = make([]byte, 256)
+		_, _ = rand.Read(dhRand)
+	}
+	gaHash := sha256.Sum256(dhRand)
+
+	res, err := t.client.API().PhoneRequestCall(ctx, &tg.PhoneRequestCallRequest{
+		UserID: &tg.InputUser{
+			UserID:     userPeer.UserID,
+			AccessHash: userPeer.AccessHash,
+		},
+		RandomID: int(randomInt64() & 0x7fffffff),
+		GAHash:   gaHash[:],
+		Protocol: tg.PhoneCallProtocol{
+			UDPP2P:          true,
+			UDPReflector:    true,
+			MinLayer:        65,
+			MaxLayer:        92,
+			LibraryVersions: []string{"4.0.0"},
+		},
+		Video: isVideo,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	var callID, accessHash int64
+	switch c := res.GetPhoneCall().(type) {
+	case *tg.PhoneCallWaiting:
+		callID, accessHash = c.ID, c.AccessHash
+	case *tg.PhoneCallRequested:
+		callID, accessHash = c.ID, c.AccessHash
+	case *tg.PhoneCallAccepted:
+		callID, accessHash = c.ID, c.AccessHash
+	}
+	if callID != 0 {
+		t.mu.Lock()
+		if t.activeCallHashes == nil {
+			t.activeCallHashes = make(map[int64]int64)
+		}
+		t.activeCallHashes[callID] = accessHash
+		t.mu.Unlock()
+		return fmt.Sprintf("%d", callID), nil
+	}
+	return "", nil
+}
+
+// DiscardCall hangs up or declines an active Telegram call by ID.
+func (t *TelegramClient) DiscardCall(callIDStr string) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	callID, err := strconv.ParseInt(strings.TrimSpace(callIDStr), 10, 64)
+	if err != nil || callID == 0 {
+		return nil
+	}
+	t.mu.RLock()
+	accessHash := t.activeCallHashes[callID]
+	t.mu.RUnlock()
+
+	ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+	defer cancel()
+	_, err = t.client.API().PhoneDiscardCall(ctx, &tg.PhoneDiscardCallRequest{
+		Peer: tg.InputPhoneCall{
+			ID:         callID,
+			AccessHash: accessHash,
+		},
+		Duration: 0,
+		Reason:   &tg.PhoneCallDiscardReasonHangup{},
+	})
+	return err
+}
+
 // DownloadMedia downloads a Telegram attachment on demand using its chat and message descriptor.
 func (t *TelegramClient) DownloadMedia(msgID, filename, remotePayloadJSON string) (string, error) {
 	if t.mediaDir == "" {
@@ -789,10 +934,14 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 		case *tg.MessageService:
 			key := peerRemoteID(msg.GetPeerID())
 			if existing, exists := topMessages[key]; !exists || msg.ID > existing.msgID {
+				previewText, ok := formatServiceMessage(msg)
+				if !ok {
+					previewText = "Service event"
+				}
 				topMessages[key] = dialogTopInfo{
 					msgID:   msg.ID,
 					date:    msg.GetDate(),
-					preview: "Service message",
+					preview: previewText,
 				}
 			}
 		}
@@ -843,21 +992,26 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 
 func (t *TelegramClient) handleLiveMessage(ctx context.Context, entities tg.Entities, msgClass tg.MessageClass) {
 	t.cacheEntities(entities)
-	msg, ok := msgClass.(*tg.Message)
-	if !ok {
+	var peer tg.PeerClass
+	switch m := msgClass.(type) {
+	case *tg.Message:
+		peer = m.GetPeerID()
+	case *tg.MessageService:
+		peer = m.GetPeerID()
+	default:
 		return
 	}
-	remoteID := peerRemoteID(msg.GetPeerID())
+	remoteID := peerRemoteID(peer)
 	if remoteID == "" {
 		return
 	}
-	dto, valid := t.convertMessage(ctx, remoteID, msg, entities, true)
+	dto, valid := t.convertMessage(ctx, remoteID, msgClass, entities, true)
 	if !valid {
 		return
 	}
 
-	title := t.resolvePeerTitle(msg.GetPeerID(), entities)
-	isGroup := isGroupPeer(msg.GetPeerID(), entities)
+	title := t.resolvePeerTitle(peer, entities)
+	isGroup := isGroupPeer(peer, entities)
 	unread := 0
 	if !dto.IsOutgoing {
 		unread = 1
@@ -965,6 +1119,48 @@ func (t *TelegramClient) resolvePeerTitle(peer tg.PeerClass, entities tg.Entitie
 	return key
 }
 
+func formatServiceMessage(svc *tg.MessageService) (string, bool) {
+	if svc == nil {
+		return "", false
+	}
+	switch act := svc.GetAction().(type) {
+	case *tg.MessageActionPhoneCall:
+		isVideo := act.GetVideo()
+		kindIcon := "📞"
+		kindLabel := "Voice call"
+		if isVideo {
+			kindIcon = "📹"
+			kindLabel = "Video call"
+		}
+		isOut := svc.GetOut()
+		dur, hasDur := act.GetDuration()
+		reason, hasReason := act.GetReason()
+		if hasReason {
+			switch reason.(type) {
+			case *tg.PhoneCallDiscardReasonMissed:
+				if isOut {
+					return fmt.Sprintf("%s Cancelled %s", kindIcon, strings.ToLower(kindLabel)), true
+				}
+				return fmt.Sprintf("%s Missed %s", kindIcon, strings.ToLower(kindLabel)), true
+			case *tg.PhoneCallDiscardReasonBusy:
+				return fmt.Sprintf("%s Declined %s", kindIcon, strings.ToLower(kindLabel)), true
+			}
+		}
+		dir := "Incoming"
+		if isOut {
+			dir = "Outgoing"
+		}
+		if hasDur && dur > 0 {
+			return fmt.Sprintf("%s %s %s (%d:%02d)", kindIcon, dir, strings.ToLower(kindLabel), dur/60, dur%60), true
+		}
+		return fmt.Sprintf("%s %s %s", kindIcon, dir, strings.ToLower(kindLabel)), true
+	case *tg.MessageActionGroupCall:
+		return "📞 Group call", true
+	default:
+		return "", false
+	}
+}
+
 func (t *TelegramClient) convertMessage(
 	ctx context.Context,
 	conversationRemoteID string,
@@ -972,6 +1168,45 @@ func (t *TelegramClient) convertMessage(
 	entities tg.Entities,
 	downloadMedia bool,
 ) (messageDTO, bool) {
+	if svc, isSvc := msgClass.(*tg.MessageService); isSvc {
+		body, ok := formatServiceMessage(svc)
+		if !ok {
+			return messageDTO{}, false
+		}
+		t.mu.RLock()
+		selfID := t.selfID
+		t.mu.RUnlock()
+		isOut := svc.GetOut()
+		senderID := conversationRemoteID
+		senderName := t.resolvePeerTitle(svc.GetPeerID(), entities)
+		if fromID, hasFrom := svc.GetFromID(); hasFrom && fromID != nil {
+			senderID = peerRemoteID(fromID)
+			if pu, isUser := fromID.(*tg.PeerUser); isUser && selfID != 0 && pu.UserID == selfID {
+				isOut = true
+			}
+			senderName = t.resolvePeerTitle(fromID, entities)
+		}
+		if isOut {
+			senderName = "You"
+		}
+		ts := int64(svc.GetDate())
+		if ts <= 0 {
+			ts = time.Now().Unix()
+		}
+		return messageDTO{
+			RemoteID:             fmt.Sprintf("tg-%d", svc.ID),
+			ConversationRemoteID: conversationRemoteID,
+			SenderID:             senderID,
+			SenderName:           senderName,
+			Body:                 body,
+			Timestamp:            ts,
+			IsOutgoing:           isOut,
+			DeliveryStatus:       "read",
+			Attachments:          []attachmentDTO{},
+			Reactions:            []reactionDTO{},
+		}, true
+	}
+
 	msg, ok := msgClass.(*tg.Message)
 	if !ok {
 		return messageDTO{}, false

@@ -118,6 +118,9 @@ public final class AppState {
             let sqlite = try SQLiteStore(path: dbPath)
             self.store = sqlite
             self.wireNativeProtocolCallbacks(store: sqlite)
+            self.callCoordinator.onEndOrDeclineCall = { [weak self] session in
+                await self?.nativeProtocols.endOrDeclineCall(session: session)
+            }
             self.syncCoordinator = SyncCoordinator(
                 store: sqlite,
                 registry: registry,
@@ -1062,6 +1065,61 @@ public final class AppState {
                 self.scheduleDebouncedReload()
             }
         }
+
+        nativeProtocols.onIncomingCall = { [weak self] accountID, providerID, chatRemoteID, peerName, callID, isVideo in
+            guard let self else { return }
+            let matchedConv = self.conversations.first(where: {
+                $0.accountID == accountID && $0.remoteID == chatRemoteID
+            })
+            let mediaKind: CallMediaKind = isVideo ? .video : .audio
+            let session = CallSession(
+                accountID: accountID,
+                providerID: providerID,
+                conversationID: matchedConv?.id ?? UUID(),
+                peerName: matchedConv?.title ?? peerName,
+                mediaKind: mediaKind,
+                state: .ringing,
+                remoteCallID: callID,
+                peerRemoteID: chatRemoteID,
+                isIncoming: true
+            )
+            self.callCoordinator.presentIncomingCall(session)
+
+            if let acc = self.account(for: accountID) {
+                let notifyConv = matchedConv ?? Conversation(
+                    accountID: accountID,
+                    providerID: providerID,
+                    remoteID: chatRemoteID,
+                    title: peerName
+                )
+                let callNote = Message(
+                    conversationID: notifyConv.id,
+                    accountID: accountID,
+                    providerID: providerID,
+                    remoteID: "call-notify-\(callID)",
+                    senderID: chatRemoteID,
+                    senderName: peerName,
+                    body: isVideo ? "Incoming video call" : "Incoming voice call",
+                    isOutgoing: false
+                )
+                let provName = self.registry.descriptor(for: providerID)?.displayName ?? providerID.rawValue
+                Task {
+                    _ = await self.notificationCoordinator.notifyIfAllowed(
+                        account: acc,
+                        conversation: notifyConv,
+                        message: callNote,
+                        providerName: provName
+                    )
+                }
+            }
+        }
+
+        nativeProtocols.onCallEnded = { [weak self] _, callID, _ in
+            guard let self,
+                  let current = self.callCoordinator.activeSession,
+                  current.remoteCallID == callID else { return }
+            self.callCoordinator.endCall(notifyRemote: false)
+        }
     }
 
     public func syncWebAccounts() {
@@ -1169,12 +1227,17 @@ public final class AppState {
         let provider = registry.provider(for: acc.providerID)
         let creds = keychain.load(for: acc.id)
         do {
+            var remoteCallID: String?
+            if !acc.isDemo, let desc = registry.descriptor(for: acc.providerID), desc.authStrategy == .qrOrPhone {
+                remoteCallID = try await nativeProtocols.startCall(account: acc, conversation: conv, mediaKind: mediaKind)
+            }
             try await callCoordinator.startCall(
                 account: acc,
                 conversation: conv,
                 mediaKind: mediaKind,
                 provider: provider,
-                credentials: creds
+                credentials: creds,
+                remoteCallID: remoteCallID
             )
         } catch {
             lastSyncBanner = error.localizedDescription

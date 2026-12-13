@@ -33,6 +33,9 @@ public struct CallSession: Identifiable, Hashable, Codable, Sendable {
     public var state: CallState
     public let startedAt: Date
     public let externalLaunchURL: URL?
+    public var remoteCallID: String?
+    public var peerRemoteID: String?
+    public var isIncoming: Bool
 
     public init(
         id: UUID = UUID(),
@@ -43,7 +46,10 @@ public struct CallSession: Identifiable, Hashable, Codable, Sendable {
         mediaKind: CallMediaKind,
         state: CallState = .dialing,
         startedAt: Date = Date(),
-        externalLaunchURL: URL? = nil
+        externalLaunchURL: URL? = nil,
+        remoteCallID: String? = nil,
+        peerRemoteID: String? = nil,
+        isIncoming: Bool = false
     ) {
         self.id = id
         self.accountID = accountID
@@ -54,5 +60,8 @@ public struct CallSession: Identifiable, Hashable, Codable, Sendable {
         self.state = state
         self.startedAt = startedAt
         self.externalLaunchURL = externalLaunchURL
+        self.remoteCallID = remoteCallID
+        self.peerRemoteID = peerRemoteID
+        self.isIncoming = isIncoming
     }
 }
