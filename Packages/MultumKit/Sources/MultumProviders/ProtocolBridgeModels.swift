@@ -12,6 +12,7 @@ public struct NativeConversationUpdate: Sendable {
     public let unreadCount: Int
     public let lastMessageTimestamp: Date
     public let lastMessagePreview: String
+    public let isArchived: Bool?
 }
 
 public struct NativeMessageAttachmentPayload: Decodable, Sendable {
@@ -133,6 +134,7 @@ struct NativeConversationPayload: Decodable {
     let unreadCount: Int
     let lastMessageTimestamp: Int64
     let lastMessagePreview: String
+    let isArchived: Bool?
 }
 
 public enum NativeProtocolMapper {
@@ -167,7 +169,8 @@ enum NativePayloadDecoder {
                 isGroup: dto.isGroup,
                 unreadCount: dto.unreadCount,
                 lastMessageTimestamp: ts,
-                lastMessagePreview: dto.lastMessagePreview
+                lastMessagePreview: dto.lastMessagePreview,
+                isArchived: dto.isArchived
             )
         } catch {
             protocolBridgeLogger.error("Failed to decode native conversation JSON: \(error.localizedDescription, privacy: .public)")
@@ -193,6 +196,17 @@ enum NativePayloadDecoder {
         } catch {
             protocolBridgeLogger.error("Failed to decode native reaction JSON: \(error.localizedDescription, privacy: .public)")
             return nil
+        }
+    }
+
+    static func decodeReactions(json: String) -> [NativeReactionPayload] {
+        guard let data = json.data(using: .utf8) else { return [] }
+        do {
+            return try JSONDecoder().decode([NativeReactionPayload].self, from: data)
+                .filter { !$0.emoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        } catch {
+            protocolBridgeLogger.error("Failed to decode native reactions JSON: \(error.localizedDescription, privacy: .public)")
+            return []
         }
     }
 

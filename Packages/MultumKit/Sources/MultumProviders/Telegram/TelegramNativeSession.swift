@@ -10,6 +10,8 @@ public struct TelegramNativeCallbacks: Sendable {
     public var onConversation: @Sendable (NativeConversationUpdate) -> Void
     public var onMessages: @Sendable (UUID, [NativeMessagePayload]) -> Void
     public var onOutboxRead: @Sendable (UUID, String, Int) -> Void
+    public var onMessageReactions: @Sendable (UUID, String, String, [NativeReactionPayload]) -> Void
+    public var onArchiveState: @Sendable (UUID, String, Bool) -> Void
 
     public init(
         onQRCode: @escaping @Sendable (UUID, String) -> Void = { _, _ in },
@@ -18,7 +20,9 @@ public struct TelegramNativeCallbacks: Sendable {
         onDisconnected: @escaping @Sendable (UUID, String) -> Void = { _, _ in },
         onConversation: @escaping @Sendable (NativeConversationUpdate) -> Void = { _ in },
         onMessages: @escaping @Sendable (UUID, [NativeMessagePayload]) -> Void = { _, _ in },
-        onOutboxRead: @escaping @Sendable (UUID, String, Int) -> Void = { _, _, _ in }
+        onOutboxRead: @escaping @Sendable (UUID, String, Int) -> Void = { _, _, _ in },
+        onMessageReactions: @escaping @Sendable (UUID, String, String, [NativeReactionPayload]) -> Void = { _, _, _, _ in },
+        onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in }
     ) {
         self.onQRCode = onQRCode
         self.onNeedPassword = onNeedPassword
@@ -27,6 +31,8 @@ public struct TelegramNativeCallbacks: Sendable {
         self.onConversation = onConversation
         self.onMessages = onMessages
         self.onOutboxRead = onOutboxRead
+        self.onMessageReactions = onMessageReactions
+        self.onArchiveState = onArchiveState
     }
 }
 
@@ -75,6 +81,19 @@ private final class TelegramBridgeDelegate: NSObject, TelegrambridgeTelegramEven
     func onOutboxRead(_ accountID: String?, chatRemoteID: String?, maxMessageID: Int) {
         guard let chatRemoteID, !chatRemoteID.isEmpty, maxMessageID > 0 else { return }
         callbacks.onOutboxRead(self.accountID, chatRemoteID, maxMessageID)
+    }
+
+    func onMessageReactionsJSON(_ accountID: String?, chatRemoteID: String?, messageRemoteID: String?, jsonPayload: String?) {
+        guard let chatRemoteID, !chatRemoteID.isEmpty,
+              let messageRemoteID, !messageRemoteID.isEmpty,
+              let jsonPayload else { return }
+        let reactions = NativePayloadDecoder.decodeReactions(json: jsonPayload)
+        callbacks.onMessageReactions(self.accountID, chatRemoteID, messageRemoteID, reactions)
+    }
+
+    func onArchiveState(_ accountID: String?, chatRemoteID: String?, archived: Bool) {
+        guard let chatRemoteID, !chatRemoteID.isEmpty else { return }
+        callbacks.onArchiveState(self.accountID, chatRemoteID, archived)
     }
 }
 
@@ -143,6 +162,20 @@ public final class TelegramNativeSession: @unchecked Sendable {
         var sentID = 0
         try client.sendTextMessage(chatRemoteID, body: body, replyToMessageID: replyToMessageID, ret0_: &sentID)
         return sentID
+    }
+
+    public func sendReaction(chatRemoteID: String, messageRemoteID: String, emoji: String) throws {
+        let trimmedID = messageRemoteID.hasPrefix("tg-")
+            ? String(messageRemoteID.dropFirst(3))
+            : messageRemoteID
+        guard let msgInt = Int(trimmedID), msgInt > 0 else {
+            throw ProviderError.networkFailure("Invalid Telegram message ID for reaction.")
+        }
+        try client.sendReaction(chatRemoteID, messageID: msgInt, emoji: emoji)
+    }
+
+    public func setArchived(chatRemoteID: String, archived: Bool) throws {
+        try client.setArchived(chatRemoteID, archived: archived)
     }
 
     public func downloadMedia(messageRemoteID: String, filename: String, remotePayload: String) throws -> String {

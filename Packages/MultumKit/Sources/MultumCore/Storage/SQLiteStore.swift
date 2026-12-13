@@ -95,6 +95,7 @@ public actor SQLiteStore {
             last_message_at REAL NOT NULL,
             last_message_preview TEXT NOT NULL,
             is_pinned INTEGER NOT NULL DEFAULT 0,
+            is_archived INTEGER NOT NULL DEFAULT 0,
             UNIQUE(account_id, remote_id)
         );
 
@@ -163,6 +164,20 @@ public actor SQLiteStore {
         }
         if !columns.contains("delivery_status") {
             try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'sent';")
+        }
+
+        var convStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(conversations);", -1, &convStmt, nil) == SQLITE_OK {
+            defer { sqlite3_finalize(convStmt) }
+            var convCols: Set<String> = []
+            while sqlite3_step(convStmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(convStmt, 1) {
+                    convCols.insert(String(cString: cStr))
+                }
+            }
+            if !convCols.contains("is_archived") {
+                try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0;")
+            }
         }
     }
 
@@ -291,8 +306,8 @@ public actor SQLiteStore {
 
     public func upsertConversation(_ conv: Conversation) throws {
         let sql = """
-        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             title = CASE WHEN excluded.title != '' AND excluded.title != excluded.remote_id THEN excluded.title ELSE conversations.title END,
             subtitle = COALESCE(excluded.subtitle, conversations.subtitle),
@@ -330,6 +345,7 @@ public actor SQLiteStore {
         sqlite3_bind_double(stmt, 11, conv.lastMessageAt.timeIntervalSince1970)
         sqlite3_bind_text(stmt, 12, conv.lastMessagePreview, -1, SQLITE_TRANSIENT)
         sqlite3_bind_int(stmt, 13, conv.isPinned ? 1 : 0)
+        sqlite3_bind_int(stmt, 14, conv.isArchived ? 1 : 0)
 
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -352,7 +368,7 @@ public actor SQLiteStore {
         if providerID != nil { clauses.append("provider_id = ?") }
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let sql = """
-        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned
+        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived
         FROM conversations \(whereSQL)
         ORDER BY is_pinned DESC, last_message_at DESC;
         """
@@ -395,10 +411,34 @@ public actor SQLiteStore {
                 unreadCount: Int(sqlite3_column_int(stmt, 9)),
                 lastMessageAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 10)),
                 lastMessagePreview: colText(stmt, 11) ?? "",
-                isPinned: sqlite3_column_int(stmt, 12) != 0
+                isPinned: sqlite3_column_int(stmt, 12) != 0,
+                isArchived: sqlite3_column_int(stmt, 13) != 0
             ))
         }
         return results
+    }
+
+    public func setConversationArchived(conversationID: UUID, archived: Bool) throws {
+        let sql = "UPDATE conversations SET is_archived = ? WHERE id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, archived ? 1 : 0)
+        sqlite3_bind_text(stmt, 2, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    public func setConversationArchived(accountID: UUID, remoteID: String, archived: Bool) throws {
+        let sql = "UPDATE conversations SET is_archived = ? WHERE account_id = ? AND remote_id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, archived ? 1 : 0)
+        sqlite3_bind_text(stmt, 2, accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 3, remoteID, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
     }
 
     public func markConversationRead(conversationID: UUID) throws {
@@ -546,6 +586,34 @@ public actor SQLiteStore {
         }
 
         let updatedJSON = String(data: (try? JSONEncoder().encode(reactions)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+        let updateSQL = "UPDATE messages SET reactions_json = ? WHERE id = ?;"
+        let updStmt = try prepare(updateSQL)
+        defer { sqlite3_finalize(updStmt) }
+        sqlite3_bind_text(updStmt, 1, updatedJSON, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(updStmt, 2, msgID, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(updStmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+        return convID
+    }
+
+    /// Replaces the full reaction snapshot on a persisted message (used by Telegram reaction updates) and returns its conversationID.
+    @discardableResult
+    public func replaceReactions(accountID: UUID, targetMessageRemoteID: String, reactions: [MessageReaction]) throws -> UUID? {
+        let selectSQL = "SELECT id, conversation_id FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;"
+        let selStmt = try prepare(selectSQL)
+        defer { sqlite3_finalize(selStmt) }
+        sqlite3_bind_text(selStmt, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(selStmt, 2, targetMessageRemoteID, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(selStmt) == SQLITE_ROW,
+              let msgID = colText(selStmt, 0),
+              let convStr = colText(selStmt, 1),
+              let convID = UUID(uuidString: convStr) else {
+            return nil
+        }
+
+        let cleaned = reactions.filter { !$0.emoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let updatedJSON = String(data: (try? JSONEncoder().encode(cleaned)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
         let updateSQL = "UPDATE messages SET reactions_json = ? WHERE id = ?;"
         let updStmt = try prepare(updateSQL)
         defer { sqlite3_finalize(updStmt) }

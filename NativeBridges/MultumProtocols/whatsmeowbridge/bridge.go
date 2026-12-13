@@ -43,6 +43,7 @@ type EventHandler interface {
 	OnReactionJSON(accountID string, jsonPayload string)
 	OnMessageDeleted(accountID string, chatRemoteID string, messageRemoteID string)
 	OnReceiptJSON(accountID string, jsonPayload string)
+	OnArchiveState(accountID string, chatRemoteID string, archived bool)
 }
 
 type receiptDTO struct {
@@ -68,6 +69,7 @@ type conversationDTO struct {
 	UnreadCount          int    `json:"unreadCount"`
 	LastMessageTimestamp int64  `json:"lastMessageTimestamp"`
 	LastMessagePreview   string `json:"lastMessagePreview"`
+	IsArchived           *bool  `json:"isArchived,omitempty"`
 }
 
 type attachmentDTO struct {
@@ -421,6 +423,20 @@ func (w *WhatsMeowClient) RevokeMessage(chatRemoteID, targetMessageID, targetSen
 	return err
 }
 
+// SetArchived archives or unarchives a WhatsApp chat via App State sync.
+func (w *WhatsMeowClient) SetArchived(chatRemoteID string, archived bool) error {
+	if w.client == nil || w.client.Store.ID == nil {
+		return errors.New("WhatsApp client is not connected")
+	}
+	chatJID, err := types.ParseJID(chatRemoteID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return w.client.SendAppState(ctx, appstate.BuildArchive(chatJID, archived, time.Time{}, nil))
+}
+
 func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 	switch evt := rawEvt.(type) {
 	case *events.PairSuccess:
@@ -458,6 +474,11 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 	case *events.DeleteForMe:
 		if evt != nil && evt.MessageID != "" {
 			w.handler.OnMessageDeleted(w.accountID, evt.ChatJID.String(), evt.MessageID)
+		}
+
+	case *events.Archive:
+		if evt != nil && evt.Action != nil {
+			w.handler.OnArchiveState(w.accountID, evt.JID.String(), evt.Action.GetArchived())
 		}
 	}
 }
@@ -747,6 +768,7 @@ func (w *WhatsMeowClient) processHistoryConversation(conv *waHistorySync.Convers
 		return
 	}
 
+	archived := conv.GetArchived()
 	convDTO := conversationDTO{
 		RemoteID:             chatJID.String(),
 		Title:                title,
@@ -754,6 +776,7 @@ func (w *WhatsMeowClient) processHistoryConversation(conv *waHistorySync.Convers
 		UnreadCount:          int(conv.GetUnreadCount()),
 		LastMessageTimestamp: latestTS,
 		LastMessagePreview:   latestPreview,
+		IsArchived:           &archived,
 	}
 	w.emitConversation(convDTO)
 	if len(batch) > 0 {

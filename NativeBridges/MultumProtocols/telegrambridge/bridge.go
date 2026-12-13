@@ -31,6 +31,8 @@ type TelegramEventHandler interface {
 	OnConversationJSON(accountID string, jsonPayload string)
 	OnMessagesJSON(accountID string, jsonPayload string)
 	OnOutboxRead(accountID string, chatRemoteID string, maxMessageID int)
+	OnMessageReactionsJSON(accountID string, chatRemoteID string, messageRemoteID string, jsonPayload string)
+	OnArchiveState(accountID string, chatRemoteID string, archived bool)
 }
 
 type conversationDTO struct {
@@ -40,6 +42,7 @@ type conversationDTO struct {
 	UnreadCount          int    `json:"unreadCount"`
 	LastMessageTimestamp int64  `json:"lastMessageTimestamp"`
 	LastMessagePreview   string `json:"lastMessagePreview"`
+	IsArchived           *bool  `json:"isArchived,omitempty"`
 }
 
 type attachmentDTO struct {
@@ -56,6 +59,16 @@ type tgMediaDescriptor struct {
 	MsgID        int    `json:"msgID"`
 }
 
+type reactionDTO struct {
+	ConversationRemoteID  string `json:"conversationRemoteID"`
+	TargetMessageRemoteID string `json:"targetMessageRemoteID"`
+	Emoji                 string `json:"emoji"`
+	SenderID              string `json:"senderID"`
+	SenderName            string `json:"senderName"`
+	IsFromMe              bool   `json:"isFromMe"`
+	Timestamp             int64  `json:"timestamp"`
+}
+
 type messageDTO struct {
 	RemoteID             string          `json:"remoteID"`
 	ConversationRemoteID string          `json:"conversationRemoteID"`
@@ -67,6 +80,7 @@ type messageDTO struct {
 	DeliveryStatus       string          `json:"deliveryStatus"`
 	ReplyToMessageID     string          `json:"replyToMessageID"`
 	Attachments          []attachmentDTO `json:"attachments"`
+	Reactions            []reactionDTO   `json:"reactions"`
 }
 
 // TelegramClient wraps a single isolated native MTProto account session via gotd/td.
@@ -160,6 +174,32 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 			}
 			t.mu.Unlock()
 			t.handler.OnOutboxRead(t.accountID, remoteID, maxID)
+		}
+		return nil
+	})
+	dispatcher.OnMessageReactions(func(ctx context.Context, e tg.Entities, update *tg.UpdateMessageReactions) error {
+		t.cacheEntities(e)
+		chatRemoteID := peerRemoteID(update.GetPeer())
+		if chatRemoteID == "" || update.GetMsgID() <= 0 {
+			return nil
+		}
+		msgRemoteID := fmt.Sprintf("tg-%d", update.GetMsgID())
+		reactions := t.extractReactions(chatRemoteID, msgRemoteID, update.GetReactions(), e)
+		raw, err := json.Marshal(reactions)
+		if err != nil {
+			return nil
+		}
+		t.handler.OnMessageReactionsJSON(t.accountID, chatRemoteID, msgRemoteID, string(raw))
+		return nil
+	})
+	dispatcher.OnFolderPeers(func(ctx context.Context, e tg.Entities, update *tg.UpdateFolderPeers) error {
+		t.cacheEntities(e)
+		for _, fp := range update.GetFolderPeers() {
+			remoteID := peerRemoteID(fp.GetPeer())
+			if remoteID == "" {
+				continue
+			}
+			t.handler.OnArchiveState(t.accountID, remoteID, fp.GetFolderID() == 1)
 		}
 		return nil
 	})
@@ -401,6 +441,74 @@ func (t *TelegramClient) SendTextMessage(chatRemoteID, body string, replyToMessa
 	return extractSentMessageID(updates), nil
 }
 
+// SendReaction adds or removes (when emoji is empty) a reaction on a Telegram message.
+func (t *TelegramClient) SendReaction(chatRemoteID string, messageID int, emoji string) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	if messageID <= 0 {
+		return errors.New("invalid Telegram message ID")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	var rxns []tg.ReactionClass
+	trimmed := strings.TrimSpace(emoji)
+	if trimmed != "" {
+		rxns = []tg.ReactionClass{&tg.ReactionEmoji{Emoticon: trimmed}}
+	}
+
+	req := &tg.MessagesSendReactionRequest{
+		Peer:        peer,
+		MsgID:       messageID,
+		Reaction:    rxns,
+		AddToRecent: len(rxns) > 0,
+	}
+	_, err := t.client.API().MessagesSendReaction(ctx, req)
+	return err
+}
+
+// SetArchived moves a Telegram dialog between Main (folder 0) and Archived (folder 1).
+func (t *TelegramClient) SetArchived(chatRemoteID string, archived bool) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	folderID := 0
+	if archived {
+		folderID = 1
+	}
+	_, err := t.client.API().FoldersEditPeerFolders(ctx, []tg.InputFolderPeer{
+		{
+			Peer:     peer,
+			FolderID: folderID,
+		},
+	})
+	return err
+}
+
 // DownloadMedia downloads a Telegram attachment on demand using its chat and message descriptor.
 func (t *TelegramClient) DownloadMedia(msgID, filename, remotePayloadJSON string) (string, error) {
 	if t.mediaDir == "" {
@@ -527,10 +635,20 @@ func (t *TelegramClient) waitForPassword(ctx context.Context) (string, error) {
 }
 
 func (t *TelegramClient) syncDialogsInternal(ctx context.Context, limit int) error {
-	res, err := t.client.API().MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
+	if err := t.syncDialogsFolder(ctx, 0, limit); err != nil {
+		return err
+	}
+	_ = t.syncDialogsFolder(ctx, 1, limit)
+	return nil
+}
+
+func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, limit int) error {
+	req := &tg.MessagesGetDialogsRequest{
 		OffsetPeer: &tg.InputPeerEmpty{},
 		Limit:      limit,
-	})
+	}
+	req.SetFolderID(folderID)
+	res, err := t.client.API().MessagesGetDialogs(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -553,6 +671,7 @@ func (t *TelegramClient) syncDialogsInternal(ctx context.Context, limit int) err
 		}
 	}
 
+	isArchived := folderID == 1
 	for _, dlgClass := range mod.GetDialogs() {
 		dlg, isDlg := dlgClass.(*tg.Dialog)
 		if !isDlg {
@@ -581,6 +700,7 @@ func (t *TelegramClient) syncDialogsInternal(ctx context.Context, limit int) err
 			preview = previewFromTGMessage(topMsg)
 		}
 
+		archivedFlag := isArchived
 		t.emitConversation(conversationDTO{
 			RemoteID:             remoteID,
 			Title:                title,
@@ -588,6 +708,7 @@ func (t *TelegramClient) syncDialogsInternal(ctx context.Context, limit int) err
 			UnreadCount:          dlg.GetUnreadCount(),
 			LastMessageTimestamp: lastTS,
 			LastMessagePreview:   preview,
+			IsArchived:           &archivedFlag,
 		})
 	}
 	return nil
@@ -778,8 +899,14 @@ func (t *TelegramClient) convertMessage(
 		}
 	}
 
+	msgRemoteID := fmt.Sprintf("tg-%d", msg.ID)
+	reactions := make([]reactionDTO, 0)
+	if rxns, hasRxns := msg.GetReactions(); hasRxns {
+		reactions = t.extractReactions(conversationRemoteID, msgRemoteID, rxns, entities)
+	}
+
 	return messageDTO{
-		RemoteID:             fmt.Sprintf("tg-%d", msg.ID),
+		RemoteID:             msgRemoteID,
 		ConversationRemoteID: conversationRemoteID,
 		SenderID:             senderID,
 		SenderName:           senderName,
@@ -789,7 +916,124 @@ func (t *TelegramClient) convertMessage(
 		DeliveryStatus:       deliveryStatus,
 		ReplyToMessageID:     replyToID,
 		Attachments:          attachments,
+		Reactions:            reactions,
 	}, true
+}
+
+func reactionEmojiString(r tg.ReactionClass) string {
+	switch rx := r.(type) {
+	case *tg.ReactionEmoji:
+		return strings.TrimSpace(rx.Emoticon)
+	case *tg.ReactionCustomEmoji:
+		return "✨"
+	case *tg.ReactionPaid:
+		return "⭐️"
+	default:
+		return ""
+	}
+}
+
+func (t *TelegramClient) extractReactions(
+	conversationRemoteID string,
+	msgRemoteID string,
+	rxns tg.MessageReactions,
+	entities tg.Entities,
+) []reactionDTO {
+	out := make([]reactionDTO, 0)
+
+	t.mu.RLock()
+	selfID := t.selfID
+	t.mu.RUnlock()
+
+	recentByEmoji := make(map[string][]tg.MessagePeerReaction)
+	if recents, ok := rxns.GetRecentReactions(); ok {
+		for _, pr := range recents {
+			emoji := reactionEmojiString(pr.GetReaction())
+			if emoji == "" {
+				continue
+			}
+			recentByEmoji[emoji] = append(recentByEmoji[emoji], pr)
+		}
+	}
+
+	for _, rc := range rxns.GetResults() {
+		emoji := reactionEmojiString(rc.GetReaction())
+		count := rc.GetCount()
+		if emoji == "" || count <= 0 {
+			continue
+		}
+		if count > 99 {
+			count = 99
+		}
+
+		_, chosen := rc.GetChosenOrder()
+		usedSelf := false
+		emitted := 0
+
+		for _, pr := range recentByEmoji[emoji] {
+			if emitted >= count {
+				break
+			}
+			senderID := peerRemoteID(pr.GetPeerID())
+			senderName := ""
+			isMine := pr.GetMy()
+			if !isMine && selfID != 0 {
+				if pu, isUser := pr.GetPeerID().(*tg.PeerUser); isUser && pu.UserID == selfID {
+					isMine = true
+				}
+			}
+			if isMine {
+				usedSelf = true
+				senderName = "You"
+				if senderID == "" {
+					senderID = "me"
+				}
+			} else if pr.GetPeerID() != nil {
+				senderName = t.resolvePeerTitle(pr.GetPeerID(), entities)
+			}
+			if senderID == "" {
+				senderID = fmt.Sprintf("tg-react-%s-%d", emoji, emitted)
+			}
+			ts := int64(pr.GetDate())
+			if ts <= 0 {
+				ts = time.Now().Unix()
+			}
+			out = append(out, reactionDTO{
+				ConversationRemoteID:  conversationRemoteID,
+				TargetMessageRemoteID: msgRemoteID,
+				Emoji:                 emoji,
+				SenderID:              senderID,
+				SenderName:            senderName,
+				IsFromMe:              isMine,
+				Timestamp:             ts,
+			})
+			emitted++
+		}
+
+		for emitted < count {
+			isMine := false
+			senderID := fmt.Sprintf("tg-reactor-%s-%s-%d", msgRemoteID, emoji, emitted)
+			senderName := "Telegram user"
+			if chosen && !usedSelf {
+				isMine = true
+				usedSelf = true
+				senderID = "me"
+				senderName = "You"
+			}
+			out = append(out, reactionDTO{
+				ConversationRemoteID:  conversationRemoteID,
+				TargetMessageRemoteID: msgRemoteID,
+				Emoji:                 emoji,
+				SenderID:              senderID,
+				SenderName:            senderName,
+				IsFromMe:              isMine,
+				Timestamp:             time.Now().Unix(),
+			})
+			emitted++
+		}
+	}
+
+	return out
 }
 
 func (t *TelegramClient) extractAttachments(ctx context.Context, conversationRemoteID string, msgID int, media tg.MessageMediaClass, downloadMedia bool) []attachmentDTO {

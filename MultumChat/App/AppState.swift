@@ -192,6 +192,18 @@ public final class AppState {
         }
     }
 
+    public var activeConversations: [Conversation] {
+        filteredConversations.filter { !$0.isArchived }
+    }
+
+    public var archivedConversations: [Conversation] {
+        filteredConversations.filter(\.isArchived)
+    }
+
+    public var archivedUnreadCount: Int {
+        archivedConversations.reduce(0) { $0 + $1.unreadCount }
+    }
+
     public var selectedConversation: Conversation? {
         guard let id = selectedConversationID else { return nil }
         return conversations.first { $0.id == id }
@@ -658,9 +670,17 @@ public final class AppState {
             participantNames: [update.title],
             unreadCount: update.unreadCount,
             lastMessageAt: update.lastMessageTimestamp,
-            lastMessagePreview: update.lastMessagePreview
+            lastMessagePreview: update.lastMessagePreview,
+            isArchived: update.isArchived ?? false
         )
         try? await store.upsertConversation(conv)
+        if let explicitArchived = update.isArchived {
+            try? await store.setConversationArchived(
+                accountID: update.accountID,
+                remoteID: update.remoteID,
+                archived: explicitArchived
+            )
+        }
         self.scheduleDebouncedReload()
     }
 
@@ -809,6 +829,21 @@ public final class AppState {
             }
         }
 
+        nativeProtocols.onMessageReactionsReplaced = { [weak self] accountID, _, messageRemoteID, payloads in
+            guard let self else { return }
+            let reactions = payloads.map { $0.toMessageReaction() }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                if let convID = try? await store.replaceReactions(
+                    accountID: accountID,
+                    targetMessageRemoteID: messageRemoteID,
+                    reactions: reactions
+                ), convID == self.selectedConversationID {
+                    self.messages = (try? await store.fetchMessages(conversationID: convID, limit: 500)) ?? self.messages
+                }
+            }
+        }
+
         nativeProtocols.onMessageDeleted = { [weak self] accountID, _, messageRemoteID in
             guard let self else { return }
             self.enqueueNativePersistence { [weak self] in
@@ -848,6 +883,19 @@ public final class AppState {
                 ), convID == self.selectedConversationID {
                     self.messages = (try? await store.fetchMessages(conversationID: convID, limit: 500)) ?? self.messages
                 }
+            }
+        }
+
+        nativeProtocols.onArchiveStateChanged = { [weak self] accountID, chatRemoteID, archived in
+            guard let self else { return }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                try? await store.setConversationArchived(
+                    accountID: accountID,
+                    remoteID: chatRemoteID,
+                    archived: archived
+                )
+                self.scheduleDebouncedReload()
             }
         }
     }
@@ -1048,7 +1096,7 @@ public final class AppState {
                 messages[idx] = messages[idx].updatingReactions(updated)
             }
 
-            if !acc.isDemo, acc.providerID == .whatsapp {
+            if !acc.isDemo, acc.providerID == .whatsapp || acc.providerID == .telegram {
                 try await nativeProtocols.sendReaction(
                     account: acc,
                     conversation: conv,
@@ -1058,6 +1106,29 @@ public final class AppState {
             }
         } catch {
             lastSyncBanner = "Reaction failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func setConversationArchived(_ conversation: Conversation, archived: Bool) async {
+        guard let store else { return }
+        if let idx = conversations.firstIndex(where: { $0.id == conversation.id }) {
+            conversations[idx].isArchived = archived
+        }
+        try? await store.setConversationArchived(conversationID: conversation.id, archived: archived)
+
+        if let acc = account(for: conversation.accountID),
+           !acc.isDemo,
+           let desc = registry.descriptor(for: acc.providerID),
+           desc.authStrategy == .qrOrPhone {
+            do {
+                try await nativeProtocols.setConversationArchived(
+                    account: acc,
+                    conversation: conversation,
+                    archived: archived
+                )
+            } catch {
+                lastSyncBanner = "Archive sync failed: \(error.localizedDescription)"
+            }
         }
     }
 

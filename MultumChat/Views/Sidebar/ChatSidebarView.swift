@@ -3,6 +3,7 @@ import MultumCore
 
 struct ChatSidebarView: View {
     @Environment(AppState.self) private var appState
+    @State private var showingArchivedChats = false
 
     var body: some View {
         @Bindable var state = appState
@@ -68,6 +69,34 @@ struct ChatSidebarView: View {
                 Divider()
             }
 
+            if showingArchivedChats {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showingArchivedChats = false
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                            Text("Chats")
+                        }
+                        .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .hoverTooltip("Back to all active chats")
+
+                    Spacer()
+
+                    Label("Archived (\(appState.archivedConversations.count))", systemImage: "archivebox.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.bar)
+                Divider()
+            }
+
             List(selection: Binding(
                 get: { appState.selectedConversationID },
                 set: { newID in
@@ -82,18 +111,45 @@ struct ChatSidebarView: View {
                     .listRowBackground(Color.accentColor.opacity(0.08))
                 }
 
-                ForEach(appState.filteredConversations) { conv in
-                    ChatRowView(
-                        conversation: conv,
-                        descriptor: appState.registry.descriptor(for: conv.providerID),
-                        accountLabel: appState.hasMultipleAccounts(for: conv.providerID)
-                            ? appState.account(for: conv.accountID)?.displayName
-                            : nil
-                    )
-                    .tag(conv.id)
+                if showingArchivedChats {
+                    if appState.archivedConversations.isEmpty {
+                        Text("No archived chats")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 12)
+                    } else {
+                        ForEach(appState.archivedConversations) { conv in
+                            chatRow(for: conv)
+                        }
+                    }
+                } else {
+                    if !appState.archivedConversations.isEmpty {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                showingArchivedChats = true
+                            }
+                        } label: {
+                            ArchivedFolderRowView(
+                                archivedCount: appState.archivedConversations.count,
+                                unreadCount: appState.archivedUnreadCount,
+                                previewTitles: appState.archivedConversations.prefix(3).map(\.title).joined(separator: ", ")
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .hoverTooltip("Open Archived chats (\(appState.archivedConversations.count))")
+                    }
+
+                    ForEach(appState.activeConversations) { conv in
+                        chatRow(for: conv)
+                    }
                 }
             }
             .listStyle(.sidebar)
+            .onChange(of: appState.archivedConversations.count) { _, newCount in
+                if newCount == 0 && showingArchivedChats && appState.searchText.isEmpty && appState.selectedProviderFilter == nil && !appState.showOnlyUnread {
+                    showingArchivedChats = false
+                }
+            }
 
             Divider()
 
@@ -132,6 +188,91 @@ struct ChatSidebarView: View {
         }
         .navigationTitle("Multum Chat")
         .searchable(text: $state.searchText, prompt: "Search chats & emails (FTS5)")
+    }
+
+    @ViewBuilder
+    private func chatRow(for conv: Conversation) -> some View {
+        ChatRowView(
+            conversation: conv,
+            descriptor: appState.registry.descriptor(for: conv.providerID),
+            accountLabel: appState.hasMultipleAccounts(for: conv.providerID)
+                ? appState.account(for: conv.accountID)?.displayName
+                : nil
+        )
+        .tag(conv.id)
+        .contextMenu {
+            Button {
+                Task { await appState.setConversationArchived(conv, archived: !conv.isArchived) }
+            } label: {
+                Label(
+                    conv.isArchived ? "Unarchive" : "Move to Archive",
+                    systemImage: conv.isArchived ? "tray.and.arrow.up" : "archivebox"
+                )
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button {
+                Task { await appState.setConversationArchived(conv, archived: !conv.isArchived) }
+            } label: {
+                Label(
+                    conv.isArchived ? "Unarchive" : "Archive",
+                    systemImage: conv.isArchived ? "tray.and.arrow.up" : "archivebox"
+                )
+            }
+            .tint(conv.isArchived ? .blue : .indigo)
+        }
+    }
+}
+
+private struct ArchivedFolderRowView: View {
+    let archivedCount: Int
+    let unreadCount: Int
+    let previewTitles: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Circle()
+                .fill(Color.secondary.opacity(0.16))
+                .frame(width: 40, height: 40)
+                .overlay {
+                    Image(systemName: "archivebox.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("Archived")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if unreadCount > 0 {
+                        Text("\(unreadCount)")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.accentColor))
+                    } else {
+                        Text("\(archivedCount)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+
+                if !previewTitles.isEmpty {
+                    Text(previewTitles)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 }
 

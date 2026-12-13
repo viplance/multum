@@ -14,6 +14,7 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
     public var lastMessageAt: Date
     public var lastMessagePreview: String
     public var isPinned: Bool
+    public var isArchived: Bool
 
     public init(
         id: UUID = UUID(),
@@ -28,7 +29,8 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         unreadCount: Int = 0,
         lastMessageAt: Date = Date(),
         lastMessagePreview: String = "",
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        isArchived: Bool = false
     ) {
         self.id = id
         self.accountID = accountID
@@ -43,5 +45,6 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         self.lastMessageAt = lastMessageAt
         self.lastMessagePreview = lastMessagePreview
         self.isPinned = isPinned
+        self.isArchived = isArchived
     }
 }

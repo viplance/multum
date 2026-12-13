@@ -157,6 +157,19 @@ struct ChatDetailView: View {
             }
 
             Button {
+                Task { await appState.setConversationArchived(conversation, archived: !conversation.isArchived) }
+            } label: {
+                Label(
+                    conversation.isArchived ? "Unarchive" : "Move to Archive",
+                    systemImage: conversation.isArchived ? "tray.and.arrow.up" : "archivebox"
+                )
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
+            .hoverTooltip(conversation.isArchived ? "Unarchive chat" : "Move to Archive")
+
+            Button {
                 Task { await appState.summarizeSelectedConversation() }
             } label: {
                 if appState.isSummarizing {

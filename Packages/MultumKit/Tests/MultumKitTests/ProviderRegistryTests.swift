@@ -348,4 +348,50 @@ struct ProviderRegistryTests {
         let convs = try await store.fetchConversations(accountID: accountID)
         #expect(convs.first?.lastMessagePreview == "Two")
     }
+
+    @Test("Persists conversation archive state across upserts and supports replaceReactions")
+    func archiveAndReplaceReactionsPersistence() async throws {
+        let accountID = UUID()
+        let convID = UUID()
+        let store = try SQLiteStore(path: ":memory:")
+        let acc = Account(id: accountID, providerID: .email, displayName: "Work Email", accountIdentifier: "me@example.com")
+        let conv = Conversation(id: convID, accountID: accountID, providerID: .email, remoteID: "sender@example.com", title: "Sender", lastMessagePreview: "Initial")
+        try await store.upsertAccount(acc)
+        try await store.upsertConversation(conv)
+
+        try await store.setConversationArchived(conversationID: convID, archived: true)
+        var fetched = try await store.fetchConversations(accountID: accountID)
+        #expect(fetched.first?.isArchived == true)
+
+        // Plain upsert (e.g. incoming live preview update) must preserve isArchived
+        let updated = Conversation(id: convID, accountID: accountID, providerID: .email, remoteID: "sender@example.com", title: "Sender", lastMessagePreview: "New email")
+        try await store.upsertConversation(updated)
+        fetched = try await store.fetchConversations(accountID: accountID)
+        #expect(fetched.first?.isArchived == true)
+        #expect(fetched.first?.lastMessagePreview == "New email")
+
+        // Unarchive by accountID + remoteID
+        try await store.setConversationArchived(accountID: accountID, remoteID: "sender@example.com", archived: false)
+        fetched = try await store.fetchConversations(accountID: accountID)
+        #expect(fetched.first?.isArchived == false)
+
+        // Verify decodeReactions & replaceReactions
+        let msg = Message(conversationID: convID, accountID: accountID, providerID: .email, remoteID: "tg-42", senderID: "s", senderName: "Sender", body: "Hi")
+        try await store.upsertMessages([msg])
+        let rxJSON = """
+        [
+          {"conversationRemoteID":"tg-peer:1","targetMessageRemoteID":"tg-42","emoji":"👍","senderID":"u1","senderName":"Alice","isFromMe":false,"timestamp":1765610000},
+          {"conversationRemoteID":"tg-peer:1","targetMessageRemoteID":"tg-42","emoji":"🔥","senderID":"me","senderName":"You","isFromMe":true,"timestamp":1765610005}
+        ]
+        """
+        let decoded = NativePayloadDecoder.decodeReactions(json: rxJSON).map { $0.toMessageReaction() }
+        try await store.replaceReactions(accountID: accountID, targetMessageRemoteID: "tg-42", reactions: decoded)
+        var msgs = try await store.fetchMessages(conversationID: convID)
+        #expect(msgs.first?.reactions.count == 2)
+
+        // Empty array replaces reactions cleanly
+        try await store.replaceReactions(accountID: accountID, targetMessageRemoteID: "tg-42", reactions: [])
+        msgs = try await store.fetchMessages(conversationID: convID)
+        #expect(msgs.first?.reactions.isEmpty == true)
+    }
 }

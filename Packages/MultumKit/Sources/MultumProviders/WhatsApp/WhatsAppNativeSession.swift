@@ -11,6 +11,7 @@ public struct WhatsAppNativeCallbacks: Sendable {
     public var onReaction: @Sendable (UUID, NativeReactionPayload) -> Void
     public var onMessageDeleted: @Sendable (UUID, String, String) -> Void
     public var onReceipt: @Sendable (UUID, NativeReceiptPayload) -> Void
+    public var onArchiveState: @Sendable (UUID, String, Bool) -> Void
 
     public init(
         onQRCode: @escaping @Sendable (UUID, String) -> Void = { _, _ in },
@@ -20,7 +21,8 @@ public struct WhatsAppNativeCallbacks: Sendable {
         onMessages: @escaping @Sendable (UUID, [NativeMessagePayload]) -> Void = { _, _ in },
         onReaction: @escaping @Sendable (UUID, NativeReactionPayload) -> Void = { _, _ in },
         onMessageDeleted: @escaping @Sendable (UUID, String, String) -> Void = { _, _, _ in },
-        onReceipt: @escaping @Sendable (UUID, NativeReceiptPayload) -> Void = { _, _ in }
+        onReceipt: @escaping @Sendable (UUID, NativeReceiptPayload) -> Void = { _, _ in },
+        onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in }
     ) {
         self.onQRCode = onQRCode
         self.onConnected = onConnected
@@ -30,6 +32,7 @@ public struct WhatsAppNativeCallbacks: Sendable {
         self.onReaction = onReaction
         self.onMessageDeleted = onMessageDeleted
         self.onReceipt = onReceipt
+        self.onArchiveState = onArchiveState
     }
 }
 
@@ -90,6 +93,11 @@ private final class WhatsAppBridgeDelegate: NSObject, WhatsmeowbridgeEventHandle
             return
         }
         callbacks.onReceipt(self.accountID, receipt)
+    }
+
+    func onArchiveState(_ accountID: String?, chatRemoteID: String?, archived: Bool) {
+        guard let chatRemoteID, !chatRemoteID.isEmpty else { return }
+        callbacks.onArchiveState(self.accountID, chatRemoteID, archived)
     }
 }
 
@@ -206,6 +214,10 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
             targetSenderID: targetSenderID,
             targetIsFromMe: targetIsFromMe
         )
+    }
+
+    public func setArchived(chatRemoteID: String, archived: Bool) throws {
+        try client.setArchived(chatRemoteID, archived: archived)
     }
 
     public static func convertMessages(

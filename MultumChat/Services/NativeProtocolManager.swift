@@ -19,9 +19,11 @@ public final class NativeProtocolManager {
     public var onConversationUpdate: (@MainActor (NativeConversationUpdate) -> Void)?
     public var onMessagesReceived: (@MainActor (UUID, ProviderID, [NativeMessagePayload]) -> Void)?
     public var onReactionReceived: (@MainActor (UUID, NativeReactionPayload) -> Void)?
+    public var onMessageReactionsReplaced: (@MainActor (UUID, String, String, [NativeReactionPayload]) -> Void)?
     public var onMessageDeleted: (@MainActor (UUID, String, String) -> Void)?
     public var onReceiptReceived: (@MainActor (UUID, NativeReceiptPayload) -> Void)?
     public var onOutboxRead: (@MainActor (UUID, String, Int) -> Void)?
+    public var onArchiveStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
     public var onAccountIdentifierDetected: (@MainActor (UUID, String) -> Void)?
     public var onSyncStatusChange: (@MainActor (UUID, Bool, String?) -> Void)?
 
@@ -308,6 +310,20 @@ public final class NativeProtocolManager {
                 )
             }.value
 
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let targetID = message.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.sendReaction(
+                    chatRemoteID: chatRemoteID,
+                    messageRemoteID: targetID,
+                    emoji: emoji
+                )
+            }.value
+
         default:
             throw ProviderError.networkFailure("Sending reactions is not supported yet for \(account.providerID.rawValue).")
         }
@@ -334,6 +350,35 @@ public final class NativeProtocolManager {
                     targetSenderID: targetSenderID,
                     targetIsFromMe: targetIsFromMe
                 )
+            }.value
+
+        default:
+            break
+        }
+    }
+
+    public func setConversationArchived(
+        account: Account,
+        conversation: Conversation,
+        archived: Bool
+    ) async throws {
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.setArchived(chatRemoteID: chatRemoteID, archived: archived)
+            }.value
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.setArchived(chatRemoteID: chatRemoteID, archived: archived)
             }.value
 
         default:
@@ -458,6 +503,11 @@ public final class NativeProtocolManager {
                 Task { @MainActor in
                     self?.onReceiptReceived?(id, receipt)
                 }
+            },
+            onArchiveState: { [weak self] id, chatRemoteID, archived in
+                Task { @MainActor in
+                    self?.onArchiveStateChanged?(id, chatRemoteID, archived)
+                }
             }
         )
 
@@ -551,6 +601,16 @@ public final class NativeProtocolManager {
             onOutboxRead: { [weak self] id, chatRemoteID, maxMessageID in
                 Task { @MainActor in
                     self?.onOutboxRead?(id, chatRemoteID, maxMessageID)
+                }
+            },
+            onMessageReactions: { [weak self] id, chatRemoteID, messageRemoteID, reactions in
+                Task { @MainActor in
+                    self?.onMessageReactionsReplaced?(id, chatRemoteID, messageRemoteID, reactions)
+                }
+            },
+            onArchiveState: { [weak self] id, chatRemoteID, archived in
+                Task { @MainActor in
+                    self?.onArchiveStateChanged?(id, chatRemoteID, archived)
                 }
             }
         )
