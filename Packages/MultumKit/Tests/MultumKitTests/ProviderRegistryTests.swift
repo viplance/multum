@@ -76,5 +76,276 @@ struct ProviderRegistryTests {
         for providerID in autoDetectedProviders {
             #expect(registry.descriptor(for: providerID)?.identifierRequired == false)
         }
+
+        #expect(registry.descriptor(for: .whatsapp)?.authStrategy == .qrOrPhone)
+        #expect(registry.descriptor(for: .whatsapp)?.webLoginURL == nil)
+        #expect(registry.descriptor(for: .telegram)?.authStrategy == .qrOrPhone)
+        #expect(registry.descriptor(for: .telegram)?.webLoginURL == nil)
+    }
+
+    @Test("Decodes native protocol message batches even when attachments is null")
+    func nativePayloadDecodingWithNullAttachments() {
+        let json = """
+        [
+          {
+            "remoteID": "m1",
+            "conversationRemoteID": "123@s.whatsapp.net",
+            "senderID": "123@s.whatsapp.net",
+            "senderName": "Alice",
+            "body": "Hello text only",
+            "timestamp": 1765610000,
+            "isOutgoing": false,
+            "replyToMessageID": "",
+            "attachments": null
+          },
+          {
+            "remoteID": "m2",
+            "conversationRemoteID": "123@s.whatsapp.net",
+            "senderID": "me",
+            "senderName": "You",
+            "body": "Empty array",
+            "timestamp": 1765610010,
+            "isOutgoing": true,
+            "replyToMessageID": "m1",
+            "attachments": []
+          },
+          {
+            "remoteID": "m3",
+            "conversationRemoteID": "123@s.whatsapp.net",
+            "senderID": "123@s.whatsapp.net",
+            "senderName": "Alice",
+            "body": "",
+            "timestamp": 1765610020,
+            "isOutgoing": false,
+            "replyToMessageID": "",
+            "attachments": [
+              {
+                "filename": "Contract.pdf",
+                "mimeType": "application/pdf",
+                "byteSize": 2048,
+                "localPath": "/tmp/Contract.pdf"
+              }
+            ]
+          }
+        ]
+        """
+
+        let decoded = NativePayloadDecoder.decodeMessages(json: json)
+        #expect(decoded.count == 3)
+        #expect(decoded[0].body == "Hello text only")
+        #expect(decoded[0].attachments.isEmpty)
+        #expect(decoded[1].replyToMessageID == "m1")
+        #expect(decoded[2].attachments.count == 1)
+        #expect(decoded[2].attachments[0].filename == "Contract.pdf")
+    }
+
+    @Test("Decodes legacy MessageAttachment JSON without thumbnailPath/remotePayload and persists updated localPath")
+    func attachmentPersistenceAndCompatibility() async throws {
+        let legacyJSON = """
+        [
+          {
+            "filename": "Dekont.pdf",
+            "mimeType": "application/pdf",
+            "byteSize": 52400
+          }
+        ]
+        """
+        let decodedLegacy = try JSONDecoder().decode([MessageAttachment].self, from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.count == 1)
+        #expect(decodedLegacy[0].filename == "Dekont.pdf")
+        #expect(decodedLegacy[0].localPath == nil)
+        #expect(decodedLegacy[0].thumbnailPath == nil)
+        #expect(decodedLegacy[0].remotePayload == nil)
+
+        let nativeJSON = """
+        [
+          {
+            "remoteID": "m-att",
+            "conversationRemoteID": "123@s.whatsapp.net",
+            "senderID": "123@s.whatsapp.net",
+            "senderName": "Bob",
+            "body": "",
+            "timestamp": 1765610050,
+            "isOutgoing": false,
+            "replyToMessageID": "",
+            "attachments": [
+              {
+                "filename": "Invoice.pdf",
+                "mimeType": "application/pdf",
+                "byteSize": 102400,
+                "localPath": "",
+                "thumbnailPath": "/tmp/thumb.jpg",
+                "remotePayload": "{\\"directPath\\":\\"/v/t62/abc\\"}"
+              }
+            ]
+          }
+        ]
+        """
+        let accountID = UUID()
+        let convID = UUID()
+        let payloads = NativePayloadDecoder.decodeMessages(json: nativeJSON)
+        let messages = NativeProtocolMapper.toMessages(payloads, accountID: accountID, conversationID: convID, providerID: .whatsapp)
+        #expect(messages.count == 1)
+        #expect(messages[0].attachments[0].localPath == nil)
+        #expect(messages[0].attachments[0].thumbnailPath == "/tmp/thumb.jpg")
+        #expect(messages[0].attachments[0].remotePayload?.contains("/v/t62/abc") == true)
+
+        let store = try SQLiteStore(path: ":memory:")
+        let acc = Account(id: accountID, providerID: .whatsapp, displayName: "WA", accountIdentifier: "+100")
+        let conv = Conversation(id: convID, accountID: accountID, providerID: .whatsapp, remoteID: "123@s.whatsapp.net", title: "Bob")
+        try await store.upsertAccount(acc)
+        try await store.upsertConversation(conv)
+        try await store.upsertMessages(messages)
+
+        let updatedAtt = messages[0].attachments[0].updatingLocalPath("/tmp/Invoice.pdf")
+        try await store.updateMessageAttachments(messageID: messages[0].id, attachments: [updatedAtt])
+
+        let fetched = try await store.fetchMessages(conversationID: convID)
+        #expect(fetched.count == 1)
+        #expect(fetched[0].attachments.first?.localPath == "/tmp/Invoice.pdf")
+        #expect(fetched[0].attachments.first?.thumbnailPath == "/tmp/thumb.jpg")
+        #expect(fetched[0].attachments.first?.remotePayload?.contains("/v/t62/abc") == true)
+    }
+
+    @Test("Decodes quoted reply context, reactions, and supports applyReaction + deleteMessage in SQLiteStore")
+    func quotedRepliesReactionsAndDeletion() async throws {
+        let json = """
+        [
+          {
+            "remoteID": "m-reply",
+            "conversationRemoteID": "123@s.whatsapp.net",
+            "senderID": "456@s.whatsapp.net",
+            "senderName": "Bob",
+            "body": "Looks good!",
+            "timestamp": 1765610100,
+            "isOutgoing": false,
+            "replyToMessageID": "m-orig",
+            "replyToSenderName": "Alice",
+            "replyToPreview": "Please review Contract.pdf",
+            "attachments": [],
+            "reactions": [
+              {
+                "conversationRemoteID": "123@s.whatsapp.net",
+                "targetMessageRemoteID": "m-reply",
+                "emoji": "👍",
+                "senderID": "789@s.whatsapp.net",
+                "senderName": "Alice",
+                "isFromMe": false,
+                "timestamp": 1765610110
+              }
+            ]
+          }
+        ]
+        """
+        let accountID = UUID()
+        let convID = UUID()
+        let payloads = NativePayloadDecoder.decodeMessages(json: json)
+        let messages = NativeProtocolMapper.toMessages(payloads, accountID: accountID, conversationID: convID, providerID: .whatsapp)
+        #expect(messages.count == 1)
+        #expect(messages[0].replyToSenderName == "Alice")
+        #expect(messages[0].replyToPreview == "Please review Contract.pdf")
+        #expect(messages[0].reactions.count == 1)
+        #expect(messages[0].reactions[0].emoji == "👍")
+
+        let reactionJSON = """
+        {
+          "conversationRemoteID": "123@s.whatsapp.net",
+          "targetMessageRemoteID": "m-reply",
+          "emoji": "❤️",
+          "senderID": "me",
+          "senderName": "You",
+          "isFromMe": true,
+          "timestamp": 1765610120
+        }
+        """
+        let decodedReaction = NativePayloadDecoder.decodeReaction(json: reactionJSON)
+        #expect(decodedReaction?.emoji == "❤️")
+
+        let store = try SQLiteStore(path: ":memory:")
+        let acc = Account(id: accountID, providerID: .whatsapp, displayName: "WA", accountIdentifier: "+100")
+        let conv = Conversation(id: convID, accountID: accountID, providerID: .whatsapp, remoteID: "123@s.whatsapp.net", title: "Bob")
+        try await store.upsertAccount(acc)
+        try await store.upsertConversation(conv)
+        try await store.upsertMessages(messages)
+
+        // Add own reaction
+        let ownAdd = MessageReaction(emoji: "❤️", senderID: "me", senderName: "You", isFromMe: true)
+        let touchedConv = try await store.applyReaction(accountID: accountID, targetMessageRemoteID: "m-reply", reaction: ownAdd)
+        #expect(touchedConv == convID)
+        var loaded = try await store.fetchMessages(conversationID: convID)
+        #expect(loaded[0].reactions.count == 2)
+        #expect(loaded[0].reactions.contains(where: { $0.isFromMe && $0.emoji == "❤️" }))
+
+        // Replace own reaction
+        let ownReplace = MessageReaction(emoji: "🔥", senderID: "me", senderName: "You", isFromMe: true)
+        _ = try await store.applyReaction(accountID: accountID, targetMessageRemoteID: "m-reply", reaction: ownReplace)
+        loaded = try await store.fetchMessages(conversationID: convID)
+        #expect(loaded[0].reactions.count == 2)
+        #expect(loaded[0].reactions.contains(where: { $0.isFromMe && $0.emoji == "🔥" }))
+
+        // Remove own reaction via empty emoji
+        let ownRemove = MessageReaction(emoji: "", senderID: "me", senderName: "You", isFromMe: true)
+        _ = try await store.applyReaction(accountID: accountID, targetMessageRemoteID: "m-reply", reaction: ownRemove)
+        loaded = try await store.fetchMessages(conversationID: convID)
+        #expect(loaded[0].reactions.count == 1)
+        #expect(loaded[0].reactions[0].emoji == "👍")
+
+        // Delete by remoteID
+        let delConv = try await store.deleteMessage(accountID: accountID, remoteID: "m-reply")
+        #expect(delConv == convID)
+        loaded = try await store.fetchMessages(conversationID: convID)
+        #expect(loaded.isEmpty)
+    }
+
+    @Test("Decodes receipts and tracks message delivery/read progression without downgrading")
+    func deliveryAndReadReceipts() async throws {
+        let receiptJSON = """
+        {
+          "conversationRemoteID": "123@s.whatsapp.net",
+          "messageRemoteIDs": ["wa-1", "wa-2"],
+          "status": "read"
+        }
+        """
+        let decodedReceipt = NativePayloadDecoder.decodeReceipt(json: receiptJSON)
+        #expect(decodedReceipt?.status == "read")
+        #expect(decodedReceipt?.messageRemoteIDs == ["wa-1", "wa-2"])
+
+        let accountID = UUID()
+        let convID = UUID()
+        let store = try SQLiteStore(path: ":memory:")
+        let acc = Account(id: accountID, providerID: .telegram, displayName: "TG", accountIdentifier: "@me")
+        let conv = Conversation(id: convID, accountID: accountID, providerID: .telegram, remoteID: "tg-peer:555", title: "Peer")
+        try await store.upsertAccount(acc)
+        try await store.upsertConversation(conv)
+
+        let msgs = [
+            Message(conversationID: convID, accountID: accountID, providerID: .telegram, remoteID: "tg-100", senderID: "me", senderName: "You", body: "One", isOutgoing: true, deliveryStatus: .sent),
+            Message(conversationID: convID, accountID: accountID, providerID: .telegram, remoteID: "tg-105", senderID: "me", senderName: "You", body: "Two", isOutgoing: true, deliveryStatus: .sent),
+            Message(conversationID: convID, accountID: accountID, providerID: .telegram, remoteID: "tg-110", senderID: "me", senderName: "You", body: "Three", isOutgoing: true, deliveryStatus: .sent)
+        ]
+        try await store.upsertMessages(msgs)
+
+        // Upgrade delivered -> read, verify never downgrades read -> delivered
+        let updated1 = try await store.updateDeliveryStatus(accountID: accountID, remoteIDs: ["tg-100"], status: .delivered)
+        #expect(updated1.contains(convID))
+        _ = try await store.updateDeliveryStatus(accountID: accountID, remoteIDs: ["tg-100"], status: .read)
+        let downgradeAttempt = try await store.updateDeliveryStatus(accountID: accountID, remoteIDs: ["tg-100"], status: .delivered)
+        #expect(downgradeAttempt.isEmpty)
+
+        // Mark outgoing messages <= tg-105 as read (like Telegram ReadHistoryOutbox)
+        let tgConv = try await store.markOutgoingReadUpTo(accountID: accountID, conversationRemoteID: "tg-peer:555", maxNumericMessageID: 105)
+        #expect(tgConv == convID)
+
+        let fetched = try await store.fetchMessages(conversationID: convID)
+        #expect(fetched.count == 3)
+        #expect(fetched[0].deliveryStatus == .read)
+        #expect(fetched[1].deliveryStatus == .read)
+        #expect(fetched[2].deliveryStatus == .sent)
+
+        // Deleting newest remote message refreshes conversation preview to previous message
+        let deletedConv = try await store.deleteMessage(accountID: accountID, remoteID: "tg-110")
+        #expect(deletedConv == convID)
+        let convs = try await store.fetchConversations(accountID: accountID)
+        #expect(convs.first?.lastMessagePreview == "Two")
     }
 }

@@ -1,0 +1,1032 @@
+package telegrambridge
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gotd/td/session"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/auth/qrlogin"
+	"github.com/gotd/td/telegram/downloader"
+	"github.com/gotd/td/tg"
+)
+
+// TelegramEventHandler receives asynchronous Telegram MTProto events in Swift.
+type TelegramEventHandler interface {
+	OnQRCode(accountID string, loginURL string)
+	OnNeedPassword(accountID string, hint string)
+	OnConnected(accountID string, identifier string, displayName string)
+	OnDisconnected(accountID string, reason string)
+	OnConversationJSON(accountID string, jsonPayload string)
+	OnMessagesJSON(accountID string, jsonPayload string)
+	OnOutboxRead(accountID string, chatRemoteID string, maxMessageID int)
+}
+
+type conversationDTO struct {
+	RemoteID             string `json:"remoteID"`
+	Title                string `json:"title"`
+	IsGroup              bool   `json:"isGroup"`
+	UnreadCount          int    `json:"unreadCount"`
+	LastMessageTimestamp int64  `json:"lastMessageTimestamp"`
+	LastMessagePreview   string `json:"lastMessagePreview"`
+}
+
+type attachmentDTO struct {
+	Filename      string `json:"filename"`
+	MimeType      string `json:"mimeType"`
+	ByteSize      int64  `json:"byteSize"`
+	LocalPath     string `json:"localPath"`
+	ThumbnailPath string `json:"thumbnailPath"`
+	RemotePayload string `json:"remotePayload"`
+}
+
+type tgMediaDescriptor struct {
+	ChatRemoteID string `json:"chatRemoteID"`
+	MsgID        int    `json:"msgID"`
+}
+
+type messageDTO struct {
+	RemoteID             string          `json:"remoteID"`
+	ConversationRemoteID string          `json:"conversationRemoteID"`
+	SenderID             string          `json:"senderID"`
+	SenderName           string          `json:"senderName"`
+	Body                 string          `json:"body"`
+	Timestamp            int64           `json:"timestamp"`
+	IsOutgoing           bool            `json:"isOutgoing"`
+	DeliveryStatus       string          `json:"deliveryStatus"`
+	ReplyToMessageID     string          `json:"replyToMessageID"`
+	Attachments          []attachmentDTO `json:"attachments"`
+}
+
+// TelegramClient wraps a single isolated native MTProto account session via gotd/td.
+type TelegramClient struct {
+	accountID   string
+	apiID       int
+	apiHash     string
+	sessionPath string
+	mediaDir    string
+	handler     TelegramEventHandler
+
+	client     *telegram.Client
+	dispatcher tg.UpdateDispatcher
+	passwordCh chan string
+
+	mu         sync.RWMutex
+	started    bool
+	connected  bool
+	selfID     int64
+	cancel     context.CancelFunc
+	runCtx     context.Context
+	peers           map[string]tg.InputPeerClass
+	chatTitles      map[string]string
+	userNames       map[int64]string
+	readOutboxMaxID map[string]int
+}
+
+var safeFileRegex = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// NewClient prepares an isolated gotd/td MTProto client for one account.
+func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir string, handler TelegramEventHandler) (*TelegramClient, error) {
+	if handler == nil {
+		return nil, errors.New("event handler is required")
+	}
+	if apiID <= 0 || strings.TrimSpace(apiHash) == "" {
+		return nil, errors.New("valid Telegram API ID and API Hash are required")
+	}
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o755); err != nil {
+		return nil, fmt.Errorf("create session dir: %w", err)
+	}
+	if mediaDir != "" {
+		if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+			return nil, fmt.Errorf("create media dir: %w", err)
+		}
+	}
+
+	dispatcher := tg.NewUpdateDispatcher()
+	t := &TelegramClient{
+		accountID:   accountID,
+		apiID:       apiID,
+		apiHash:     strings.TrimSpace(apiHash),
+		sessionPath: sessionPath,
+		mediaDir:    mediaDir,
+		handler:     handler,
+		dispatcher:  dispatcher,
+		passwordCh:  make(chan string, 1),
+		peers:           make(map[string]tg.InputPeerClass),
+		chatTitles:      make(map[string]string),
+		userNames:       make(map[int64]string),
+		readOutboxMaxID: make(map[string]int),
+	}
+
+	dispatcher.OnNewMessage(func(ctx context.Context, e tg.Entities, update *tg.UpdateNewMessage) error {
+		t.handleLiveMessage(ctx, e, update.GetMessage())
+		return nil
+	})
+	dispatcher.OnNewChannelMessage(func(ctx context.Context, e tg.Entities, update *tg.UpdateNewChannelMessage) error {
+		t.handleLiveMessage(ctx, e, update.GetMessage())
+		return nil
+	})
+	dispatcher.OnReadHistoryOutbox(func(ctx context.Context, e tg.Entities, update *tg.UpdateReadHistoryOutbox) error {
+		remoteID := peerRemoteID(update.GetPeer())
+		maxID := update.GetMaxID()
+		if remoteID != "" && maxID > 0 {
+			t.mu.Lock()
+			if maxID > t.readOutboxMaxID[remoteID] {
+				t.readOutboxMaxID[remoteID] = maxID
+			}
+			t.mu.Unlock()
+			t.handler.OnOutboxRead(t.accountID, remoteID, maxID)
+		}
+		return nil
+	})
+	dispatcher.OnReadChannelOutbox(func(ctx context.Context, e tg.Entities, update *tg.UpdateReadChannelOutbox) error {
+		remoteID := fmt.Sprintf("tg-peer:-100%d", update.GetChannelID())
+		maxID := update.GetMaxID()
+		if maxID > 0 {
+			t.mu.Lock()
+			if maxID > t.readOutboxMaxID[remoteID] {
+				t.readOutboxMaxID[remoteID] = maxID
+			}
+			t.mu.Unlock()
+			t.handler.OnOutboxRead(t.accountID, remoteID, maxID)
+		}
+		return nil
+	})
+
+	t.client = telegram.NewClient(apiID, t.apiHash, telegram.Options{
+		SessionStorage: &session.FileStorage{Path: sessionPath},
+		UpdateHandler:  dispatcher,
+	})
+	return t, nil
+}
+
+// Start connects to Telegram MTProto servers, running QR auth if no session exists yet.
+func (t *TelegramClient) Start() error {
+	t.mu.Lock()
+	if t.started {
+		t.mu.Unlock()
+		return nil
+	}
+	t.started = true
+	rootCtx, cancel := context.WithCancel(context.Background())
+	t.cancel = cancel
+	t.mu.Unlock()
+
+	loggedIn := qrlogin.OnLoginToken(t.dispatcher)
+
+	go func() {
+		err := t.client.Run(rootCtx, func(ctx context.Context) error {
+			t.mu.Lock()
+			t.runCtx = ctx
+			t.mu.Unlock()
+
+			status, statusErr := t.client.Auth().Status(ctx)
+			if statusErr != nil {
+				return statusErr
+			}
+
+			if !status.Authorized {
+				_, authErr := qrlogin.NewQR(
+					t.client.API(),
+					t.apiID,
+					t.apiHash,
+					qrlogin.Options{
+						Migrate:  t.client.MigrateTo,
+						Password: t.waitForPassword,
+					},
+				).Auth(ctx, loggedIn, func(_ context.Context, token qrlogin.Token) error {
+					t.handler.OnQRCode(t.accountID, token.URL())
+					return nil
+				})
+				if authErr != nil {
+					return authErr
+				}
+			}
+
+			selfUser, selfErr := t.client.Self(ctx)
+			if selfErr != nil {
+				return selfErr
+			}
+
+			identifier := fmt.Sprintf("id:%d", selfUser.ID)
+			if username, ok := selfUser.GetUsername(); ok && strings.TrimSpace(username) != "" {
+				identifier = "@" + strings.TrimSpace(username)
+			} else if phone, ok := selfUser.GetPhone(); ok && strings.TrimSpace(phone) != "" {
+				digits := strings.TrimPrefix(strings.TrimSpace(phone), "+")
+				identifier = "+" + digits
+			}
+			displayName := strings.TrimSpace(selfUser.FirstName + " " + selfUser.LastName)
+			if displayName == "" {
+				displayName = identifier
+			}
+
+			t.mu.Lock()
+			t.selfID = selfUser.ID
+			t.connected = true
+			t.mu.Unlock()
+
+			t.handler.OnConnected(t.accountID, identifier, displayName)
+			_ = t.syncDialogsInternal(ctx, 60)
+
+			<-ctx.Done()
+			return ctx.Err()
+		})
+
+		t.mu.Lock()
+		wasStarted := t.started
+		t.connected = false
+		t.started = false
+		t.runCtx = nil
+		t.mu.Unlock()
+
+		if wasStarted && err != nil && !errors.Is(err, context.Canceled) {
+			t.handler.OnDisconnected(t.accountID, err.Error())
+		}
+	}()
+
+	return nil
+}
+
+// SubmitPassword sends the 2FA password requested via OnNeedPassword.
+func (t *TelegramClient) SubmitPassword(password string) {
+	select {
+	case t.passwordCh <- password:
+	default:
+	}
+}
+
+// Stop disconnects cleanly without logging out.
+func (t *TelegramClient) Stop() {
+	t.mu.Lock()
+	cancel := t.cancel
+	t.started = false
+	t.connected = false
+	t.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// Logout terminates the authorized Telegram session and stops the client.
+func (t *TelegramClient) Logout() error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx != nil {
+		ctx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
+		_, _ = t.client.API().AuthLogOut(ctx)
+		cancel()
+	}
+	t.Stop()
+	_ = os.Remove(t.sessionPath)
+	return nil
+}
+
+// IsConnected reports whether the MTProto client is authorized and running.
+func (t *TelegramClient) IsConnected() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.connected
+}
+
+// SyncDialogs fetches the latest dialogs with server timestamps and emits conversation JSONs.
+func (t *TelegramClient) SyncDialogs(limit int) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	if limit <= 0 {
+		limit = 60
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 25*time.Second)
+	defer cancel()
+	return t.syncDialogsInternal(ctx, limit)
+}
+
+// FetchHistory loads messages for a conversation starting before offsetMessageID (0 for latest).
+func (t *TelegramClient) FetchHistory(chatRemoteID string, offsetMessageID int, limit int) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+
+	ctx, cancel := context.WithTimeout(baseCtx, 25*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	res, err := t.client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+		Peer:     peer,
+		OffsetID: offsetMessageID,
+		Limit:    limit,
+	})
+	if err != nil {
+		return err
+	}
+
+	mod, ok := res.AsModified()
+	if !ok {
+		return nil
+	}
+
+	entities := tg.EntitiesFrom(mod.GetUsers(), mod.GetChats())
+	t.cacheEntities(entities)
+
+	var batch []messageDTO
+	rawMsgs := mod.GetMessages()
+	// MessagesGetHistory returns newest first; emit chronological oldest -> newest.
+	for i := len(rawMsgs) - 1; i >= 0; i-- {
+		dto, valid := t.convertMessage(ctx, chatRemoteID, rawMsgs[i], entities, true)
+		if valid {
+			batch = append(batch, dto)
+		}
+	}
+	t.emitMessages(batch)
+	return nil
+}
+
+// SendTextMessage sends a text message to a Telegram dialog and returns its assigned message ID.
+func (t *TelegramClient) SendTextMessage(chatRemoteID, body string, replyToMessageID int) (int, error) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return 0, errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return 0, fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	req := &tg.MessagesSendMessageRequest{
+		Peer:     peer,
+		Message:  body,
+		RandomID: randomInt64(),
+	}
+	if replyToMessageID > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{
+			ReplyToMsgID: replyToMessageID,
+		})
+	}
+
+	updates, err := t.client.API().MessagesSendMessage(ctx, req)
+	if err != nil {
+		return 0, err
+	}
+	return extractSentMessageID(updates), nil
+}
+
+// DownloadMedia downloads a Telegram attachment on demand using its chat and message descriptor.
+func (t *TelegramClient) DownloadMedia(msgID, filename, remotePayloadJSON string) (string, error) {
+	if t.mediaDir == "" {
+		return "", errors.New("media cache directory is not configured")
+	}
+	rawName := fmt.Sprintf("tg-%s-%s", msgID, filename)
+	clean := safeFileRegex.ReplaceAllString(rawName, "_")
+	target := filepath.Join(t.mediaDir, clean)
+	if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+		return target, nil
+	}
+
+	if strings.TrimSpace(remotePayloadJSON) == "" {
+		return "", errors.New("missing Telegram media descriptor")
+	}
+	var desc tgMediaDescriptor
+	if err := json.Unmarshal([]byte(remotePayloadJSON), &desc); err != nil {
+		return "", fmt.Errorf("invalid Telegram media descriptor: %w", err)
+	}
+	if desc.ChatRemoteID == "" || desc.MsgID <= 0 {
+		return "", errors.New("invalid Telegram chat/message ID in descriptor")
+	}
+
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return "", errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 45*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(desc.ChatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(desc.ChatRemoteID)
+	}
+	if !ok {
+		return "", fmt.Errorf("unknown Telegram peer %s", desc.ChatRemoteID)
+	}
+
+	idSlice := []tg.InputMessageClass{&tg.InputMessageID{ID: desc.MsgID}}
+	var res tg.MessagesMessagesClass
+	var err error
+	if chPeer, isCh := peer.(*tg.InputPeerChannel); isCh {
+		res, err = t.client.API().ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
+			Channel: &tg.InputChannel{
+				ChannelID:  chPeer.ChannelID,
+				AccessHash: chPeer.AccessHash,
+			},
+			ID: idSlice,
+		})
+	} else {
+		res, err = t.client.API().MessagesGetMessages(ctx, idSlice)
+	}
+	if err != nil {
+		return "", err
+	}
+
+	mod, ok := res.AsModified()
+	if !ok {
+		return "", errors.New("Telegram message not available for media download")
+	}
+	for _, msgClass := range mod.GetMessages() {
+		msg, isMsg := msgClass.(*tg.Message)
+		if !isMsg || msg.ID != desc.MsgID {
+			continue
+		}
+		media, hasMedia := msg.GetMedia()
+		if !hasMedia || media == nil {
+			continue
+		}
+		var loc tg.InputFileLocationClass
+		var dlName string
+		switch m := media.(type) {
+		case *tg.MessageMediaPhoto:
+			if photoClass, ok := m.GetPhoto(); ok {
+				if photo, isPhoto := photoClass.(*tg.Photo); isPhoto {
+					if thumbSize := largestPhotoSizeType(photo.GetSizes()); thumbSize != "" {
+						loc = photo.AsInputPhotoFileLocation(thumbSize)
+						dlName = fmt.Sprintf("tg-%d-photo.jpg", desc.MsgID)
+					}
+				}
+			}
+		case *tg.MessageMediaDocument:
+			if docClass, ok := m.GetDocument(); ok {
+				if doc, isDoc := docClass.(*tg.Document); isDoc {
+					loc = doc.AsInputDocumentFileLocation("")
+					dlName = fmt.Sprintf("tg-%d-%s", desc.MsgID, documentFilename(doc, m.GetVoice(), m.GetVideo() || m.GetRound()))
+				}
+			}
+		}
+		if loc == nil {
+			continue
+		}
+		if dlName == "" {
+			dlName = rawName
+		}
+		dlTarget := filepath.Join(t.mediaDir, safeFileRegex.ReplaceAllString(dlName, "_"))
+		if info, statErr := os.Stat(dlTarget); statErr == nil && info.Size() > 0 {
+			return dlTarget, nil
+		}
+		if _, dlErr := downloader.NewDownloader().Download(t.client.API(), loc).ToPath(ctx, dlTarget); dlErr != nil {
+			_ = os.Remove(dlTarget)
+			return "", dlErr
+		}
+		return dlTarget, nil
+	}
+	return "", errors.New("media not found in Telegram message")
+}
+
+func (t *TelegramClient) waitForPassword(ctx context.Context) (string, error) {
+	hint := ""
+	if pwdInfo, err := t.client.API().AccountGetPassword(ctx); err == nil {
+		if h, ok := pwdInfo.GetHint(); ok {
+			hint = h
+		}
+	}
+	t.handler.OnNeedPassword(t.accountID, hint)
+	select {
+	case pw := <-t.passwordCh:
+		return pw, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (t *TelegramClient) syncDialogsInternal(ctx context.Context, limit int) error {
+	res, err := t.client.API().MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
+		OffsetPeer: &tg.InputPeerEmpty{},
+		Limit:      limit,
+	})
+	if err != nil {
+		return err
+	}
+
+	mod, ok := res.AsModified()
+	if !ok {
+		return nil
+	}
+
+	entities := tg.EntitiesFrom(mod.GetUsers(), mod.GetChats())
+	t.cacheEntities(entities)
+
+	topMessages := make(map[string]*tg.Message)
+	for _, msgClass := range mod.GetMessages() {
+		if msg, isMsg := msgClass.(*tg.Message); isMsg {
+			key := peerRemoteID(msg.GetPeerID())
+			if existing, exists := topMessages[key]; !exists || msg.ID > existing.ID {
+				topMessages[key] = msg
+			}
+		}
+	}
+
+	for _, dlgClass := range mod.GetDialogs() {
+		dlg, isDlg := dlgClass.(*tg.Dialog)
+		if !isDlg {
+			continue
+		}
+		remoteID := peerRemoteID(dlg.GetPeer())
+		if remoteID == "" {
+			continue
+		}
+		if maxOutID := dlg.GetReadOutboxMaxID(); maxOutID > 0 {
+			t.mu.Lock()
+			if maxOutID > t.readOutboxMaxID[remoteID] {
+				t.readOutboxMaxID[remoteID] = maxOutID
+			}
+			t.mu.Unlock()
+		}
+		title := t.resolvePeerTitle(dlg.GetPeer(), entities)
+		isGroup := isGroupPeer(dlg.GetPeer(), entities)
+
+		lastTS := time.Now().Unix()
+		preview := ""
+		if topMsg, found := topMessages[remoteID]; found {
+			if topMsg.GetDate() > 0 {
+				lastTS = int64(topMsg.GetDate())
+			}
+			preview = previewFromTGMessage(topMsg)
+		}
+
+		t.emitConversation(conversationDTO{
+			RemoteID:             remoteID,
+			Title:                title,
+			IsGroup:              isGroup,
+			UnreadCount:          dlg.GetUnreadCount(),
+			LastMessageTimestamp: lastTS,
+			LastMessagePreview:   preview,
+		})
+	}
+	return nil
+}
+
+func (t *TelegramClient) handleLiveMessage(ctx context.Context, entities tg.Entities, msgClass tg.MessageClass) {
+	t.cacheEntities(entities)
+	msg, ok := msgClass.(*tg.Message)
+	if !ok {
+		return
+	}
+	remoteID := peerRemoteID(msg.GetPeerID())
+	if remoteID == "" {
+		return
+	}
+	dto, valid := t.convertMessage(ctx, remoteID, msg, entities, true)
+	if !valid {
+		return
+	}
+
+	title := t.resolvePeerTitle(msg.GetPeerID(), entities)
+	isGroup := isGroupPeer(msg.GetPeerID(), entities)
+	unread := 0
+	if !dto.IsOutgoing {
+		unread = 1
+	}
+	t.emitConversation(conversationDTO{
+		RemoteID:             remoteID,
+		Title:                title,
+		IsGroup:              isGroup,
+		UnreadCount:          unread,
+		LastMessageTimestamp: dto.Timestamp,
+		LastMessagePreview:   previewForDTO(dto),
+	})
+	t.emitMessages([]messageDTO{dto})
+}
+
+func (t *TelegramClient) cacheEntities(entities tg.Entities) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for id, u := range entities.Users {
+		if u == nil {
+			continue
+		}
+		key := fmt.Sprintf("tg-peer:%d", id)
+		t.peers[key] = u.AsInputPeer()
+		name := formatUserName(u)
+		t.userNames[id] = name
+		t.chatTitles[key] = name
+	}
+	for id, c := range entities.Chats {
+		if c == nil {
+			continue
+		}
+		key := fmt.Sprintf("tg-peer:-%d", id)
+		t.peers[key] = c.AsInputPeer()
+		if strings.TrimSpace(c.Title) != "" {
+			t.chatTitles[key] = strings.TrimSpace(c.Title)
+		}
+	}
+	for id, ch := range entities.Channels {
+		if ch == nil {
+			continue
+		}
+		key := fmt.Sprintf("tg-peer:-100%d", id)
+		t.peers[key] = ch.AsInputPeer()
+		if strings.TrimSpace(ch.Title) != "" {
+			t.chatTitles[key] = strings.TrimSpace(ch.Title)
+		}
+	}
+}
+
+func (t *TelegramClient) lookupPeer(remoteID string) (tg.InputPeerClass, bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	p, ok := t.peers[remoteID]
+	return p, ok
+}
+
+func (t *TelegramClient) currentRunCtx() context.Context {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.runCtx
+}
+
+func (t *TelegramClient) resolvePeerTitle(peer tg.PeerClass, entities tg.Entities) string {
+	key := peerRemoteID(peer)
+	switch p := peer.(type) {
+	case *tg.PeerUser:
+		if u := entities.Users[p.UserID]; u != nil {
+			return formatUserName(u)
+		}
+		t.mu.RLock()
+		cached := t.userNames[p.UserID]
+		t.mu.RUnlock()
+		if cached != "" {
+			return cached
+		}
+	case *tg.PeerChat:
+		if c := entities.Chats[p.ChatID]; c != nil && strings.TrimSpace(c.Title) != "" {
+			return strings.TrimSpace(c.Title)
+		}
+	case *tg.PeerChannel:
+		if ch := entities.Channels[p.ChannelID]; ch != nil && strings.TrimSpace(ch.Title) != "" {
+			return strings.TrimSpace(ch.Title)
+		}
+	}
+	t.mu.RLock()
+	cachedTitle := t.chatTitles[key]
+	t.mu.RUnlock()
+	if cachedTitle != "" {
+		return cachedTitle
+	}
+	return key
+}
+
+func (t *TelegramClient) convertMessage(
+	ctx context.Context,
+	conversationRemoteID string,
+	msgClass tg.MessageClass,
+	entities tg.Entities,
+	downloadMedia bool,
+) (messageDTO, bool) {
+	msg, ok := msgClass.(*tg.Message)
+	if !ok {
+		return messageDTO{}, false
+	}
+
+	body := strings.TrimSpace(msg.Message)
+	attachments := make([]attachmentDTO, 0)
+
+	if media, hasMedia := msg.GetMedia(); hasMedia && media != nil {
+		attachments = t.extractAttachments(ctx, conversationRemoteID, msg.ID, media, downloadMedia)
+	}
+
+	if body == "" && len(attachments) == 0 {
+		return messageDTO{}, false
+	}
+
+	t.mu.RLock()
+	selfID := t.selfID
+	t.mu.RUnlock()
+
+	isOut := msg.GetOut()
+	senderID := conversationRemoteID
+	senderName := t.resolvePeerTitle(msg.GetPeerID(), entities)
+
+	if fromID, hasFrom := msg.GetFromID(); hasFrom && fromID != nil {
+		senderID = peerRemoteID(fromID)
+		if pu, isUser := fromID.(*tg.PeerUser); isUser && selfID != 0 && pu.UserID == selfID {
+			isOut = true
+		}
+		senderName = t.resolvePeerTitle(fromID, entities)
+	} else if !isOut {
+		if pu, isUser := msg.GetPeerID().(*tg.PeerUser); isUser && selfID != 0 && pu.UserID == selfID {
+			isOut = true
+		}
+	}
+
+	if isOut {
+		senderName = "You"
+	}
+
+	replyToID := ""
+	if replyHdr, hasReply := msg.GetReplyTo(); hasReply {
+		if mrh, isMsgReply := replyHdr.(*tg.MessageReplyHeader); isMsgReply {
+			if rid, hasRID := mrh.GetReplyToMsgID(); hasRID && rid > 0 {
+				replyToID = fmt.Sprintf("tg-%d", rid)
+			}
+		}
+	}
+
+	ts := int64(msg.GetDate())
+	if ts <= 0 {
+		ts = time.Now().Unix()
+	}
+
+	deliveryStatus := "read"
+	if isOut {
+		t.mu.RLock()
+		maxReadID := t.readOutboxMaxID[conversationRemoteID]
+		t.mu.RUnlock()
+		if maxReadID > 0 && msg.ID <= maxReadID {
+			deliveryStatus = "read"
+		} else {
+			deliveryStatus = "sent"
+		}
+	}
+
+	return messageDTO{
+		RemoteID:             fmt.Sprintf("tg-%d", msg.ID),
+		ConversationRemoteID: conversationRemoteID,
+		SenderID:             senderID,
+		SenderName:           senderName,
+		Body:                 body,
+		Timestamp:            ts,
+		IsOutgoing:           isOut,
+		DeliveryStatus:       deliveryStatus,
+		ReplyToMessageID:     replyToID,
+		Attachments:          attachments,
+	}, true
+}
+
+func (t *TelegramClient) extractAttachments(ctx context.Context, conversationRemoteID string, msgID int, media tg.MessageMediaClass, downloadMedia bool) []attachmentDTO {
+	attachments := make([]attachmentDTO, 0)
+	descBytes, _ := json.Marshal(tgMediaDescriptor{
+		ChatRemoteID: conversationRemoteID,
+		MsgID:        msgID,
+	})
+	remotePayload := string(descBytes)
+
+	switch m := media.(type) {
+	case *tg.MessageMediaPhoto:
+		att := attachmentDTO{
+			Filename:      "Photo.jpg",
+			MimeType:      "image/jpeg",
+			RemotePayload: remotePayload,
+		}
+		if photoClass, ok := m.GetPhoto(); ok {
+			if photo, isPhoto := photoClass.(*tg.Photo); isPhoto {
+				thumbSize := largestPhotoSizeType(photo.GetSizes())
+				if downloadMedia && t.mediaDir != "" && thumbSize != "" {
+					att.LocalPath = t.downloadIfNeeded(ctx, fmt.Sprintf("tg-%d-photo.jpg", msgID), photo.AsInputPhotoFileLocation(thumbSize))
+					if st, statErr := os.Stat(att.LocalPath); statErr == nil {
+						att.ByteSize = st.Size()
+					}
+				}
+			}
+		}
+		attachments = append(attachments, att)
+
+	case *tg.MessageMediaDocument:
+		if docClass, ok := m.GetDocument(); ok {
+			if doc, isDoc := docClass.(*tg.Document); isDoc {
+				filename := documentFilename(doc, m.GetVoice(), m.GetVideo() || m.GetRound())
+				mimeType := strings.TrimSpace(doc.GetMimeType())
+				if mimeType == "" {
+					mimeType = "application/octet-stream"
+				}
+				att := attachmentDTO{
+					Filename:      filename,
+					MimeType:      mimeType,
+					ByteSize:      doc.GetSize(),
+					RemotePayload: remotePayload,
+				}
+				// Download image documents and small attachments <= 4 MB directly to local cache.
+				isImageDoc := strings.HasPrefix(mimeType, "image/")
+				if downloadMedia && t.mediaDir != "" && doc.GetSize() > 0 && doc.GetSize() <= 4*1024*1024 && (isImageDoc || m.GetVoice() || doc.GetSize() <= 1024*1024) {
+					att.LocalPath = t.downloadIfNeeded(ctx, fmt.Sprintf("tg-%d-%s", msgID, filename), doc.AsInputDocumentFileLocation(""))
+				}
+				attachments = append(attachments, att)
+			}
+		}
+	}
+
+	return attachments
+}
+
+func (t *TelegramClient) downloadIfNeeded(ctx context.Context, rawName string, loc tg.InputFileLocationClass) string {
+	if t.mediaDir == "" || loc == nil {
+		return ""
+	}
+	clean := safeFileRegex.ReplaceAllString(rawName, "_")
+	target := filepath.Join(t.mediaDir, clean)
+	if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+		return target
+	}
+	dlCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := downloader.NewDownloader().Download(t.client.API(), loc).ToPath(dlCtx, target); err != nil {
+		_ = os.Remove(target)
+		return ""
+	}
+	return target
+}
+
+func (t *TelegramClient) emitConversation(conv conversationDTO) {
+	raw, err := json.Marshal(conv)
+	if err != nil {
+		return
+	}
+	t.handler.OnConversationJSON(t.accountID, string(raw))
+}
+
+func (t *TelegramClient) emitMessages(msgs []messageDTO) {
+	if len(msgs) == 0 {
+		return
+	}
+	raw, err := json.Marshal(msgs)
+	if err != nil {
+		return
+	}
+	t.handler.OnMessagesJSON(t.accountID, string(raw))
+}
+
+func peerRemoteID(peer tg.PeerClass) string {
+	switch p := peer.(type) {
+	case *tg.PeerUser:
+		return "tg-peer:" + strconv.FormatInt(p.UserID, 10)
+	case *tg.PeerChat:
+		return "tg-peer:-" + strconv.FormatInt(p.ChatID, 10)
+	case *tg.PeerChannel:
+		return "tg-peer:-100" + strconv.FormatInt(p.ChannelID, 10)
+	default:
+		return ""
+	}
+}
+
+func isGroupPeer(peer tg.PeerClass, entities tg.Entities) bool {
+	switch p := peer.(type) {
+	case *tg.PeerChat:
+		return true
+	case *tg.PeerChannel:
+		if ch := entities.Channels[p.ChannelID]; ch != nil {
+			return ch.Megagroup || ch.Gigagroup || ch.Broadcast
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func formatUserName(u *tg.User) string {
+	full := strings.TrimSpace(u.FirstName + " " + u.LastName)
+	if full != "" {
+		return full
+	}
+	if username, ok := u.GetUsername(); ok && strings.TrimSpace(username) != "" {
+		return "@" + strings.TrimSpace(username)
+	}
+	if phone, ok := u.GetPhone(); ok && strings.TrimSpace(phone) != "" {
+		return "+" + strings.TrimPrefix(strings.TrimSpace(phone), "+")
+	}
+	return fmt.Sprintf("User %d", u.ID)
+}
+
+func largestPhotoSizeType(sizes []tg.PhotoSizeClass) string {
+	best := ""
+	for _, s := range sizes {
+		switch sz := s.(type) {
+		case *tg.PhotoSize:
+			if t := sz.GetType(); t != "" {
+				best = t
+			}
+		case *tg.PhotoSizeProgressive:
+			if t := sz.GetType(); t != "" {
+				best = t
+			}
+		}
+	}
+	return best
+}
+
+func documentFilename(doc *tg.Document, isVoice bool, isVideo bool) string {
+	for _, attr := range doc.GetAttributes() {
+		if fn, ok := attr.(*tg.DocumentAttributeFilename); ok && strings.TrimSpace(fn.GetFileName()) != "" {
+			return strings.TrimSpace(fn.GetFileName())
+		}
+	}
+	if isVoice {
+		return "Voice Message.ogg"
+	}
+	if isVideo {
+		return "Video.mp4"
+	}
+	return "Document"
+}
+
+func previewFromTGMessage(msg *tg.Message) string {
+	if text := strings.TrimSpace(msg.Message); text != "" {
+		return text
+	}
+	if media, ok := msg.GetMedia(); ok && media != nil {
+		switch m := media.(type) {
+		case *tg.MessageMediaPhoto:
+			return "📷 Photo"
+		case *tg.MessageMediaDocument:
+			if m.GetVoice() {
+				return "🎤 Voice Message"
+			}
+			if m.GetVideo() || m.GetRound() {
+				return "🎬 Video"
+			}
+			if docClass, hasDoc := m.GetDocument(); hasDoc {
+				if doc, isDoc := docClass.(*tg.Document); isDoc {
+					return "📎 " + documentFilename(doc, false, false)
+				}
+			}
+			return "📎 Document"
+		}
+	}
+	return ""
+}
+
+func previewForDTO(dto messageDTO) string {
+	if dto.Body != "" {
+		return dto.Body
+	}
+	if len(dto.Attachments) > 0 {
+		return "📎 " + dto.Attachments[0].Filename
+	}
+	return ""
+}
+
+func extractSentMessageID(updates tg.UpdatesClass) int {
+	switch u := updates.(type) {
+	case *tg.UpdateShortSentMessage:
+		return u.GetID()
+	case *tg.Updates:
+		for _, upd := range u.Updates {
+			if idUpd, ok := upd.(*tg.UpdateMessageID); ok {
+				return idUpd.GetID()
+			}
+			if newMsg, ok := upd.(*tg.UpdateNewMessage); ok {
+				if m, isMsg := newMsg.GetMessage().(*tg.Message); isMsg {
+					return m.ID
+				}
+			}
+		}
+	case *tg.UpdatesCombined:
+		for _, upd := range u.Updates {
+			if idUpd, ok := upd.(*tg.UpdateMessageID); ok {
+				return idUpd.GetID()
+			}
+		}
+	}
+	return 0
+}
+
+func randomInt64() int64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	val := int64(binary.LittleEndian.Uint64(b[:]))
+	if val < 0 {
+		val = -val
+	}
+	if val == 0 {
+		return time.Now().UnixNano()
+	}
+	return val
+}

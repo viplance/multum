@@ -56,6 +56,12 @@ struct EmailThreadView: View {
                                         Text(node.message.timestamp, style: .time)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+                                        if node.message.isOutgoing {
+                                            DeliveryStatusBadge(
+                                                status: node.message.deliveryStatus,
+                                                isOnBrandBackground: false
+                                            )
+                                        }
                                     }
 
                                     Text(node.message.body)

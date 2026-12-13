@@ -18,8 +18,8 @@ public struct WhatsAppProvider: MessengerProvider {
             AuthFieldDescriptor(key: "sessionToken", label: "Optional Cloud API Token", placeholder: "Leave empty for QR Web Login", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
-        unofficialProtocolNote: "Uses an isolated local WhatsApp Web Multi-Device companion session per account (supports 2+ WhatsApp accounts simultaneously).",
-        webLoginURL: URL(string: "https://web.whatsapp.com/"),
+        unofficialProtocolNote: "Uses direct native WhatsApp Multi-Device binary protocol (whatsmeow) with per-account local SQLite storage (no WebView, supports 2+ accounts simultaneously).",
+        webLoginURL: nil,
         accountLabelPlaceholder: "Account Label (e.g. WhatsApp Work)",
         identifierFieldLabel: "Phone Number",
         identifierRequired: false

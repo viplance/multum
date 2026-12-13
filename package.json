@@ -8,6 +8,8 @@
   "license": "MIT",
   "scripts": {
     "generate": "xcodegen generate",
+    "build:protocols": "node ./scripts/build-protocols.mjs",
+    "build:whatsmeow": "node ./scripts/build-protocols.mjs",
     "build:icons": "node ./scripts/build-icons.mjs",
     "build:app": "node ./scripts/build.mjs",
     "build:ios": "node ./scripts/build-ios.mjs",

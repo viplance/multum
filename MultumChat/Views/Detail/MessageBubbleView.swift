@@ -10,7 +10,54 @@ struct MessageBubbleView: View {
     let message: Message
     let brandHex: String
     let showSenderName: Bool
+    var quotedMessage: Message? = nil
+    var downloadingAttachmentIDs: Set<UUID> = []
+    var attachmentErrors: [UUID: String] = [:]
     let onReply: () -> Void
+    var onReact: ((String) -> Void)? = nil
+    var onDelete: (() -> Void)? = nil
+    var onDownloadAttachment: ((MessageAttachment) -> Void)? = nil
+    var onPreviewAttachment: ((MessageAttachment, URL) -> Void)? = nil
+    var onSaveAttachment: ((MessageAttachment, URL) -> Void)? = nil
+
+    private static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "🎉", "👏", "💯"]
+
+    private var groupedReactions: [(emoji: String, count: Int, isMine: Bool)] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        var mine: Set<String> = []
+        for item in message.reactions where !item.emoji.isEmpty {
+            if counts[item.emoji] == nil {
+                order.append(item.emoji)
+            }
+            counts[item.emoji, default: 0] += 1
+            if item.isFromMe {
+                mine.insert(item.emoji)
+            }
+        }
+        return order.map { emoji in
+            (emoji: emoji, count: counts[emoji] ?? 1, isMine: mine.contains(emoji))
+        }
+    }
+
+    private var quoteSenderDisplay: String {
+        let fromLocal = quotedMessage?.senderName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !fromLocal.isEmpty { return fromLocal }
+        let fromPayload = message.replyToSenderName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !fromPayload.isEmpty { return fromPayload }
+        return "Quoted message"
+    }
+
+    private var quoteSnippetDisplay: String {
+        if let q = quotedMessage {
+            let trimmed = q.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+            if let att = q.attachments.first { return "📎 \(att.filename)" }
+        }
+        let fromPayload = message.replyToPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !fromPayload.isEmpty { return fromPayload }
+        return "Original message"
+    }
 
     var body: some View {
         HStack(alignment: .bottom) {
@@ -25,21 +72,40 @@ struct MessageBubbleView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if let replyID = message.replyToMessageID {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrowshape.turn.up.left.fill")
-                                .font(.caption2)
-                            Text("Reply to #\(replyID.prefix(8))")
-                                .font(.caption2)
+                    if message.replyToMessageID != nil {
+                        HStack(alignment: .top, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(message.isOutgoing ? Color.white.opacity(0.85) : Color(hex: brandHex))
+                                .frame(width: 3)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(quoteSenderDisplay)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(message.isOutgoing ? Color.white : Color(hex: brandHex))
+                                    .lineLimit(1)
+                                Text(quoteSnippetDisplay)
+                                    .font(.caption2)
+                                    .foregroundStyle(message.isOutgoing ? .white.opacity(0.88) : .secondary)
+                                    .lineLimit(2)
+                            }
                         }
-                        .foregroundStyle(message.isOutgoing ? .white.opacity(0.85) : .secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(message.isOutgoing ? Color.black.opacity(0.16) : Color.secondary.opacity(0.1))
+                        )
                     }
 
                     if !message.attachments.isEmpty {
                         ForEach(message.attachments) { attachment in
                             AttachmentBubbleCard(
                                 attachment: attachment,
-                                isOutgoing: message.isOutgoing
+                                isOutgoing: message.isOutgoing,
+                                isDownloading: downloadingAttachmentIDs.contains(attachment.id),
+                                errorMessage: attachmentErrors[attachment.id],
+                                onDownload: { onDownloadAttachment?(attachment) },
+                                onPreview: { url in onPreviewAttachment?(attachment, url) },
+                                onSave: { url in onSaveAttachment?(attachment, url) }
                             )
                         }
                     }
@@ -51,10 +117,16 @@ struct MessageBubbleView: View {
                             .textSelection(.enabled)
                     }
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         Text(message.timestamp, style: .time)
                             .font(.caption2)
                             .foregroundStyle(message.isOutgoing ? .white.opacity(0.75) : .secondary)
+                        if message.isOutgoing {
+                            DeliveryStatusBadge(
+                                status: message.deliveryStatus,
+                                isOnBrandBackground: true
+                            )
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -64,9 +136,56 @@ struct MessageBubbleView: View {
                         .fill(message.isOutgoing ? Color(hex: brandHex) : Color.secondary.opacity(0.14))
                 )
                 .contextMenu {
+                    if let onReact {
+                        Menu("React", systemImage: "face.smiling") {
+                            ForEach(Self.quickReactions, id: \.self) { emoji in
+                                Button(emoji) {
+                                    onReact(emoji)
+                                }
+                            }
+                        }
+                    }
                     Button("Reply", systemImage: "arrowshape.turn.up.left") {
                         onReply()
                     }
+                    if let onDelete {
+                        Divider()
+                        Button("Delete Message", systemImage: "trash", role: .destructive) {
+                            onDelete()
+                        }
+                    }
+                }
+
+                if !groupedReactions.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(groupedReactions, id: \.emoji) { entry in
+                            Button {
+                                onReact?(entry.emoji)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(entry.emoji)
+                                        .font(.caption)
+                                    if entry.count > 1 {
+                                        Text("\(entry.count)")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(entry.isMine ? Color(hex: brandHex) : .secondary)
+                                    }
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(entry.isMine ? Color(hex: brandHex).opacity(0.16) : Color.secondary.opacity(0.14))
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(entry.isMine ? Color(hex: brandHex).opacity(0.7) : Color.clear, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 4)
                 }
             }
 
@@ -75,29 +194,235 @@ struct MessageBubbleView: View {
     }
 }
 
+struct DeliveryStatusBadge: View {
+    let status: MessageDeliveryStatus
+    let isOnBrandBackground: Bool
+
+    private var singleColor: Color {
+        isOnBrandBackground ? .white.opacity(0.8) : .secondary
+    }
+
+    private var readColor: Color {
+        isOnBrandBackground ? Color(red: 0.56, green: 0.93, blue: 1.0) : .blue
+    }
+
+    var body: some View {
+        Group {
+            switch status {
+            case .sending:
+                Image(systemName: "clock")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(singleColor)
+                    .help("Sending")
+
+            case .sent, .delivered:
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(singleColor)
+                    .help(status == .delivered ? "Delivered" : "Sent")
+
+            case .read:
+                HStack(spacing: -4.5) {
+                    Image(systemName: "checkmark")
+                    Image(systemName: "checkmark")
+                }
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(readColor)
+                .help("Read")
+
+            case .failed:
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(isOnBrandBackground ? Color.yellow : Color.red)
+                    .help("Failed to send")
+            }
+        }
+    }
+}
+
 private struct AttachmentBubbleCard: View {
     let attachment: MessageAttachment
     let isOutgoing: Bool
+    let isDownloading: Bool
+    let errorMessage: String?
+    let onDownload: () -> Void
+    let onPreview: (URL) -> Void
+    let onSave: (URL) -> Void
+
+    private var localURL: URL? {
+        guard let path = attachment.localPath,
+              !path.isEmpty,
+              FileManager.default.fileExists(atPath: path) else {
+            return nil
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    private var thumbnailURL: URL? {
+        guard let path = attachment.thumbnailPath,
+              !path.isEmpty,
+              FileManager.default.fileExists(atPath: path) else {
+            return nil
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    private var hasRemotePayload: Bool {
+        guard let payload = attachment.remotePayload else { return false }
+        return !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isImage: Bool {
+        if attachment.mimeType.hasPrefix("image/") { return true }
+        let ext = (attachment.filename as NSString).pathExtension.lowercased()
+        return ["jpg", "jpeg", "png", "webp", "heic", "gif"].contains(ext)
+    }
+
+    private var isPDF: Bool {
+        attachment.mimeType.localizedCaseInsensitiveContains("pdf")
+            || (attachment.filename as NSString).pathExtension.lowercased() == "pdf"
+    }
 
     var body: some View {
-        if attachment.mimeType.hasPrefix("image/"),
-           let path = attachment.localPath,
-           let previewImage = loadPlatformImage(path: path) {
-            Button {
-                openLocalAttachment(path: path)
-            } label: {
-                previewImage
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: 260, maxHeight: 220)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        VStack(alignment: .leading, spacing: 6) {
+            if isImage {
+                imageAttachmentView
+            } else {
+                documentAttachmentView
             }
-            .buttonStyle(.plain)
-            .help("Open \(attachment.filename)")
+
+            if let errorMessage, !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.caption2)
+                    .foregroundStyle(isOutgoing ? Color.yellow.opacity(0.95) : .red)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var imageAttachmentView: some View {
+        if let localURL, let fullImage = loadPlatformImage(path: localURL.path) {
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    onPreview(localURL)
+                } label: {
+                    fullImage
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: 260, maxHeight: 220)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("View \(attachment.filename)")
+
+                actionRow(url: localURL, primaryTitle: "View")
+            }
         } else {
             Button {
-                if let path = attachment.localPath {
-                    openLocalAttachment(path: path)
+                if hasRemotePayload && !isDownloading {
+                    onDownload()
+                }
+            } label: {
+                ZStack {
+                    if let thumb = thumbnailURL.flatMap({ loadPlatformImage(path: $0.path) }) {
+                        thumb
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 220, height: 150)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.black.opacity(0.28))
+                            )
+                    } else {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isOutgoing ? Color.black.opacity(0.18) : Color.secondary.opacity(0.12))
+                            .frame(width: 220, height: 130)
+                    }
+
+                    VStack(spacing: 6) {
+                        if isDownloading {
+                            ProgressView()
+                                .tint(.white)
+                            Text("Downloading...")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.white)
+                        } else if hasRemotePayload {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.title)
+                                .foregroundStyle(.white)
+                            Text(subtitleLabel)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.black.opacity(0.45)))
+                        } else {
+                            Image(systemName: "photo.fill")
+                                .font(.title2)
+                                .foregroundStyle(isOutgoing ? .white.opacity(0.85) : .secondary)
+                            Text("Re-link in Settings to fetch photo")
+                                .font(.caption2)
+                                .foregroundStyle(isOutgoing ? .white.opacity(0.85) : .secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 8)
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasRemotePayload || isDownloading)
+        }
+    }
+
+    @ViewBuilder
+    private var documentAttachmentView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let localURL, isPDF, let pdfThumb = PDFThumbnailRenderer.shared.thumbnail(for: localURL) {
+                Button {
+                    onPreview(localURL)
+                } label: {
+                    pdfThumb
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: 250, maxHeight: 150)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(alignment: .topTrailing) {
+                            Text("PDF")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.black.opacity(0.6)))
+                                .foregroundStyle(.white)
+                                .padding(6)
+                        }
+                }
+                .buttonStyle(.plain)
+            } else if let thumbURL = thumbnailURL, let thumb = loadPlatformImage(path: thumbURL.path) {
+                Button {
+                    if let localURL {
+                        onPreview(localURL)
+                    } else if hasRemotePayload && !isDownloading {
+                        onDownload()
+                    }
+                } label: {
+                    thumb
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: 250, maxHeight: 140)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(localURL == nil && (!hasRemotePayload || isDownloading))
+            }
+
+            Button {
+                if let localURL {
+                    onPreview(localURL)
+                } else if hasRemotePayload && !isDownloading {
+                    onDownload()
                 }
             } label: {
                 HStack(spacing: 10) {
@@ -119,16 +444,80 @@ private struct AttachmentBubbleCard: View {
                             .font(.caption2)
                             .foregroundStyle(isOutgoing ? .white.opacity(0.8) : .secondary)
                     }
+
+                    Spacer(minLength: 4)
+
+                    if isDownloading {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if localURL == nil && hasRemotePayload {
+                        Image(systemName: "arrow.down.circle")
+                            .foregroundStyle(isOutgoing ? .white : .accentColor)
+                    }
                 }
-                .padding(8)
-                .frame(maxWidth: 260, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isOutgoing ? Color.black.opacity(0.15) : Color.secondary.opacity(0.1))
-                )
             }
             .buttonStyle(.plain)
-            .disabled(attachment.localPath == nil)
+            .disabled(localURL == nil && (!hasRemotePayload || isDownloading))
+
+            if let localURL {
+                actionRow(url: localURL, primaryTitle: "View")
+            } else if hasRemotePayload {
+                Button {
+                    if !isDownloading { onDownload() }
+                } label: {
+                    Label(isDownloading ? "Downloading..." : "Download", systemImage: "arrow.down.circle")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .tint(isOutgoing ? .white : .accentColor)
+                .disabled(isDownloading)
+            } else {
+                Text("Re-link in Settings to fetch older file")
+                    .font(.caption2)
+                    .foregroundStyle(isOutgoing ? .white.opacity(0.75) : .secondary)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: 266, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isOutgoing ? Color.black.opacity(0.15) : Color.secondary.opacity(0.1))
+        )
+    }
+
+    @ViewBuilder
+    private func actionRow(url: URL, primaryTitle: String) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                onPreview(url)
+            } label: {
+                Label(primaryTitle, systemImage: "eye")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .tint(isOutgoing ? .white : .accentColor)
+
+            #if os(macOS)
+            Button {
+                onSave(url)
+            } label: {
+                Label("Save", systemImage: "square.and.arrow.down")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .tint(isOutgoing ? .white : .accentColor)
+            #else
+            ShareLink(item: url) {
+                Label("Save", systemImage: "square.and.arrow.up")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .tint(isOutgoing ? .white : .accentColor)
+            #endif
         }
     }
 
@@ -151,8 +540,12 @@ private struct AttachmentBubbleCard: View {
         let sizeText = attachment.byteSize > 0
             ? ByteCountFormatter.string(fromByteCount: attachment.byteSize, countStyle: .file)
             : nil
-        if attachment.mimeType.hasPrefix("audio/") { return "Audio Message" }
-        if attachment.mimeType.hasPrefix("video/") { return "Video" }
+        if attachment.mimeType.hasPrefix("audio/") {
+            return sizeText.map { "Audio · \($0)" } ?? "Audio Message"
+        }
+        if attachment.mimeType.hasPrefix("video/") {
+            return sizeText.map { "Video · \($0)" } ?? "Video"
+        }
         if let sizeText, !ext.isEmpty { return "\(ext) · \(sizeText)" }
         if !ext.isEmpty { return "\(ext) Document" }
         return sizeText ?? "Attachment"
@@ -165,12 +558,6 @@ private struct AttachmentBubbleCard: View {
         #else
         guard let uiImage = UIImage(contentsOfFile: path) else { return nil }
         return Image(uiImage: uiImage)
-        #endif
-    }
-
-    private func openLocalAttachment(path: String) {
-        #if os(macOS)
-        NSWorkspace.shared.open(URL(fileURLWithPath: path))
         #endif
     }
 }

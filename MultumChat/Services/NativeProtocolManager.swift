@@ -1,0 +1,567 @@
+import Foundation
+import Observation
+import OSLog
+import MultumCore
+import MultumProviders
+
+private let protocolLogger = Logger(subsystem: "enotix.MultumChat", category: "NativeProtocols")
+
+@MainActor
+@Observable
+public final class NativeProtocolManager {
+    public private(set) var qrCodePayloadByAccount: [UUID: String] = [:]
+    public private(set) var needsPasswordHintByAccount: [UUID: String] = [:]
+    public private(set) var authStatusByAccount: [UUID: String] = [:]
+    public private(set) var connectedIdentifierByAccount: [UUID: String] = [:]
+    public private(set) var authErrorByAccount: [UUID: String] = [:]
+    public private(set) var isConnectedByAccount: [UUID: Bool] = [:]
+
+    public var onConversationUpdate: (@MainActor (NativeConversationUpdate) -> Void)?
+    public var onMessagesReceived: (@MainActor (UUID, ProviderID, [NativeMessagePayload]) -> Void)?
+    public var onReactionReceived: (@MainActor (UUID, NativeReactionPayload) -> Void)?
+    public var onMessageDeleted: (@MainActor (UUID, String, String) -> Void)?
+    public var onReceiptReceived: (@MainActor (UUID, NativeReceiptPayload) -> Void)?
+    public var onOutboxRead: (@MainActor (UUID, String, Int) -> Void)?
+    public var onAccountIdentifierDetected: (@MainActor (UUID, String) -> Void)?
+    public var onSyncStatusChange: (@MainActor (UUID, Bool, String?) -> Void)?
+
+    private var whatsappSessions: [UUID: WhatsAppNativeSession] = [:]
+    private var telegramSessions: [UUID: TelegramNativeSession] = [:]
+
+    private static let telegramAPIIDKey = "multum.telegram.apiID"
+    private static let telegramAPIHashKey = "multum.telegram.apiHash"
+
+    public init() {}
+
+    public var savedTelegramAPIID: Int {
+        UserDefaults.standard.integer(forKey: Self.telegramAPIIDKey)
+    }
+
+    public var savedTelegramAPIHash: String {
+        UserDefaults.standard.string(forKey: Self.telegramAPIHashKey) ?? ""
+    }
+
+    public var hasSavedTelegramAPICredentials: Bool {
+        savedTelegramAPIID > 0 && !savedTelegramAPIHash.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public func saveTelegramAPICredentials(apiID: Int, apiHash: String) {
+        UserDefaults.standard.set(apiID, forKey: Self.telegramAPIIDKey)
+        UserDefaults.standard.set(apiHash.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.telegramAPIHashKey)
+    }
+
+    public func hasSavedSession(for accountID: UUID, providerID: ProviderID) -> Bool {
+        switch providerID {
+        case .whatsapp:
+            return FileManager.default.fileExists(atPath: whatsAppDBPath(for: accountID))
+        case .telegram:
+            return FileManager.default.fileExists(atPath: telegramSessionPath(for: accountID))
+        default:
+            return false
+        }
+    }
+
+    public func startAuthSession(accountID: UUID, providerID: ProviderID) {
+        disconnect(accountID: accountID)
+        authErrorByAccount.removeValue(forKey: accountID)
+        qrCodePayloadByAccount.removeValue(forKey: accountID)
+        needsPasswordHintByAccount.removeValue(forKey: accountID)
+        connectedIdentifierByAccount.removeValue(forKey: accountID)
+
+        switch providerID {
+        case .whatsapp:
+            let base = whatsAppDBPath(for: accountID)
+            for suffix in ["", "-shm", "-wal"] {
+                try? FileManager.default.removeItem(atPath: base + suffix)
+            }
+            startWhatsAppSession(accountID: accountID, forAuth: true)
+        case .telegram:
+            try? FileManager.default.removeItem(atPath: telegramSessionPath(for: accountID))
+            startTelegramSession(accountID: accountID, forAuth: true)
+        default:
+            authErrorByAccount[accountID] = "Native protocol session is not available for \(providerID.rawValue)."
+        }
+    }
+
+    public func connect(account: Account) {
+        switch account.providerID {
+        case .whatsapp:
+            guard hasSavedSession(for: account.id, providerID: .whatsapp) else {
+                authErrorByAccount[account.id] = "WhatsApp native link required. Open Settings -> QR icon for \(account.displayName)."
+                return
+            }
+            if let existing = whatsappSessions[account.id], existing.isLoggedIn {
+                isConnectedByAccount[account.id] = true
+                return
+            }
+            startWhatsAppSession(accountID: account.id, forAuth: false)
+
+        case .telegram:
+            guard hasSavedSession(for: account.id, providerID: .telegram), hasSavedTelegramAPICredentials else {
+                authErrorByAccount[account.id] = "Telegram native link required. Open Settings -> QR icon for \(account.displayName)."
+                return
+            }
+            if let existing = telegramSessions[account.id], existing.isConnected {
+                isConnectedByAccount[account.id] = true
+                syncTelegramDialogs(accountID: account.id, session: existing)
+                return
+            }
+            startTelegramSession(accountID: account.id, forAuth: false)
+
+        default:
+            break
+        }
+    }
+
+    public func submitTelegramPassword(_ password: String, accountID: UUID) {
+        guard let session = telegramSessions[accountID] else { return }
+        needsPasswordHintByAccount.removeValue(forKey: accountID)
+        authStatusByAccount[accountID] = "Verifying 2FA password..."
+        session.submitPassword(password)
+    }
+
+    public func syncConversations(account: Account) {
+        switch account.providerID {
+        case .whatsapp:
+            connect(account: account)
+        case .telegram:
+            if let existing = telegramSessions[account.id], existing.isConnected {
+                syncTelegramDialogs(accountID: account.id, session: existing)
+            } else {
+                connect(account: account)
+            }
+        default:
+            break
+        }
+    }
+
+    public func syncMessages(account: Account, conversation: Conversation) {
+        guard account.providerID == .telegram,
+              let session = telegramSessions[account.id],
+              session.isConnected else {
+            return
+        }
+        onSyncStatusChange?(account.id, true, nil)
+        let remoteID = conversation.remoteID
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try session.fetchHistory(chatRemoteID: remoteID, offsetMessageID: 0, limit: 50)
+                await MainActor.run {
+                    self?.onSyncStatusChange?(account.id, false, nil)
+                }
+            } catch {
+                protocolLogger.error("Telegram fetchHistory failed: \(error.localizedDescription, privacy: .public)")
+                await MainActor.run {
+                    self?.onSyncStatusChange?(account.id, false, error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    public func loadOlderMessages(account: Account, conversation: Conversation, oldestMessage: Message?) -> Bool {
+        switch account.providerID {
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else { return false }
+            let offsetID: Int
+            if let oldest = oldestMessage {
+                let raw = oldest.remoteID.hasPrefix("tg-")
+                    ? String(oldest.remoteID.dropFirst(3))
+                    : oldest.remoteID
+                offsetID = Int(raw) ?? 0
+            } else {
+                offsetID = 0
+            }
+            guard offsetID > 0 else { return false }
+            let remoteID = conversation.remoteID
+            Task.detached(priority: .userInitiated) {
+                do {
+                    try session.fetchHistory(chatRemoteID: remoteID, offsetMessageID: offsetID, limit: 50)
+                } catch {
+                    protocolLogger.error("Telegram older history failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            return true
+
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn, let oldest = oldestMessage else {
+                return false
+            }
+            let chatRemoteID = conversation.remoteID
+            Task.detached(priority: .userInitiated) {
+                do {
+                    try session.requestOlderHistory(
+                        chatRemoteID: chatRemoteID,
+                        oldestMessageID: oldest.remoteID,
+                        oldestSenderID: oldest.senderID,
+                        oldestIsFromMe: oldest.isOutgoing,
+                        oldestTimestamp: oldest.timestamp,
+                        count: 50
+                    )
+                } catch {
+                    protocolLogger.error("WhatsApp older history request failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            return true
+
+        default:
+            return false
+        }
+    }
+
+    public func sendMessage(
+        account: Account,
+        conversation: Conversation,
+        body: String,
+        replyTo: Message?
+    ) async throws -> String? {
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp native session is not connected.")
+            }
+            let remoteID = conversation.remoteID
+            let replyID = replyTo?.remoteID
+            return try await Task.detached(priority: .userInitiated) {
+                try session.sendTextMessage(chatRemoteID: remoteID, body: body, replyToID: replyID)
+            }.value
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram native session is not connected.")
+            }
+            let remoteID = conversation.remoteID
+            let replyInt: Int = {
+                guard let raw = replyTo?.remoteID else { return 0 }
+                let trimmed = raw.hasPrefix("tg-") ? String(raw.dropFirst(3)) : raw
+                return Int(trimmed) ?? 0
+            }()
+            let sentID = try await Task.detached(priority: .userInitiated) {
+                try session.sendTextMessage(chatRemoteID: remoteID, body: body, replyToMessageID: replyInt)
+            }.value
+            return sentID > 0 ? "tg-\(sentID)" : nil
+
+        default:
+            return nil
+        }
+    }
+
+    public func downloadAttachment(
+        account: Account,
+        messageRemoteID: String,
+        attachment: MessageAttachment
+    ) async throws -> String {
+        guard let payload = attachment.remotePayload, !payload.isEmpty else {
+            throw ProviderError.networkFailure("Missing remote media metadata for \(attachment.filename).")
+        }
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
+            }
+            let filename = attachment.filename
+            return try await Task.detached(priority: .userInitiated) {
+                try session.downloadMedia(messageRemoteID: messageRemoteID, filename: filename, remotePayload: payload)
+            }.value
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram session is not connected yet.")
+            }
+            let filename = attachment.filename
+            return try await Task.detached(priority: .userInitiated) {
+                try session.downloadMedia(messageRemoteID: messageRemoteID, filename: filename, remotePayload: payload)
+            }.value
+
+        default:
+            throw ProviderError.networkFailure("On-demand media download is not available for \(account.providerID.rawValue).")
+        }
+    }
+
+    public func sendReaction(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        emoji: String
+    ) async throws {
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let targetID = message.remoteID
+            let targetSenderID = message.senderID
+            let targetIsFromMe = message.isOutgoing
+            try await Task.detached(priority: .userInitiated) {
+                try session.sendReaction(
+                    chatRemoteID: chatRemoteID,
+                    targetMessageID: targetID,
+                    targetSenderID: targetSenderID,
+                    targetIsFromMe: targetIsFromMe,
+                    emoji: emoji
+                )
+            }.value
+
+        default:
+            throw ProviderError.networkFailure("Sending reactions is not supported yet for \(account.providerID.rawValue).")
+        }
+    }
+
+    public func deleteMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message
+    ) async throws {
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let targetID = message.remoteID
+            let targetSenderID = message.senderID
+            let targetIsFromMe = message.isOutgoing
+            try await Task.detached(priority: .userInitiated) {
+                try session.revokeMessage(
+                    chatRemoteID: chatRemoteID,
+                    targetMessageID: targetID,
+                    targetSenderID: targetSenderID,
+                    targetIsFromMe: targetIsFromMe
+                )
+            }.value
+
+        default:
+            break
+        }
+    }
+
+    public func disconnect(accountID: UUID) {
+        whatsappSessions.removeValue(forKey: accountID)?.stop()
+        telegramSessions.removeValue(forKey: accountID)?.stop()
+        isConnectedByAccount.removeValue(forKey: accountID)
+        qrCodePayloadByAccount.removeValue(forKey: accountID)
+        needsPasswordHintByAccount.removeValue(forKey: accountID)
+    }
+
+    public func logout(accountID: UUID) {
+        if let wa = whatsappSessions.removeValue(forKey: accountID) {
+            Task.detached { try? wa.logout() }
+        }
+        if let tg = telegramSessions.removeValue(forKey: accountID) {
+            Task.detached { try? tg.logout() }
+        }
+        try? FileManager.default.removeItem(atPath: whatsAppDBPath(for: accountID))
+        try? FileManager.default.removeItem(atPath: telegramSessionPath(for: accountID))
+        isConnectedByAccount.removeValue(forKey: accountID)
+        qrCodePayloadByAccount.removeValue(forKey: accountID)
+        needsPasswordHintByAccount.removeValue(forKey: accountID)
+        connectedIdentifierByAccount.removeValue(forKey: accountID)
+    }
+
+    // MARK: - Private Session Builders
+
+    private func startWhatsAppSession(accountID: UUID, forAuth: Bool) {
+        whatsappSessions.removeValue(forKey: accountID)?.stop()
+        authStatusByAccount[accountID] = forAuth ? "Connecting to WhatsApp servers..." : "Reconnecting WhatsApp..."
+
+        let callbacks = WhatsAppNativeCallbacks(
+            onQRCode: { [weak self] id, qr in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.qrCodePayloadByAccount[id] = qr
+                    self.authStatusByAccount[id] = "Scan QR code with WhatsApp on your phone"
+                }
+            },
+            onConnected: { [weak self] id, phone, pushName in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.isConnectedByAccount[id] = true
+                    self.qrCodePayloadByAccount.removeValue(forKey: id)
+                    self.authErrorByAccount.removeValue(forKey: id)
+                    let resolved = !phone.isEmpty ? phone : pushName
+                    if !resolved.isEmpty {
+                        self.connectedIdentifierByAccount[id] = resolved
+                        self.onAccountIdentifierDetected?(id, resolved)
+                    } else {
+                        self.connectedIdentifierByAccount[id] = "WhatsApp"
+                    }
+                    self.authStatusByAccount[id] = "Connected"
+                    protocolLogger.info("WhatsApp connected for \(id.uuidString, privacy: .public)")
+                }
+            },
+            onDisconnected: { [weak self] id, reason in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.isConnectedByAccount[id] = false
+                    self.authStatusByAccount[id] = reason
+                    protocolLogger.warning("WhatsApp disconnected (\(id.uuidString, privacy: .public)): \(reason, privacy: .public)")
+                }
+            },
+            onConversation: { [weak self] conv in
+                Task { @MainActor in
+                    self?.onConversationUpdate?(conv)
+                }
+            },
+            onMessages: { [weak self] id, payloads in
+                Task { @MainActor in
+                    self?.onMessagesReceived?(id, .whatsapp, payloads)
+                }
+            },
+            onReaction: { [weak self] id, reaction in
+                Task { @MainActor in
+                    self?.onReactionReceived?(id, reaction)
+                }
+            },
+            onMessageDeleted: { [weak self] id, chatRemoteID, messageRemoteID in
+                Task { @MainActor in
+                    self?.onMessageDeleted?(id, chatRemoteID, messageRemoteID)
+                }
+            },
+            onReceipt: { [weak self] id, receipt in
+                Task { @MainActor in
+                    self?.onReceiptReceived?(id, receipt)
+                }
+            }
+        )
+
+        do {
+            let session = try WhatsAppNativeSession(
+                accountID: accountID,
+                dbPath: whatsAppDBPath(for: accountID),
+                mediaDirectoryPath: attachmentsDirPath(),
+                callbacks: callbacks
+            )
+            whatsappSessions[accountID] = session
+            try session.start()
+        } catch {
+            authErrorByAccount[accountID] = error.localizedDescription
+            authStatusByAccount[accountID] = "Failed to start WhatsApp"
+            protocolLogger.error("WhatsApp start failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func startTelegramSession(accountID: UUID, forAuth: Bool) {
+        guard hasSavedTelegramAPICredentials else {
+            authErrorByAccount[accountID] = "Telegram API ID and API Hash are required."
+            return
+        }
+        telegramSessions.removeValue(forKey: accountID)?.stop()
+        authStatusByAccount[accountID] = forAuth ? "Connecting to Telegram MTProto..." : "Reconnecting Telegram..."
+
+        let callbacks = TelegramNativeCallbacks(
+            onQRCode: { [weak self] id, loginURL in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.qrCodePayloadByAccount[id] = loginURL
+                    self.needsPasswordHintByAccount.removeValue(forKey: id)
+                    self.authStatusByAccount[id] = "Scan QR code in Telegram -> Settings -> Devices"
+                }
+            },
+            onNeedPassword: { [weak self] id, hint in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.qrCodePayloadByAccount.removeValue(forKey: id)
+                    self.needsPasswordHintByAccount[id] = hint
+                    self.authStatusByAccount[id] = "Two-Step Verification password required"
+                }
+            },
+            onConnected: { [weak self] id, identifier, displayName in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.isConnectedByAccount[id] = true
+                    self.qrCodePayloadByAccount.removeValue(forKey: id)
+                    self.needsPasswordHintByAccount.removeValue(forKey: id)
+                    self.authErrorByAccount.removeValue(forKey: id)
+                    let resolved = !identifier.isEmpty ? identifier : displayName
+                    self.connectedIdentifierByAccount[id] = resolved.isEmpty ? "Telegram" : resolved
+                    if !resolved.isEmpty {
+                        self.onAccountIdentifierDetected?(id, resolved)
+                    }
+                    self.authStatusByAccount[id] = "Connected"
+                    protocolLogger.info("Telegram MTProto connected for \(id.uuidString, privacy: .public)")
+                }
+            },
+            onDisconnected: { [weak self] id, reason in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.isConnectedByAccount[id] = false
+                    self.authErrorByAccount[id] = reason
+                    self.authStatusByAccount[id] = "Disconnected: \(reason)"
+                    protocolLogger.warning("Telegram disconnected (\(id.uuidString, privacy: .public)): \(reason, privacy: .public)")
+                }
+            },
+            onConversation: { [weak self] conv in
+                Task { @MainActor in
+                    self?.onConversationUpdate?(conv)
+                }
+            },
+            onMessages: { [weak self] id, payloads in
+                Task { @MainActor in
+                    self?.onMessagesReceived?(id, .telegram, payloads)
+                }
+            },
+            onOutboxRead: { [weak self] id, chatRemoteID, maxMessageID in
+                Task { @MainActor in
+                    self?.onOutboxRead?(id, chatRemoteID, maxMessageID)
+                }
+            }
+        )
+
+        do {
+            let session = try TelegramNativeSession(
+                accountID: accountID,
+                apiID: savedTelegramAPIID,
+                apiHash: savedTelegramAPIHash,
+                sessionPath: telegramSessionPath(for: accountID),
+                mediaDirectoryPath: attachmentsDirPath(),
+                callbacks: callbacks
+            )
+            telegramSessions[accountID] = session
+            try session.start()
+        } catch {
+            authErrorByAccount[accountID] = error.localizedDescription
+            authStatusByAccount[accountID] = "Failed to start Telegram"
+            protocolLogger.error("Telegram start failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func syncTelegramDialogs(accountID: UUID, session: TelegramNativeSession) {
+        onSyncStatusChange?(accountID, true, nil)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try session.syncDialogs(limit: 60)
+                await MainActor.run {
+                    self?.onSyncStatusChange?(accountID, false, nil)
+                }
+            } catch {
+                protocolLogger.error("Telegram syncDialogs failed: \(error.localizedDescription, privacy: .public)")
+                await MainActor.run {
+                    self?.onSyncStatusChange?(accountID, false, error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func appSupportBase() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+    }
+
+    private func whatsAppDBPath(for accountID: UUID) -> String {
+        appSupportBase()
+            .appendingPathComponent("MultumChat/WhatsMeow/\(accountID.uuidString).db")
+            .path
+    }
+
+    private func telegramSessionPath(for accountID: UUID) -> String {
+        appSupportBase()
+            .appendingPathComponent("MultumChat/Telegram/\(accountID.uuidString).session.json")
+            .path
+    }
+
+    private func attachmentsDirPath() -> String {
+        appSupportBase()
+            .appendingPathComponent("MultumChat/Attachments", isDirectory: true)
+            .path
+    }
+}

@@ -61,6 +61,8 @@ public final class AppState {
     public var isLoadingMessages: Bool = false
     public var isLoadingOlderMessages: Bool = false
     public private(set) var historyEndNoteByConversation: [UUID: String] = [:]
+    public private(set) var downloadingAttachmentIDs: Set<UUID> = []
+    public private(set) var attachmentErrorByID: [UUID: String] = [:]
     public var isSyncing: Bool = false
     public var syncStatusMessage: String?
     public var lastSyncBanner: String?
@@ -72,6 +74,7 @@ public final class AppState {
     public let callCoordinator = CallCoordinator()
     public let intelligenceEngine = LocalIntelligenceEngine()
     public let notificationCoordinator = NotificationCoordinator()
+    public let nativeProtocols = NativeProtocolManager()
     public let webBridge = WebSessionBridge()
     public let registry = ProviderRegistry.shared
     public let keychain: KeychainStore
@@ -82,6 +85,11 @@ public final class AppState {
     private var syncingAccountLabels: [UUID: String] = [:]
     private var lastOlderLoadByConversation: [UUID: Date] = [:]
     private var activeOlderLoadToken: UUID?
+    private var pendingNativePersistence: Task<Void, Never>?
+    private var reloadDebounceTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
+    private var bufferedConversationsByAccount: [UUID: [NativeConversationUpdate]] = [:]
+    private var bufferedMessagesByAccount: [UUID: [(ProviderID, [NativeMessagePayload])]] = [:]
 
     public init(storageProfile: StorageProfile = .resolveCurrent()) {
         self.storageProfile = storageProfile
@@ -100,6 +108,7 @@ public final class AppState {
             let dbPath = Self.databasePath(fileName: storageProfile.databaseFileName)
             let sqlite = try SQLiteStore(path: dbPath)
             self.store = sqlite
+            self.wireNativeProtocolCallbacks(store: sqlite)
             self.syncCoordinator = SyncCoordinator(
                 store: sqlite,
                 registry: registry,
@@ -119,6 +128,7 @@ public final class AppState {
             }
 
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
+                connectNativeAccounts()
                 syncWebAccounts()
             }
 
@@ -204,12 +214,24 @@ public final class AppState {
             }
             messages = try await store.fetchMessages(conversationID: id, limit: 500)
             smartReplies = await intelligenceEngine.quickReplies(for: messages)
+            scheduleMediaPrefetch(for: id)
 
             if let conv = conversations.first(where: { $0.id == id }),
                let acc = account(for: conv.accountID),
                !acc.isDemo,
                let desc = registry.descriptor(for: acc.providerID) {
-                if desc.webLoginURL != nil {
+                if desc.authStrategy == .qrOrPhone {
+                    if acc.providerID == .telegram {
+                        isLoadingMessages = true
+                        nativeProtocols.syncMessages(account: acc, conversation: conv)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
+                            guard let self, self.selectedConversationID == id else { return }
+                            self.isLoadingMessages = false
+                        }
+                    } else {
+                        nativeProtocols.connect(account: acc)
+                    }
+                } else if desc.webLoginURL != nil {
                     isLoadingMessages = true
                     webBridge.syncMessages(account: acc, conversation: conv, descriptor: desc) { [weak self] fetched in
                         guard let self else { return }
@@ -263,7 +285,7 @@ public final class AppState {
               let acc = account(for: conv.accountID),
               !acc.isDemo,
               let desc = registry.descriptor(for: acc.providerID),
-              desc.webLoginURL != nil else {
+              desc.authStrategy == .qrOrPhone || desc.webLoginURL != nil else {
             return
         }
 
@@ -280,6 +302,16 @@ public final class AppState {
             guard let self, self.activeOlderLoadToken == token else { return }
             self.isLoadingOlderMessages = false
             self.activeOlderLoadToken = nil
+        }
+
+        if desc.authStrategy == .qrOrPhone {
+            let dispatched = nativeProtocols.loadOlderMessages(account: acc, conversation: conv, oldestMessage: messages.first)
+            if !dispatched {
+                isLoadingOlderMessages = false
+                activeOlderLoadToken = nil
+                historyEndNoteByConversation[id] = "Beginning of synced history or native session not linked yet."
+            }
+            return
         }
 
         let previousCount = self.messages.count
@@ -315,19 +347,49 @@ public final class AppState {
               let store else { return }
 
         let targetReply = explicitReplyTo ?? replyTarget
+        let replyPreviewText: String? = {
+            guard let targetReply else { return nil }
+            let trimmedBody = targetReply.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedBody.isEmpty { return trimmedBody }
+            if let firstAtt = targetReply.attachments.first { return "📎 \(firstAtt.filename)" }
+            return nil
+        }()
         let credentials = keychain.load(for: acc.id)
         let provider = registry.provider(for: acc.providerID)
 
         do {
-            let newMessage: Message
+            var newMessage: Message
             if let provider {
-                newMessage = try await provider.sendMessage(
+                let draft = try await provider.sendMessage(
                     account: acc,
                     conversation: conv,
                     body: trimmed,
                     replyTo: targetReply,
                     subject: explicitSubject,
                     credentials: credentials
+                )
+                newMessage = Message(
+                    id: draft.id,
+                    conversationID: draft.conversationID,
+                    accountID: draft.accountID,
+                    providerID: draft.providerID,
+                    remoteID: draft.remoteID,
+                    senderID: draft.senderID,
+                    senderName: draft.senderName,
+                    senderAddress: draft.senderAddress,
+                    body: draft.body,
+                    subject: draft.subject,
+                    timestamp: draft.timestamp,
+                    isOutgoing: draft.isOutgoing,
+                    replyToMessageID: draft.replyToMessageID ?? targetReply?.remoteID,
+                    replyToSenderName: targetReply?.senderName,
+                    replyToPreview: replyPreviewText,
+                    emailMessageID: draft.emailMessageID,
+                    inReplyToHeader: draft.inReplyToHeader,
+                    referencesHeader: draft.referencesHeader,
+                    threadID: draft.threadID,
+                    attachments: draft.attachments,
+                    reactions: draft.reactions
                 )
             } else {
                 newMessage = Message(
@@ -342,12 +404,43 @@ public final class AppState {
                     subject: explicitSubject,
                     timestamp: Date(),
                     isOutgoing: true,
-                    replyToMessageID: targetReply?.remoteID
+                    replyToMessageID: targetReply?.remoteID,
+                    replyToSenderName: targetReply?.senderName,
+                    replyToPreview: replyPreviewText
                 )
             }
 
-            if !acc.isDemo, let desc = registry.descriptor(for: acc.providerID), desc.webLoginURL != nil {
-                webBridge.sendMessage(account: acc, conversation: conv, body: trimmed, descriptor: desc) { _ in }
+            if !acc.isDemo, let desc = registry.descriptor(for: acc.providerID) {
+                if desc.authStrategy == .qrOrPhone {
+                    if let nativeRemoteID = try await nativeProtocols.sendMessage(
+                        account: acc,
+                        conversation: conv,
+                        body: trimmed,
+                        replyTo: targetReply
+                    ), !nativeRemoteID.isEmpty {
+                        newMessage = Message(
+                            id: newMessage.id,
+                            conversationID: newMessage.conversationID,
+                            accountID: newMessage.accountID,
+                            providerID: newMessage.providerID,
+                            remoteID: nativeRemoteID,
+                            senderID: newMessage.senderID,
+                            senderName: newMessage.senderName,
+                            senderAddress: newMessage.senderAddress,
+                            body: newMessage.body,
+                            subject: newMessage.subject,
+                            timestamp: newMessage.timestamp,
+                            isOutgoing: true,
+                            replyToMessageID: newMessage.replyToMessageID,
+                            replyToSenderName: newMessage.replyToSenderName,
+                            replyToPreview: newMessage.replyToPreview,
+                            attachments: newMessage.attachments,
+                            reactions: newMessage.reactions
+                        )
+                    }
+                } else if desc.webLoginURL != nil {
+                    webBridge.sendMessage(account: acc, conversation: conv, body: trimmed, descriptor: desc) { _ in }
+                }
             }
 
             try await store.upsertMessages([newMessage])
@@ -393,8 +486,11 @@ public final class AppState {
 
             try await store.upsertAccount(account)
             await reloadAll()
+            await flushBufferedNativeEvents(for: account.id, store: store)
 
-            if let desc = registry.descriptor(for: providerID), desc.webLoginURL != nil {
+            if let desc = registry.descriptor(for: providerID), desc.authStrategy == .qrOrPhone {
+                nativeProtocols.connect(account: account)
+            } else if let desc = registry.descriptor(for: providerID), desc.webLoginURL != nil {
                 syncWebAccount(account, descriptor: desc)
             } else if let provider = registry.provider(for: providerID) {
                 let label = registry.descriptor(for: providerID)?.displayName ?? providerID.rawValue
@@ -435,6 +531,8 @@ public final class AppState {
     public func deleteAccount(id: UUID) async {
         guard let store else { return }
         endAccountSync(accountID: id)
+        clearBufferedNativeEvents(for: id)
+        nativeProtocols.logout(accountID: id)
         webBridge.evict(accountID: id)
         if let acc = account(for: id), let provider = registry.provider(for: acc.providerID) {
             await provider.disconnect(account: acc)
@@ -453,10 +551,266 @@ public final class AppState {
         isSyncing = true
         defer { isSyncing = false }
         let summary = await syncCoordinator.syncAllAccounts()
+        connectNativeAccounts()
         syncWebAccounts()
         await reloadAll()
         if !summary.errors.isEmpty {
             lastSyncBanner = summary.errors.joined(separator: "; ")
+        }
+    }
+
+    public func connectNativeAccounts() {
+        var unlinkedLabels: [String] = []
+        for acc in accounts where !acc.isDemo {
+            guard let desc = registry.descriptor(for: acc.providerID), desc.authStrategy == .qrOrPhone else { continue }
+            if nativeProtocols.hasSavedSession(for: acc.id, providerID: acc.providerID) {
+                nativeProtocols.connect(account: acc)
+            } else {
+                unlinkedLabels.append("\(desc.displayName) (\(acc.displayName))")
+            }
+        }
+        if !unlinkedLabels.isEmpty {
+            lastSyncBanner = "Open Settings -> QR icon to link native protocol for: \(unlinkedLabels.joined(separator: ", "))."
+        }
+    }
+
+    public func clearBufferedNativeEvents(for accountID: UUID) {
+        bufferedConversationsByAccount.removeValue(forKey: accountID)
+        bufferedMessagesByAccount.removeValue(forKey: accountID)
+    }
+
+    public func prepareAccountForNativeRelink(accountID: UUID) async {
+        guard let store else { return }
+        try? await store.clearEmptyConversations(accountID: accountID)
+        await reloadAll()
+    }
+
+    private func flushBufferedNativeEvents(for accountID: UUID, store: SQLiteStore) async {
+        let bufferedConvs = bufferedConversationsByAccount.removeValue(forKey: accountID) ?? []
+        let bufferedMsgs = bufferedMessagesByAccount.removeValue(forKey: accountID) ?? []
+        guard !bufferedConvs.isEmpty || !bufferedMsgs.isEmpty else { return }
+
+        enqueueNativePersistence { [weak self] in
+            guard let self else { return }
+            for update in bufferedConvs {
+                await self.persistNativeConversation(update, store: store)
+            }
+            for (providerID, payloads) in bufferedMsgs {
+                await self.persistNativeMessages(accountID: accountID, providerID: providerID, payloads: payloads, store: store)
+            }
+            await self.reloadAll()
+            if self.selectedConversationID == nil, let first = self.filteredConversations.first {
+                await self.selectConversation(first.id)
+            }
+        }
+        await pendingNativePersistence?.value
+    }
+
+    private func persistNativeConversation(_ update: NativeConversationUpdate, store: SQLiteStore) async {
+        let acc = self.account(for: update.accountID)
+        let providerID = acc?.providerID ?? (update.remoteID.hasPrefix("tg-") ? .telegram : .whatsapp)
+        let accLabel = acc?.displayName ?? providerID.rawValue
+        let conv = Conversation(
+            accountID: update.accountID,
+            providerID: providerID,
+            remoteID: update.remoteID,
+            title: update.title,
+            subtitle: update.isGroup ? "Group · \(accLabel)" : accLabel,
+            isGroup: update.isGroup,
+            participantNames: [update.title],
+            unreadCount: update.unreadCount,
+            lastMessageAt: update.lastMessageTimestamp,
+            lastMessagePreview: update.lastMessagePreview
+        )
+        try? await store.upsertConversation(conv)
+        self.scheduleDebouncedReload()
+    }
+
+    private func persistNativeMessages(
+        accountID: UUID,
+        providerID: ProviderID,
+        payloads: [NativeMessagePayload],
+        store: SQLiteStore
+    ) async {
+        let grouped = Dictionary(grouping: payloads, by: \.conversationRemoteID)
+        var existingByRemote: [String: Conversation] = [:]
+        if let fetchedConvs = try? await store.fetchConversations(accountID: accountID) {
+            for c in fetchedConvs {
+                existingByRemote[c.remoteID] = c
+            }
+        }
+
+        var touchedSelected = false
+        for (convRemoteID, items) in grouped where !convRemoteID.isEmpty {
+            let conv: Conversation
+            if let existing = existingByRemote[convRemoteID] {
+                conv = existing
+            } else {
+                let latest = items.max(by: { $0.timestamp < $1.timestamp })
+                let created = Conversation(
+                    accountID: accountID,
+                    providerID: providerID,
+                    remoteID: convRemoteID,
+                    title: latest?.senderName ?? convRemoteID,
+                    subtitle: self.account(for: accountID)?.displayName,
+                    isGroup: convRemoteID.contains("@g.us") || convRemoteID.hasPrefix("tg-peer:-"),
+                    lastMessageAt: latest.map { Date(timeIntervalSince1970: TimeInterval($0.timestamp)) } ?? Date(),
+                    lastMessagePreview: latest?.body ?? ""
+                )
+                try? await store.upsertConversation(created)
+                let refetched = (try? await store.fetchConversations(accountID: accountID))?.first(where: { $0.remoteID == convRemoteID })
+                conv = refetched ?? created
+            }
+
+            let mapped = NativeProtocolMapper.toMessages(
+                items,
+                accountID: accountID,
+                conversationID: conv.id,
+                providerID: providerID
+            )
+            if !mapped.isEmpty {
+                try? await store.upsertMessages(mapped)
+                if self.selectedConversationID == conv.id {
+                    touchedSelected = true
+                }
+            }
+        }
+
+        if touchedSelected, let selID = self.selectedConversationID {
+            self.isLoadingMessages = false
+            self.isLoadingOlderMessages = false
+            self.activeOlderLoadToken = nil
+            self.messages = (try? await store.fetchMessages(conversationID: selID, limit: 500)) ?? self.messages
+            self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
+            self.scheduleMediaPrefetch(for: selID)
+        }
+        self.scheduleDebouncedReload()
+    }
+
+    private func enqueueNativePersistence(_ work: @escaping @MainActor () async -> Void) {
+        let previous = pendingNativePersistence
+        pendingNativePersistence = Task { @MainActor in
+            _ = await previous?.value
+            await work()
+        }
+    }
+
+    private func scheduleDebouncedReload() {
+        reloadDebounceTask?.cancel()
+        reloadDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled, let self else { return }
+            await self.reloadAll()
+            if self.selectedConversationID == nil, let first = self.filteredConversations.first {
+                await self.selectConversation(first.id)
+            }
+        }
+    }
+
+    private func wireNativeProtocolCallbacks(store: SQLiteStore) {
+        nativeProtocols.onAccountIdentifierDetected = { [weak self] accountID, detectedID in
+            Task { @MainActor in
+                await self?.updateAccountIdentifier(accountID: accountID, identifier: detectedID)
+            }
+        }
+
+        nativeProtocols.onSyncStatusChange = { [weak self] accountID, isSyncingNow, errorText in
+            guard let self else { return }
+            let label = self.account(for: accountID)
+                .flatMap { self.registry.descriptor(for: $0.providerID)?.displayName } ?? "Native"
+            if isSyncingNow {
+                self.beginAccountSync(accountID: accountID, label: label)
+            } else {
+                self.endAccountSync(accountID: accountID)
+                if let selID = self.selectedConversationID,
+                   self.conversations.first(where: { $0.id == selID })?.accountID == accountID {
+                    self.isLoadingMessages = false
+                }
+                if let errorText, !errorText.isEmpty {
+                    self.lastSyncBanner = "\(label): \(errorText)"
+                }
+            }
+        }
+
+        nativeProtocols.onConversationUpdate = { [weak self] update in
+            guard let self else { return }
+            if self.account(for: update.accountID) == nil {
+                self.bufferedConversationsByAccount[update.accountID, default: []].append(update)
+                return
+            }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                await self.persistNativeConversation(update, store: store)
+            }
+        }
+
+        nativeProtocols.onMessagesReceived = { [weak self] accountID, providerID, payloads in
+            guard let self, !payloads.isEmpty else { return }
+            if self.account(for: accountID) == nil {
+                self.bufferedMessagesByAccount[accountID, default: []].append((providerID, payloads))
+                return
+            }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                await self.persistNativeMessages(accountID: accountID, providerID: providerID, payloads: payloads, store: store)
+            }
+        }
+
+        nativeProtocols.onReactionReceived = { [weak self] accountID, payload in
+            guard let self else { return }
+            let reaction = payload.toMessageReaction()
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                if let convID = try? await store.applyReaction(
+                    accountID: accountID,
+                    targetMessageRemoteID: payload.targetMessageRemoteID,
+                    reaction: reaction
+                ), convID == self.selectedConversationID {
+                    self.messages = (try? await store.fetchMessages(conversationID: convID, limit: 500)) ?? self.messages
+                }
+            }
+        }
+
+        nativeProtocols.onMessageDeleted = { [weak self] accountID, _, messageRemoteID in
+            guard let self else { return }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                if let convID = try? await store.deleteMessage(accountID: accountID, remoteID: messageRemoteID) {
+                    if convID == self.selectedConversationID {
+                        self.messages.removeAll { $0.remoteID == messageRemoteID }
+                    }
+                    self.scheduleDebouncedReload()
+                }
+            }
+        }
+
+        nativeProtocols.onReceiptReceived = { [weak self] accountID, receipt in
+            guard let self,
+                  let status = MessageDeliveryStatus(rawValue: receipt.status) else { return }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                if let affected = try? await store.updateDeliveryStatus(
+                    accountID: accountID,
+                    remoteIDs: receipt.messageRemoteIDs,
+                    status: status
+                ), let selID = self.selectedConversationID, affected.contains(selID) {
+                    self.messages = (try? await store.fetchMessages(conversationID: selID, limit: 500)) ?? self.messages
+                }
+            }
+        }
+
+        nativeProtocols.onOutboxRead = { [weak self] accountID, chatRemoteID, maxMessageID in
+            guard let self else { return }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                if let convID = try? await store.markOutgoingReadUpTo(
+                    accountID: accountID,
+                    conversationRemoteID: chatRemoteID,
+                    maxNumericMessageID: maxMessageID
+                ), convID == self.selectedConversationID {
+                    self.messages = (try? await store.fetchMessages(conversationID: convID, limit: 500)) ?? self.messages
+                }
+            }
         }
     }
 
@@ -558,6 +912,155 @@ public final class AppState {
             )
         } catch {
             lastSyncBanner = error.localizedDescription
+        }
+    }
+
+    public func downloadAttachment(message: Message, attachment: MessageAttachment) async -> String? {
+        if let existing = attachment.localPath,
+           !existing.isEmpty,
+           FileManager.default.fileExists(atPath: existing) {
+            return existing
+        }
+        guard let payload = attachment.remotePayload,
+              !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            attachmentErrorByID[attachment.id] = "Re-link account in Settings to download older media."
+            return nil
+        }
+        guard let store,
+              let acc = account(for: message.accountID) else {
+            return nil
+        }
+        guard !downloadingAttachmentIDs.contains(attachment.id) else {
+            return nil
+        }
+        downloadingAttachmentIDs.insert(attachment.id)
+        attachmentErrorByID.removeValue(forKey: attachment.id)
+        defer {
+            downloadingAttachmentIDs.remove(attachment.id)
+        }
+
+        do {
+            let localPath = try await nativeProtocols.downloadAttachment(
+                account: acc,
+                messageRemoteID: message.remoteID,
+                attachment: attachment
+            )
+            guard !localPath.isEmpty else {
+                attachmentErrorByID[attachment.id] = "Empty media file returned."
+                return nil
+            }
+            let updatedAttachments = message.attachments.map { item in
+                item.id == attachment.id ? item.updatingLocalPath(localPath) : item
+            }
+            try? await store.updateMessageAttachments(messageID: message.id, attachments: updatedAttachments)
+            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
+                messages[idx] = messages[idx].updatingAttachments(updatedAttachments)
+            }
+            return localPath
+        } catch {
+            attachmentErrorByID[attachment.id] = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func toggleReaction(emoji: String, on message: Message) async {
+        guard let store,
+              let conv = selectedConversation ?? conversations.first(where: { $0.id == message.conversationID }),
+              let acc = account(for: message.accountID) else { return }
+
+        let alreadyReacted = message.reactions.contains { $0.isFromMe && $0.emoji == emoji }
+        let effectiveEmoji = alreadyReacted ? "" : emoji
+        let reaction = MessageReaction(
+            emoji: effectiveEmoji,
+            senderID: acc.accountIdentifier.isEmpty ? "me" : acc.accountIdentifier,
+            senderName: "You",
+            isFromMe: true,
+            timestamp: Date()
+        )
+
+        do {
+            _ = try await store.applyReaction(
+                accountID: message.accountID,
+                targetMessageRemoteID: message.remoteID,
+                reaction: reaction
+            )
+            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
+                var updated = messages[idx].reactions.filter { !$0.isFromMe }
+                if !effectiveEmoji.isEmpty {
+                    updated.append(reaction)
+                }
+                messages[idx] = messages[idx].updatingReactions(updated)
+            }
+
+            if !acc.isDemo, acc.providerID == .whatsapp {
+                try await nativeProtocols.sendReaction(
+                    account: acc,
+                    conversation: conv,
+                    message: message,
+                    emoji: effectiveEmoji
+                )
+            }
+        } catch {
+            lastSyncBanner = "Reaction failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func deleteMessage(_ message: Message) async {
+        guard let store,
+              let conv = selectedConversation ?? conversations.first(where: { $0.id == message.conversationID }),
+              let acc = account(for: message.accountID) else { return }
+
+        do {
+            if !acc.isDemo, acc.providerID == .whatsapp {
+                try await nativeProtocols.deleteMessage(account: acc, conversation: conv, message: message)
+            }
+            try await store.deleteMessage(id: message.id)
+            messages.removeAll { $0.id == message.id }
+            if replyTarget?.id == message.id {
+                replyTarget = nil
+            }
+            if let last = messages.last {
+                var updatedConv = conv
+                updatedConv.lastMessageAt = last.timestamp
+                updatedConv.lastMessagePreview = last.body.isEmpty
+                    ? (last.attachments.first.map { "📎 \($0.filename)" } ?? "")
+                    : last.body
+                try? await store.upsertConversation(updatedConv)
+            }
+            await reloadAll()
+        } catch {
+            lastSyncBanner = "Delete failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func scheduleMediaPrefetch(for conversationID: UUID) {
+        prefetchTask?.cancel()
+        let recentMessages = Array(messages.suffix(25).reversed())
+        var candidates: [(Message, MessageAttachment)] = []
+        for msg in recentMessages {
+            for att in msg.attachments {
+                let hasFile = att.localPath.map { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) } ?? false
+                let hasPayload = att.remotePayload.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+                guard !hasFile && hasPayload else { continue }
+                let isImage = att.mimeType.hasPrefix("image/")
+                let isCompactPDF = att.mimeType.localizedCaseInsensitiveContains("pdf") && att.byteSize > 0 && att.byteSize <= 5_000_000
+                if isImage || isCompactPDF {
+                    candidates.append((msg, att))
+                    if candidates.count >= 8 { break }
+                }
+            }
+            if candidates.count >= 8 { break }
+        }
+        guard !candidates.isEmpty else { return }
+
+        prefetchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for (msg, att) in candidates {
+                if Task.isCancelled || self.selectedConversationID != conversationID {
+                    break
+                }
+                _ = await self.downloadAttachment(message: msg, attachment: att)
+            }
         }
     }
 

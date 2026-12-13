@@ -7,6 +7,7 @@ struct SettingsView: View {
     var showsDoneButton: Bool = true
     @State private var showingAddAccount = false
     @State private var webAuthAccount: Account?
+    @State private var nativeAuthAccount: Account?
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
 
     var body: some View {
@@ -33,6 +34,24 @@ struct SettingsView: View {
             .sheet(isPresented: $showingAddAccount) {
                 AddAccountSheet()
                     .environment(appState)
+            }
+            .sheet(item: $nativeAuthAccount) { account in
+                if let desc = appState.registry.descriptor(for: account.providerID),
+                   desc.authStrategy == .qrOrPhone {
+                    NativeProtocolAuthSheet(
+                        accountID: account.id,
+                        descriptor: desc,
+                        manager: appState.nativeProtocols
+                    ) { detectedID in
+                        Task {
+                            if !detectedID.isEmpty,
+                               account.accountIdentifier.hasSuffix("Session") || account.accountIdentifier.isEmpty {
+                                await appState.updateAccountIdentifier(accountID: account.id, identifier: detectedID)
+                            }
+                            appState.nativeProtocols.syncConversations(account: account)
+                        }
+                    }
+                }
             }
             .sheet(item: $webAuthAccount) { account in
                 if let desc = appState.registry.descriptor(for: account.providerID),
@@ -85,6 +104,7 @@ struct SettingsView: View {
         let descriptor = appState.registry.descriptor(for: account.providerID)
         return HStack(spacing: 12) {
             MessengerBadgeView(descriptor: descriptor, fallbackID: account.providerID, size: 32)
+                .help(descriptor?.displayName ?? account.providerID.rawValue)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -124,15 +144,25 @@ struct SettingsView: View {
             Image(systemName: account.notificationsEnabled ? "bell.fill" : "bell.slash.fill")
                 .foregroundStyle(account.notificationsEnabled ? Color.accentColor : Color.secondary)
                 .font(.caption)
+                .help(account.notificationsEnabled ? "Notifications enabled for \(account.displayName)" : "Notifications muted for \(account.displayName)")
 
-            if descriptor?.webLoginURL != nil {
+            if descriptor?.authStrategy == .qrOrPhone {
+                Button {
+                    Task { await appState.prepareAccountForNativeRelink(accountID: account.id) }
+                    nativeAuthAccount = account
+                } label: {
+                    Image(systemName: "qrcode")
+                }
+                .buttonStyle(.borderless)
+                .help("Connect or re-link \(descriptor?.displayName ?? "account") via QR code")
+            } else if descriptor?.webLoginURL != nil {
                 Button {
                     webAuthAccount = account
                 } label: {
                     Image(systemName: "globe")
                 }
                 .buttonStyle(.borderless)
-                .help("Open local isolated Web Session login")
+                .help("Sign in or refresh \(descriptor?.displayName ?? "account") session")
             }
 
             Button(role: .destructive) {
@@ -141,6 +171,7 @@ struct SettingsView: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
+            .help("Remove \(account.displayName) account")
         }
         .padding(.vertical, 4)
     }

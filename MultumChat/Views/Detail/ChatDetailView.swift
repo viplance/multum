@@ -7,6 +7,22 @@ struct ChatDetailView: View {
 
     @State private var draftText: String = ""
     @State private var draftSubject: String = ""
+    @State private var previewItem: AttachmentPreviewItem?
+    @State private var isEmojiPickerPresented: Bool = false
+
+    private static let composerEmojis: [String] = [
+        "😀", "😂", "🥹", "😍", "🥳", "😎", "🤔", "😢",
+        "👍", "👎", "❤️", "🔥", "🎉", "👏", "🙏", "💯",
+        "✅", "👀", "🤝", "🚀", "✨", "💬", "📎", "☕️"
+    ]
+
+    private var messagesByRemoteID: [String: Message] {
+        var map: [String: Message] = [:]
+        for msg in appState.messages where !msg.remoteID.isEmpty {
+            map[msg.remoteID] = msg
+        }
+        return map
+    }
 
     private var descriptor: ProviderDescriptor? {
         appState.registry.descriptor(for: conversation.providerID)
@@ -46,9 +62,42 @@ struct ChatDetailView: View {
             Divider()
             composerArea
         }
+        .sheet(item: $previewItem) { item in
+            AttachmentPreviewSheet(item: item)
+        }
     }
 
     private var headerBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                headerIdentity
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 12)
+                headerActions(compact: false)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                headerIdentity
+                HStack(spacing: 8) {
+                    headerActions(compact: false)
+                    Spacer(minLength: 0)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                headerIdentity
+                HStack(spacing: 8) {
+                    headerActions(compact: true)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var headerIdentity: some View {
         HStack(spacing: 12) {
             MessengerBadgeView(descriptor: descriptor, fallbackID: conversation.providerID, size: 32)
 
@@ -56,9 +105,13 @@ struct ChatDetailView: View {
                 HStack(spacing: 6) {
                     Text(conversation.title)
                         .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     if let acc = account {
                         Text(acc.displayName)
                             .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color.secondary.opacity(0.14)))
@@ -69,11 +122,16 @@ struct ChatDetailView: View {
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
+        }
+    }
 
-            Spacer()
-
+    @ViewBuilder
+    private func headerActions(compact: Bool) -> some View {
+        HStack(spacing: 8) {
             if descriptor?.capabilities.contains(.audioCalls) == true {
                 Button {
                     Task { await appState.startCall(mediaKind: .audio) }
@@ -82,6 +140,8 @@ struct ChatDetailView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize()
+                .help("Start audio call")
             }
 
             if descriptor?.capabilities.contains(.videoCalls) == true {
@@ -92,6 +152,8 @@ struct ChatDetailView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize()
+                .help("Start video call")
             }
 
             Button {
@@ -106,10 +168,10 @@ struct ChatDetailView: View {
             .buttonStyle(.borderedProminent)
             .tint(.purple)
             .controlSize(.small)
+            .fixedSize()
+            .help("Summarize conversation with Apple On-Device Intelligence")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
+        .modifier(HeaderActionLabelStyleModifier(compact: compact))
     }
 
     private func aiSummaryBanner(_ summary: IntelligenceSummary) -> some View {
@@ -151,13 +213,46 @@ struct ChatDetailView: View {
                         if !appState.messages.isEmpty {
                             topHistoryLoader
                         }
+                        let quoteMap = messagesByRemoteID
                         ForEach(appState.messages) { msg in
                             MessageBubbleView(
                                 message: msg,
                                 brandHex: descriptor?.brandColorHex ?? "#3B82F6",
                                 showSenderName: conversation.isGroup && !msg.isOutgoing,
+                                quotedMessage: msg.replyToMessageID.flatMap { quoteMap[$0] },
+                                downloadingAttachmentIDs: appState.downloadingAttachmentIDs,
+                                attachmentErrors: appState.attachmentErrorByID,
                                 onReply: {
                                     appState.replyTarget = msg
+                                },
+                                onReact: { emoji in
+                                    Task { await appState.toggleReaction(emoji: emoji, on: msg) }
+                                },
+                                onDelete: {
+                                    Task { await appState.deleteMessage(msg) }
+                                },
+                                onDownloadAttachment: { att in
+                                    Task {
+                                        if let path = await appState.downloadAttachment(message: msg, attachment: att) {
+                                            previewItem = AttachmentPreviewItem(
+                                                id: att.id,
+                                                attachment: att.updatingLocalPath(path),
+                                                fileURL: URL(fileURLWithPath: path)
+                                            )
+                                        }
+                                    }
+                                },
+                                onPreviewAttachment: { att, url in
+                                    previewItem = AttachmentPreviewItem(
+                                        id: att.id,
+                                        attachment: att,
+                                        fileURL: url
+                                    )
+                                },
+                                onSaveAttachment: { att, url in
+                                    #if os(macOS)
+                                    saveAttachmentToDisk(attachment: att, sourceURL: url)
+                                    #endif
                                 }
                             )
                             .id(msg.id)
@@ -252,7 +347,7 @@ struct ChatDetailView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Replying to \(replyTarget.senderName)")
                             .font(.caption2.bold())
-                        Text(replyTarget.body)
+                        Text(replyTarget.body.isEmpty ? (replyTarget.attachments.first.map { "📎 \($0.filename)" } ?? "Message") : replyTarget.body)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -277,6 +372,32 @@ struct ChatDetailView: View {
             }
 
             HStack(spacing: 8) {
+                Button {
+                    isEmojiPickerPresented.toggle()
+                } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                }
+                .buttonStyle(.bordered)
+                .help("Insert emoji")
+                .popover(isPresented: $isEmojiPickerPresented, arrowEdge: .top) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 6), count: 6), spacing: 6) {
+                        ForEach(Self.composerEmojis, id: \.self) { emoji in
+                            Button {
+                                draftText += emoji
+                            } label: {
+                                Text(emoji)
+                                    .font(.title3)
+                                    .frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(12)
+                }
+
                 TextField("Write a message...", text: $draftText, axis: .vertical)
                     .lineLimit(1...4)
                     .textFieldStyle(.roundedBorder)
@@ -310,6 +431,19 @@ struct ChatDetailView: View {
                 explicitSubject: subj.isEmpty ? nil : subj
             )
             draftSubject = ""
+        }
+    }
+}
+
+private struct HeaderActionLabelStyleModifier: ViewModifier {
+    let compact: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if compact {
+            content.labelStyle(.iconOnly)
+        } else {
+            content.labelStyle(.titleAndIcon)
         }
     }
 }

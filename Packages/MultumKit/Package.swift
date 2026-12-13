@@ -18,6 +18,10 @@ let package = Package(
         )
     ],
     targets: [
+        .binaryTarget(
+            name: "MultumProtocols",
+            path: "Binaries/MultumProtocols.xcframework"
+        ),
         .target(
             name: "MultumCore",
             linkerSettings: [
@@ -26,7 +30,10 @@ let package = Package(
         ),
         .target(
             name: "MultumProviders",
-            dependencies: ["MultumCore"]
+            dependencies: [
+                "MultumCore",
+                "MultumProtocols"
+            ]
         ),
         .testTarget(
             name: "MultumKitTests",

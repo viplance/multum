@@ -10,14 +10,14 @@ public struct TelegramProvider: MessengerProvider {
         shortName: "TG",
         brandColorHex: "#26A5E4",
         sfSymbolName: "paperplane.fill",
-        authStrategy: .webSession,
+        authStrategy: .qrOrPhone,
         authFields: [
             AuthFieldDescriptor(key: "handle", label: "Username or Phone", placeholder: "@username or +1...", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
             AuthFieldDescriptor(key: "botToken", label: "Optional Bot API Token (Direct)", placeholder: "123456:ABC-DEF...", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
-        unofficialProtocolNote: "Uses direct local Telegram Web/MTProto session or Bot API transport without a third-party Multum server.",
-        webLoginURL: URL(string: "https://web.telegram.org/a/"),
+        unofficialProtocolNote: "Uses direct native Telegram MTProto (TDLib) transport on device with per-account local database (no WebView).",
+        webLoginURL: nil,
         accountLabelPlaceholder: "Account Label (e.g. Telegram Personal)",
         identifierFieldLabel: "Username or Phone (e.g. @username or +1...)",
         identifierRequired: false

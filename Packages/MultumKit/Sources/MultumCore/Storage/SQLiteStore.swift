@@ -57,6 +57,7 @@ public actor SQLiteStore {
         self.handleBox = SQLiteHandleBox(handle)
         try Self.configurePragmas(db: handle)
         try Self.createSchema(db: handle)
+        try Self.migrateSchema(db: handle)
     }
 
     private static func configurePragmas(db: OpaquePointer?) throws {
@@ -113,12 +114,16 @@ public actor SQLiteStore {
             subject TEXT,
             timestamp REAL NOT NULL,
             is_outgoing INTEGER NOT NULL DEFAULT 0,
+            delivery_status TEXT NOT NULL DEFAULT 'sent',
             reply_to_message_id TEXT,
+            reply_to_sender TEXT,
+            reply_to_preview TEXT,
             email_message_id TEXT,
             in_reply_to_header TEXT,
             references_json TEXT NOT NULL,
             thread_id TEXT,
             attachments_json TEXT NOT NULL,
+            reactions_json TEXT NOT NULL DEFAULT '[]',
             UNIQUE(account_id, remote_id)
         );
 
@@ -133,6 +138,32 @@ public actor SQLiteStore {
             body
         );
         """)
+    }
+
+    private static func migrateSchema(db: OpaquePointer?) throws {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(messages);", -1, &stmt, nil) == SQLITE_OK else {
+            return
+        }
+        defer { sqlite3_finalize(stmt) }
+        var columns: Set<String> = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let cStr = sqlite3_column_text(stmt, 1) {
+                columns.insert(String(cString: cStr))
+            }
+        }
+        if !columns.contains("reply_to_sender") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN reply_to_sender TEXT;")
+        }
+        if !columns.contains("reply_to_preview") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN reply_to_preview TEXT;")
+        }
+        if !columns.contains("reactions_json") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN reactions_json TEXT NOT NULL DEFAULT '[]';")
+        }
+        if !columns.contains("delivery_status") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'sent';")
+        }
     }
 
     private static func executeRaw(db: OpaquePointer?, sql: String) throws {
@@ -263,15 +294,22 @@ public actor SQLiteStore {
         INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
-            title = excluded.title,
-            subtitle = excluded.subtitle,
-            sender_address = excluded.sender_address,
+            title = CASE WHEN excluded.title != '' AND excluded.title != excluded.remote_id THEN excluded.title ELSE conversations.title END,
+            subtitle = COALESCE(excluded.subtitle, conversations.subtitle),
+            sender_address = COALESCE(excluded.sender_address, conversations.sender_address),
             is_group = excluded.is_group,
             participants_json = excluded.participants_json,
-            unread_count = excluded.unread_count,
-            last_message_at = excluded.last_message_at,
-            last_message_preview = excluded.last_message_preview,
-            is_pinned = excluded.is_pinned;
+            unread_count = MAX(conversations.unread_count, excluded.unread_count),
+            last_message_at = CASE
+                WHEN conversations.last_message_preview = '' AND excluded.last_message_preview != '' THEN excluded.last_message_at
+                WHEN excluded.last_message_preview = '' AND conversations.last_message_preview != '' THEN conversations.last_message_at
+                ELSE MAX(conversations.last_message_at, excluded.last_message_at)
+            END,
+            last_message_preview = CASE
+                WHEN excluded.last_message_preview != '' AND (conversations.last_message_preview = '' OR excluded.last_message_at >= conversations.last_message_at) THEN excluded.last_message_preview
+                ELSE conversations.last_message_preview
+            END,
+            is_pinned = MAX(conversations.is_pinned, excluded.is_pinned);
         """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
@@ -293,6 +331,16 @@ public actor SQLiteStore {
         sqlite3_bind_text(stmt, 12, conv.lastMessagePreview, -1, SQLITE_TRANSIENT)
         sqlite3_bind_int(stmt, 13, conv.isPinned ? 1 : 0)
 
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    public func clearEmptyConversations(accountID: UUID) throws {
+        let sql = "DELETE FROM conversations WHERE account_id = ? AND last_message_preview = '';"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
         }
@@ -371,15 +419,24 @@ public actor SQLiteStore {
         INSERT INTO messages (
             id, conversation_id, account_id, provider_id, remote_id,
             sender_id, sender_name, sender_address, body, subject,
-            timestamp, is_outgoing, reply_to_message_id, email_message_id,
-            in_reply_to_header, references_json, thread_id, attachments_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
+            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             body = excluded.body,
             subject = excluded.subject,
             timestamp = excluded.timestamp,
+            delivery_status = CASE
+                WHEN messages.delivery_status = 'read' OR excluded.delivery_status = 'read' THEN 'read'
+                WHEN messages.delivery_status = 'delivered' OR excluded.delivery_status = 'delivered' THEN 'delivered'
+                WHEN excluded.delivery_status != '' THEN excluded.delivery_status
+                ELSE messages.delivery_status
+            END,
+            reply_to_sender = COALESCE(excluded.reply_to_sender, messages.reply_to_sender),
+            reply_to_preview = COALESCE(excluded.reply_to_preview, messages.reply_to_preview),
             thread_id = excluded.thread_id,
-            attachments_json = excluded.attachments_json;
+            attachments_json = excluded.attachments_json,
+            reactions_json = CASE WHEN excluded.reactions_json != '[]' THEN excluded.reactions_json ELSE messages.reactions_json END;
         """
         let ftsDeleteSQL = "DELETE FROM messages_fts WHERE message_id = ?;"
         let ftsInsertSQL = "INSERT INTO messages_fts (message_id, conversation_id, sender_name, subject, body) VALUES (?, ?, ?, ?, ?);"
@@ -400,6 +457,7 @@ public actor SQLiteStore {
 
                 let refsJSON = String(data: (try? encoder.encode(m.referencesHeader)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
                 let attJSON = String(data: (try? encoder.encode(m.attachments)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+                let reactJSON = String(data: (try? encoder.encode(m.reactions)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
 
                 sqlite3_bind_text(msgStmt, 1, m.id.uuidString, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(msgStmt, 2, m.conversationID.uuidString, -1, SQLITE_TRANSIENT)
@@ -413,12 +471,16 @@ public actor SQLiteStore {
                 bindOptionalText(msgStmt, 10, m.subject)
                 sqlite3_bind_double(msgStmt, 11, m.timestamp.timeIntervalSince1970)
                 sqlite3_bind_int(msgStmt, 12, m.isOutgoing ? 1 : 0)
-                bindOptionalText(msgStmt, 13, m.replyToMessageID)
-                bindOptionalText(msgStmt, 14, m.emailMessageID)
-                bindOptionalText(msgStmt, 15, m.inReplyToHeader)
-                sqlite3_bind_text(msgStmt, 16, refsJSON, -1, SQLITE_TRANSIENT)
-                bindOptionalText(msgStmt, 17, m.threadID)
-                sqlite3_bind_text(msgStmt, 18, attJSON, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(msgStmt, 13, m.deliveryStatus.rawValue, -1, SQLITE_TRANSIENT)
+                bindOptionalText(msgStmt, 14, m.replyToMessageID)
+                bindOptionalText(msgStmt, 15, m.replyToSenderName)
+                bindOptionalText(msgStmt, 16, m.replyToPreview)
+                bindOptionalText(msgStmt, 17, m.emailMessageID)
+                bindOptionalText(msgStmt, 18, m.inReplyToHeader)
+                sqlite3_bind_text(msgStmt, 19, refsJSON, -1, SQLITE_TRANSIENT)
+                bindOptionalText(msgStmt, 20, m.threadID)
+                sqlite3_bind_text(msgStmt, 21, attJSON, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(msgStmt, 22, reactJSON, -1, SQLITE_TRANSIENT)
 
                 if sqlite3_step(msgStmt) != SQLITE_DONE {
                     throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -445,12 +507,216 @@ public actor SQLiteStore {
         }
     }
 
+    /// Updates the attachments JSON payload of a persisted message after on-demand media download.
+    public func updateMessageAttachments(messageID: UUID, attachments: [MessageAttachment]) throws {
+        let sql = "UPDATE messages SET attachments_json = ? WHERE id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        let attJSON = String(data: (try? JSONEncoder().encode(attachments)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+        sqlite3_bind_text(stmt, 1, attJSON, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, messageID.uuidString, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    /// Applies or removes a reaction on a persisted message and returns its conversationID if found.
+    @discardableResult
+    public func applyReaction(accountID: UUID, targetMessageRemoteID: String, reaction: MessageReaction) throws -> UUID? {
+        let selectSQL = "SELECT id, conversation_id, reactions_json FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;"
+        let selStmt = try prepare(selectSQL)
+        defer { sqlite3_finalize(selStmt) }
+        sqlite3_bind_text(selStmt, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(selStmt, 2, targetMessageRemoteID, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(selStmt) == SQLITE_ROW,
+              let msgID = colText(selStmt, 0),
+              let convStr = colText(selStmt, 1),
+              let convID = UUID(uuidString: convStr) else {
+            return nil
+        }
+
+        let currentJSON = colText(selStmt, 2) ?? "[]"
+        var reactions = (try? JSONDecoder().decode([MessageReaction].self, from: Data(currentJSON.utf8))) ?? []
+        reactions.removeAll { existing in
+            (reaction.isFromMe && existing.isFromMe)
+                || (!reaction.senderID.isEmpty && existing.senderID == reaction.senderID)
+        }
+        if !reaction.emoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            reactions.append(reaction)
+        }
+
+        let updatedJSON = String(data: (try? JSONEncoder().encode(reactions)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+        let updateSQL = "UPDATE messages SET reactions_json = ? WHERE id = ?;"
+        let updStmt = try prepare(updateSQL)
+        defer { sqlite3_finalize(updStmt) }
+        sqlite3_bind_text(updStmt, 1, updatedJSON, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(updStmt, 2, msgID, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(updStmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+        return convID
+    }
+
+    /// Deletes a persisted message by local UUID.
+    public func deleteMessage(id: UUID) throws {
+        let delSQL = "DELETE FROM messages WHERE id = ?;"
+        let stmt = try prepare(delSQL)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, id.uuidString, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+        let ftsStmt = try prepare("DELETE FROM messages_fts WHERE message_id = ?;")
+        defer { sqlite3_finalize(ftsStmt) }
+        sqlite3_bind_text(ftsStmt, 1, id.uuidString, -1, SQLITE_TRANSIENT)
+        _ = sqlite3_step(ftsStmt)
+    }
+
+    /// Deletes a persisted message by accountID + remoteID and returns its conversationID if it existed.
+    @discardableResult
+    public func deleteMessage(accountID: UUID, remoteID: String) throws -> UUID? {
+        let selectSQL = "SELECT id, conversation_id FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;"
+        let selStmt = try prepare(selectSQL)
+        defer { sqlite3_finalize(selStmt) }
+        sqlite3_bind_text(selStmt, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(selStmt, 2, remoteID, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(selStmt) == SQLITE_ROW,
+              let idStr = colText(selStmt, 0),
+              let msgID = UUID(uuidString: idStr),
+              let convStr = colText(selStmt, 1),
+              let convID = UUID(uuidString: convStr) else {
+            return nil
+        }
+        try deleteMessage(id: msgID)
+        try refreshConversationPreview(conversationID: convID)
+        return convID
+    }
+
+    /// Recomputes a conversation's last_message_at and last_message_preview from its newest remaining message.
+    public func refreshConversationPreview(conversationID: UUID) throws {
+        let selectSQL = "SELECT body, timestamp, attachments_json FROM messages WHERE conversation_id = ? ORDER BY timestamp DESC LIMIT 1;"
+        let selStmt = try prepare(selectSQL)
+        defer { sqlite3_finalize(selStmt) }
+        sqlite3_bind_text(selStmt, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+
+        if sqlite3_step(selStmt) == SQLITE_ROW {
+            let body = (colText(selStmt, 0) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let ts = sqlite3_column_double(selStmt, 1)
+            let attJSON = colText(selStmt, 2) ?? "[]"
+            let attachments = (try? JSONDecoder().decode([MessageAttachment].self, from: Data(attJSON.utf8))) ?? []
+            let preview = body.isEmpty ? (attachments.first.map { "📎 \($0.filename)" } ?? "") : body
+
+            let updSQL = "UPDATE conversations SET last_message_at = ?, last_message_preview = ? WHERE id = ?;"
+            let updStmt = try prepare(updSQL)
+            defer { sqlite3_finalize(updStmt) }
+            sqlite3_bind_double(updStmt, 1, ts)
+            sqlite3_bind_text(updStmt, 2, preview, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(updStmt, 3, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+            if sqlite3_step(updStmt) != SQLITE_DONE {
+                throw SQLiteStoreError.stepFailed(lastErrorMessage())
+            }
+        } else {
+            let updSQL = "UPDATE conversations SET last_message_preview = '' WHERE id = ?;"
+            let updStmt = try prepare(updSQL)
+            defer { sqlite3_finalize(updStmt) }
+            sqlite3_bind_text(updStmt, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+            if sqlite3_step(updStmt) != SQLITE_DONE {
+                throw SQLiteStoreError.stepFailed(lastErrorMessage())
+            }
+        }
+    }
+
+    /// Upgrades delivery/read status for matching message remoteIDs and returns affected conversation IDs.
+    @discardableResult
+    public func updateDeliveryStatus(accountID: UUID, remoteIDs: [String], status: MessageDeliveryStatus) throws -> Set<UUID> {
+        guard !remoteIDs.isEmpty else { return [] }
+        let selectSQL = "SELECT id, conversation_id, delivery_status FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;"
+        let updateSQL = "UPDATE messages SET delivery_status = ? WHERE id = ?;"
+
+        let selStmt = try prepare(selectSQL)
+        defer { sqlite3_finalize(selStmt) }
+        let updStmt = try prepare(updateSQL)
+        defer { sqlite3_finalize(updStmt) }
+
+        var affectedConversations: Set<UUID> = []
+        for remoteID in remoteIDs where !remoteID.isEmpty {
+            sqlite3_reset(selStmt)
+            sqlite3_clear_bindings(selStmt)
+            sqlite3_bind_text(selStmt, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(selStmt, 2, remoteID, -1, SQLITE_TRANSIENT)
+            guard sqlite3_step(selStmt) == SQLITE_ROW,
+                  let msgID = colText(selStmt, 0),
+                  let convStr = colText(selStmt, 1),
+                  let convID = UUID(uuidString: convStr) else {
+                continue
+            }
+            let currentRaw = colText(selStmt, 2) ?? "sent"
+            let currentStatus = MessageDeliveryStatus(rawValue: currentRaw) ?? .sent
+            guard status.rank > currentStatus.rank else { continue }
+
+            sqlite3_reset(updStmt)
+            sqlite3_clear_bindings(updStmt)
+            sqlite3_bind_text(updStmt, 1, status.rawValue, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(updStmt, 2, msgID, -1, SQLITE_TRANSIENT)
+            if sqlite3_step(updStmt) != SQLITE_DONE {
+                throw SQLiteStoreError.stepFailed(lastErrorMessage())
+            }
+            affectedConversations.insert(convID)
+        }
+        return affectedConversations
+    }
+
+    /// Marks outgoing messages (e.g., Telegram) as read when remote numeric ID <= maxNumericMessageID.
+    @discardableResult
+    public func markOutgoingReadUpTo(accountID: UUID, conversationRemoteID: String, maxNumericMessageID: Int) throws -> UUID? {
+        guard maxNumericMessageID > 0 else { return nil }
+        let convSQL = "SELECT id FROM conversations WHERE account_id = ? AND remote_id = ? LIMIT 1;"
+        let convStmt = try prepare(convSQL)
+        defer { sqlite3_finalize(convStmt) }
+        sqlite3_bind_text(convStmt, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(convStmt, 2, conversationRemoteID, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(convStmt) == SQLITE_ROW,
+              let convStr = colText(convStmt, 0),
+              let convID = UUID(uuidString: convStr) else {
+            return nil
+        }
+
+        let selectSQL = "SELECT id, remote_id FROM messages WHERE conversation_id = ? AND is_outgoing = 1 AND delivery_status != 'read';"
+        let selStmt = try prepare(selectSQL)
+        defer { sqlite3_finalize(selStmt) }
+        sqlite3_bind_text(selStmt, 1, convStr, -1, SQLITE_TRANSIENT)
+
+        var targetIDs: [String] = []
+        while sqlite3_step(selStmt) == SQLITE_ROW {
+            guard let msgID = colText(selStmt, 0),
+                  let remoteID = colText(selStmt, 1) else { continue }
+            let trimmed = remoteID.hasPrefix("tg-") ? String(remoteID.dropFirst(3)) : remoteID
+            if let num = Int(trimmed), num <= maxNumericMessageID {
+                targetIDs.append(msgID)
+            }
+        }
+        guard !targetIDs.isEmpty else { return nil }
+
+        let updSQL = "UPDATE messages SET delivery_status = 'read' WHERE id = ?;"
+        let updStmt = try prepare(updSQL)
+        defer { sqlite3_finalize(updStmt) }
+        for msgID in targetIDs {
+            sqlite3_reset(updStmt)
+            sqlite3_clear_bindings(updStmt)
+            sqlite3_bind_text(updStmt, 1, msgID, -1, SQLITE_TRANSIENT)
+            if sqlite3_step(updStmt) != SQLITE_DONE {
+                throw SQLiteStoreError.stepFailed(lastErrorMessage())
+            }
+        }
+        return convID
+    }
+
     public func fetchMessages(conversationID: UUID, limit: Int = 250) throws -> [Message] {
         let sql = """
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
-               timestamp, is_outgoing, reply_to_message_id, email_message_id,
-               in_reply_to_header, references_json, thread_id, attachments_json
+               timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json
         FROM messages
         WHERE conversation_id = ?
         ORDER BY timestamp ASC
@@ -516,10 +782,15 @@ public actor SQLiteStore {
                 let body = colText(stmt, 8)
             else { continue }
 
-            let refsJSON = colText(stmt, 15) ?? "[]"
+            let statusRaw = colText(stmt, 12) ?? ""
+            let isOutgoing = sqlite3_column_int(stmt, 11) != 0
+            let deliveryStatus = MessageDeliveryStatus(rawValue: statusRaw) ?? (isOutgoing ? .sent : .read)
+            let refsJSON = colText(stmt, 18) ?? "[]"
             let refs = (try? decoder.decode([String].self, from: Data(refsJSON.utf8))) ?? []
-            let attJSON = colText(stmt, 17) ?? "[]"
+            let attJSON = colText(stmt, 20) ?? "[]"
             let attachments = (try? decoder.decode([MessageAttachment].self, from: Data(attJSON.utf8))) ?? []
+            let reactJSON = colText(stmt, 21) ?? "[]"
+            let reactions = (try? decoder.decode([MessageReaction].self, from: Data(reactJSON.utf8))) ?? []
 
             results.append(Message(
                 id: id,
@@ -533,13 +804,17 @@ public actor SQLiteStore {
                 body: body,
                 subject: colText(stmt, 9),
                 timestamp: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 10)),
-                isOutgoing: sqlite3_column_int(stmt, 11) != 0,
-                replyToMessageID: colText(stmt, 12),
-                emailMessageID: colText(stmt, 13),
-                inReplyToHeader: colText(stmt, 14),
+                isOutgoing: isOutgoing,
+                deliveryStatus: deliveryStatus,
+                replyToMessageID: colText(stmt, 13),
+                replyToSenderName: colText(stmt, 14),
+                replyToPreview: colText(stmt, 15),
+                emailMessageID: colText(stmt, 16),
+                inReplyToHeader: colText(stmt, 17),
                 referencesHeader: refs,
-                threadID: colText(stmt, 16),
-                attachments: attachments
+                threadID: colText(stmt, 19),
+                attachments: attachments,
+                reactions: reactions
             ))
         }
         return results

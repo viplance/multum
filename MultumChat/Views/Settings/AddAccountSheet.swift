@@ -15,6 +15,8 @@ struct AddAccountSheet: View {
     @State private var capturedCookies: [String: String] = [:]
     @State private var capturedWebView: WKWebView?
     @State private var showWebLogin = false
+    @State private var showNativeAuth = false
+    @State private var isNativeAuthenticated = false
     @State private var isSaving = false
 
     private var descriptors: [ProviderDescriptor] {
@@ -72,7 +74,24 @@ struct AddAccountSheet: View {
                     }
                 }
 
-                if let desc = currentDescriptor, let loginURL = desc.webLoginURL {
+                if let desc = currentDescriptor, desc.authStrategy == .qrOrPhone {
+                    Section {
+                        Button {
+                            showNativeAuth = true
+                        } label: {
+                            Label("Sign In with \(desc.displayName)", systemImage: "qrcode.viewfinder")
+                        }
+                        if isNativeAuthenticated {
+                            Label("Connected natively to \(desc.displayName)", systemImage: "checkmark.seal.fill")
+                                .foregroundStyle(.green)
+                                .font(.caption)
+                        } else {
+                            Text("Connect directly via native \(desc.displayName) protocol (scan QR code, no browser needed).")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let desc = currentDescriptor, let loginURL = desc.webLoginURL {
                     Section {
                         Button {
                             showWebLogin = true
@@ -95,13 +114,32 @@ struct AddAccountSheet: View {
             .navigationTitle("Add Account")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        appState.clearBufferedNativeEvents(for: draftAccountID)
+                        appState.nativeProtocols.disconnect(accountID: draftAccountID)
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "Adding..." : "Add Account") {
                         saveAccount()
                     }
                     .disabled(!canSaveAccount || isSaving)
+                }
+            }
+            .sheet(isPresented: $showNativeAuth) {
+                if let desc = currentDescriptor, desc.authStrategy == .qrOrPhone {
+                    NativeProtocolAuthSheet(
+                        accountID: draftAccountID,
+                        descriptor: desc,
+                        manager: appState.nativeProtocols
+                    ) { detectedID in
+                        isNativeAuthenticated = true
+                        if identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                           !detectedID.isEmpty {
+                            identifier = detectedID
+                        }
+                    }
                 }
             }
             .sheet(isPresented: $showWebLogin) {
@@ -124,11 +162,14 @@ struct AddAccountSheet: View {
             }
         }
         .onChange(of: selectedProviderID) { _, _ in
+            appState.clearBufferedNativeEvents(for: draftAccountID)
+            appState.nativeProtocols.disconnect(accountID: draftAccountID)
             draftAccountID = UUID()
             identifier = ""
             fieldValues = [:]
             capturedCookies = [:]
             capturedWebView = nil
+            isNativeAuthenticated = false
         }
         #if os(macOS)
         .frame(width: 500, height: 520)
@@ -165,7 +206,8 @@ struct AddAccountSheet: View {
         if !effectiveIdentifier.isEmpty {
             return true
         }
-        return (currentDescriptor?.identifierRequired == false) && (!capturedCookies.isEmpty || hasConnectionFieldValue)
+        return (currentDescriptor?.identifierRequired == false)
+            && (isNativeAuthenticated || !capturedCookies.isEmpty || hasConnectionFieldValue)
     }
 
     private var resolvedIdentifierForSave: String {
