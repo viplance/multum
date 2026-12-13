@@ -9,6 +9,7 @@ struct ChatDetailView: View {
     @State private var draftSubject: String = ""
     @State private var previewItem: AttachmentPreviewItem?
     @State private var isEmojiPickerPresented: Bool = false
+    @State private var loadedStreamConversationID: UUID?
 
     private static let composerEmojis: [String] = [
         "😀", "😂", "🥹", "😍", "🥳", "😎", "🤔", "😢",
@@ -274,11 +275,23 @@ struct ChatDetailView: View {
                     .padding(16)
                 }
             }
-            .onChange(of: appState.messages.last?.id) { _, lastID in
-                if let lastID {
-                    withAnimation {
+            .defaultScrollAnchor(.bottom)
+            .id(conversation.id)
+            .onAppear {
+                loadedStreamConversationID = nil
+            }
+            .onChange(of: conversation.id) { _, _ in
+                loadedStreamConversationID = nil
+            }
+            .onChange(of: appState.messages.last?.id) { oldID, lastID in
+                guard let lastID else { return }
+                if loadedStreamConversationID == conversation.id, oldID != nil {
+                    withAnimation(.easeOut(duration: 0.18)) {
                         proxy.scrollTo(lastID, anchor: .bottom)
                     }
+                } else {
+                    loadedStreamConversationID = conversation.id
+                    proxy.scrollTo(lastID, anchor: .bottom)
                 }
             }
         }

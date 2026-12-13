@@ -48,3 +48,45 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         self.isArchived = isArchived
     }
 }
+
+public enum ConversationDateFormatter {
+    /// Formats a conversation timestamp using device locale:
+    /// - within 24 hours / today: localized time
+    /// - within 7 days: localized weekday
+    /// - within 1 year: localized day and month
+    /// - older than 1 year: localized day, month, and full year
+    public static func format(
+        _ date: Date,
+        now: Date = Date(),
+        locale: Locale = .autoupdatingCurrent,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> String {
+        guard date.timeIntervalSince1970 > 0 else { return "" }
+
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+
+        let elapsed = now.timeIntervalSince(date)
+        if calendar.isDate(date, inSameDayAs: now) || (elapsed >= 0 && elapsed < 86_400) {
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            return formatter.string(from: date)
+        }
+
+        if elapsed >= 0 && elapsed < 7 * 86_400 {
+            formatter.setLocalizedDateFormatFromTemplate("EEE")
+            return formatter.string(from: date)
+        }
+
+        let oneYearAgo = calendar.date(byAdding: .year, value: -1, to: now)
+            ?? now.addingTimeInterval(-365 * 86_400)
+        if date >= oneYearAgo {
+            formatter.setLocalizedDateFormatFromTemplate("ddMM")
+        } else {
+            formatter.setLocalizedDateFormatFromTemplate("ddMMyyyy")
+        }
+        return formatter.string(from: date)
+    }
+}

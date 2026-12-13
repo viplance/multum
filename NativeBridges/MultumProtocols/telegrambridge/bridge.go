@@ -661,12 +661,31 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 	entities := tg.EntitiesFrom(mod.GetUsers(), mod.GetChats())
 	t.cacheEntities(entities)
 
-	topMessages := make(map[string]*tg.Message)
+	type dialogTopInfo struct {
+		msgID   int
+		date    int
+		preview string
+	}
+	topMessages := make(map[string]dialogTopInfo)
 	for _, msgClass := range mod.GetMessages() {
-		if msg, isMsg := msgClass.(*tg.Message); isMsg {
+		switch msg := msgClass.(type) {
+		case *tg.Message:
 			key := peerRemoteID(msg.GetPeerID())
-			if existing, exists := topMessages[key]; !exists || msg.ID > existing.ID {
-				topMessages[key] = msg
+			if existing, exists := topMessages[key]; !exists || msg.ID > existing.msgID {
+				topMessages[key] = dialogTopInfo{
+					msgID:   msg.ID,
+					date:    msg.GetDate(),
+					preview: previewFromTGMessage(msg),
+				}
+			}
+		case *tg.MessageService:
+			key := peerRemoteID(msg.GetPeerID())
+			if existing, exists := topMessages[key]; !exists || msg.ID > existing.msgID {
+				topMessages[key] = dialogTopInfo{
+					msgID:   msg.ID,
+					date:    msg.GetDate(),
+					preview: "Service message",
+				}
 			}
 		}
 	}
@@ -691,13 +710,13 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 		title := t.resolvePeerTitle(dlg.GetPeer(), entities)
 		isGroup := isGroupPeer(dlg.GetPeer(), entities)
 
-		lastTS := time.Now().Unix()
+		lastTS := int64(0)
 		preview := ""
-		if topMsg, found := topMessages[remoteID]; found {
-			if topMsg.GetDate() > 0 {
-				lastTS = int64(topMsg.GetDate())
+		if topInfo, found := topMessages[remoteID]; found {
+			if topInfo.date > 0 {
+				lastTS = int64(topInfo.date)
 			}
-			preview = previewFromTGMessage(topMsg)
+			preview = topInfo.preview
 		}
 
 		archivedFlag := isArchived

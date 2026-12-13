@@ -103,5 +103,6 @@ struct EmailThreadView: View {
             }
             .padding(16)
         }
+        .defaultScrollAnchor(.bottom)
     }
 }

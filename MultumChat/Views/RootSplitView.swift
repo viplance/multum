@@ -27,14 +27,9 @@ struct RootSplitView: View {
                 }
             } else {
                 ContentUnavailableView {
-                    Label("Select a Conversation", systemImage: "bubble.left.and.bubble.right.fill")
+                    Label("Select chat on left panel", systemImage: "bubble.left.and.bubble.right.fill")
                 } description: {
                     Text("Choose a personal chat, group, or grouped email sender from the left sidebar.")
-                } actions: {
-                    Button("Open Settings & Accounts") {
-                        appState.isSettingsPresented = true
-                    }
-                    .buttonStyle(.borderedProminent)
                 }
             }
         }

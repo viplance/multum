@@ -179,7 +179,7 @@ struct ChatSidebarView: View {
             .background(.bar)
         }
         .navigationTitle("Multum Chat")
-        .searchable(text: $state.searchText, prompt: "Search chats & emails (FTS5)")
+        .searchable(text: $state.searchText, prompt: "Search chats & emails")
         .toolbar {
             syncToolbarContent
         }

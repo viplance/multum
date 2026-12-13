@@ -131,10 +131,6 @@ public final class AppState {
             engineStatusText = await intelligenceEngine.engineStatus
             await reloadAll()
 
-            if selectedConversationID == nil, let first = filteredConversations.first {
-                await selectConversation(first.id)
-            }
-
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
                 syncWebAccounts()
@@ -539,9 +535,6 @@ public final class AppState {
                             try await store.upsertConversation(conv)
                         }
                         await self.reloadAll()
-                        if self.selectedConversationID == nil, let first = self.filteredConversations.first {
-                            await self.selectConversation(first.id)
-                        }
                     } catch {
                         self.lastSyncBanner = "\(label) sync error: \(error.localizedDescription)"
                     }
@@ -649,9 +642,6 @@ public final class AppState {
                 await self.persistNativeMessages(accountID: accountID, providerID: providerID, payloads: payloads, store: store)
             }
             await self.reloadAll()
-            if self.selectedConversationID == nil, let first = self.filteredConversations.first {
-                await self.selectConversation(first.id)
-            }
         }
         await pendingNativePersistence?.value
     }
@@ -759,9 +749,6 @@ public final class AppState {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled, let self else { return }
             await self.reloadAll()
-            if self.selectedConversationID == nil, let first = self.filteredConversations.first {
-                await self.selectConversation(first.id)
-            }
         }
     }
 
@@ -983,9 +970,7 @@ public final class AppState {
                 }
                 await self.reloadAll()
 
-                if self.selectedConversationID == nil, let first = self.filteredConversations.first {
-                    await self.selectConversation(first.id)
-                } else if let selID = self.selectedConversationID, self.messages.isEmpty {
+                if let selID = self.selectedConversationID, self.messages.isEmpty {
                     await self.selectConversation(selID)
                 }
             }
@@ -1197,9 +1182,6 @@ public final class AppState {
         try? await DemoDataSeeder.seedDemoWorkspace(into: store)
         selectedConversationID = nil
         await reloadAll()
-        if let first = filteredConversations.first {
-            await selectConversation(first.id)
-        }
     }
 
     public func clearDemoData() async {

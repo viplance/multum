@@ -161,7 +161,7 @@ enum NativePayloadDecoder {
             guard !dto.remoteID.isEmpty else { return nil }
             let ts = dto.lastMessageTimestamp > 0
                 ? Date(timeIntervalSince1970: TimeInterval(dto.lastMessageTimestamp))
-                : Date()
+                : Date(timeIntervalSince1970: 0)
             return NativeConversationUpdate(
                 accountID: accountID,
                 remoteID: dto.remoteID,

@@ -43,7 +43,7 @@ struct ChatRowView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     Spacer()
-                    Text(conversation.lastMessageAt, style: .time)
+                    Text(ConversationDateFormatter.format(conversation.lastMessageAt))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

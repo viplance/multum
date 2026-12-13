@@ -316,7 +316,8 @@ public actor SQLiteStore {
             participants_json = excluded.participants_json,
             unread_count = MAX(conversations.unread_count, excluded.unread_count),
             last_message_at = CASE
-                WHEN conversations.last_message_preview = '' AND excluded.last_message_preview != '' THEN excluded.last_message_at
+                WHEN excluded.last_message_at <= 0 THEN conversations.last_message_at
+                WHEN conversations.last_message_preview = '' THEN excluded.last_message_at
                 WHEN excluded.last_message_preview = '' AND conversations.last_message_preview != '' THEN conversations.last_message_at
                 ELSE MAX(conversations.last_message_at, excluded.last_message_at)
             END,

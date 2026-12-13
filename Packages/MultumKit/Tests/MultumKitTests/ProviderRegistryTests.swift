@@ -394,4 +394,31 @@ struct ProviderRegistryTests {
         msgs = try await store.fetchMessages(conversationID: convID)
         #expect(msgs.first?.reactions.isEmpty == true)
     }
+
+    @Test("Formats conversation dates cleanly across 24h, 7d, 1y, and multi-year ranges with locale")
+    func conversationDateFormatting() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 13, minute: 15))!
+
+        let twoHoursAgo = cal.date(byAdding: .hour, value: -2, to: now)!
+        let threeDaysAgo = cal.date(byAdding: .day, value: -3, to: now)!
+        let twoMonthsAgo = cal.date(from: DateComponents(year: 2026, month: 10, day: 1, hour: 10, minute: 0))!
+        let overOneYearAgo = cal.date(from: DateComponents(year: 2025, month: 10, day: 1, hour: 10, minute: 0))!
+
+        let ru = Locale(identifier: "ru_RU")
+        #expect(ConversationDateFormatter.format(twoHoursAgo, now: now, locale: ru, calendar: cal) == "11:15")
+        let ruWeekday = ConversationDateFormatter.format(threeDaysAgo, now: now, locale: ru, calendar: cal)
+        #expect(!ruWeekday.isEmpty)
+        #expect(!ruWeekday.contains(":"))
+        #expect(ConversationDateFormatter.format(twoMonthsAgo, now: now, locale: ru, calendar: cal) == "01.10")
+        #expect(ConversationDateFormatter.format(overOneYearAgo, now: now, locale: ru, calendar: cal) == "01.10.2025")
+
+        let us = Locale(identifier: "en_US")
+        let usToday = ConversationDateFormatter.format(twoHoursAgo, now: now, locale: us, calendar: cal)
+        #expect(usToday.contains("11:15"))
+        #expect(ConversationDateFormatter.format(twoMonthsAgo, now: now, locale: us, calendar: cal) == "10/01")
+        #expect(ConversationDateFormatter.format(overOneYearAgo, now: now, locale: us, calendar: cal) == "10/01/2025")
+        #expect(ConversationDateFormatter.format(Date(timeIntervalSince1970: 0), now: now, locale: us, calendar: cal) == "")
+    }
 }
