@@ -26,11 +26,10 @@ struct RootSplitView: View {
                     .buttonStyle(.borderedProminent)
                 }
             } else {
-                ContentUnavailableView {
-                    Label("Select chat on left panel", systemImage: "bubble.left.and.bubble.right.fill")
-                } description: {
-                    Text("Choose a personal chat, group, or grouped email sender from the left sidebar.")
-                }
+                ContentUnavailableView(
+                    "Select chat on left panel",
+                    systemImage: "bubble.left.and.bubble.right.fill"
+                )
             }
         }
         .sheet(isPresented: $state.isSettingsPresented) {

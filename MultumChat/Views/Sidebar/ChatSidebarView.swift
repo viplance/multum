@@ -294,7 +294,7 @@ private struct ArchivedFolderRowView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.accentColor))
+                            .background(Capsule().fill(Color.gray.opacity(0.6)))
                     } else {
                         Text("\(archivedCount)")
                             .font(.caption2.weight(.medium))
