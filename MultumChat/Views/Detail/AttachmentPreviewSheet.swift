@@ -55,22 +55,156 @@ func saveAttachmentToDisk(attachment: MessageAttachment, sourceURL: URL) {
     }
 }
 
+@MainActor
+final class AttachmentPreviewWindowController {
+    static let shared = AttachmentPreviewWindowController()
+    private var window: NSWindow?
+
+    func show(item: AttachmentPreviewItem) {
+        let rootView = AttachmentPreviewSheet(item: item) { [weak self] in
+            self?.close()
+        }
+        let host = NSHostingController(rootView: rootView)
+
+        if let existing = window {
+            let wasVisible = existing.isVisible
+            let savedFrame = existing.frame
+            existing.title = item.attachment.filename
+            existing.contentViewController = host
+            if wasVisible {
+                existing.setFrame(savedFrame, display: true)
+            } else {
+                existing.setContentSize(NSSize(width: max(savedFrame.width, 720), height: max(savedFrame.height, 560)))
+                existing.center()
+            }
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 720),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = item.attachment.filename
+        win.minSize = NSSize(width: 520, height: 420)
+        win.isReleasedWhenClosed = false
+        win.contentViewController = host
+        win.setContentSize(NSSize(width: 900, height: 720))
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        self.window = win
+    }
+
+    func close() {
+        window?.close()
+    }
+}
+#endif
+
+private extension PDFView {
+    func configureFitSinglePage() {
+        displayMode = .singlePage
+        displaysPageBreaks = false
+        autoScales = true
+        backgroundColor = .clear
+    }
+
+    func applyScaleToFitBounds() {
+        guard bounds.width > 10, bounds.height > 10, document != nil else { return }
+        let fit = scaleFactorForSizeToFit
+        if fit > 0, abs(scaleFactor - fit) > 0.001 {
+            scaleFactor = fit
+        }
+    }
+
+    func syncDocument(url: URL, targetPageIndex: Int) {
+        if document?.documentURL != url {
+            document = PDFDocument(url: url)
+        }
+        if let doc = document,
+           targetPageIndex >= 0,
+           targetPageIndex < doc.pageCount,
+           let targetPage = doc.page(at: targetPageIndex),
+           currentPage != targetPage {
+            go(to: targetPage)
+        }
+        applyScaleToFitBounds()
+    }
+}
+
+@MainActor
+private final class PDFPreviewCoordinator {
+    @Binding var currentPageIndex: Int
+    @Binding var totalPages: Int
+    nonisolated(unsafe) private var observer: NSObjectProtocol?
+
+    init(currentPageIndex: Binding<Int>, totalPages: Binding<Int>) {
+        _currentPageIndex = currentPageIndex
+        _totalPages = totalPages
+    }
+
+    deinit {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func observe(_ view: PDFView) {
+        refreshMetadata(from: view)
+        observer = NotificationCenter.default.addObserver(
+            forName: Notification.Name.PDFViewPageChanged,
+            object: view,
+            queue: .main
+        ) { [weak self, weak view] _ in
+            Task { @MainActor in
+                guard let self, let view else { return }
+                view.applyScaleToFitBounds()
+                self.refreshMetadata(from: view)
+            }
+        }
+    }
+
+    func refreshMetadata(from view: PDFView) {
+        guard let doc = view.document else { return }
+        let count = doc.pageCount
+        let idx = view.currentPage.map { doc.index(for: $0) } ?? 0
+        Task { @MainActor in
+            if self.totalPages != count { self.totalPages = count }
+            if self.currentPageIndex != idx { self.currentPageIndex = idx }
+        }
+    }
+}
+
+#if os(macOS)
+private final class FitPagePDFView: PDFView {
+    override func layout() {
+        super.layout()
+        applyScaleToFitBounds()
+    }
+}
+
 private struct PDFKitRepresentedView: NSViewRepresentable {
     let url: URL
+    @Binding var currentPageIndex: Int
+    @Binding var totalPages: Int
 
-    func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displaysPageBreaks = true
-        view.document = PDFDocument(url: url)
+    func makeCoordinator() -> PDFPreviewCoordinator {
+        PDFPreviewCoordinator(currentPageIndex: $currentPageIndex, totalPages: $totalPages)
+    }
+
+    func makeNSView(context: Context) -> FitPagePDFView {
+        let view = FitPagePDFView()
+        view.configureFitSinglePage()
+        view.syncDocument(url: url, targetPageIndex: currentPageIndex)
+        context.coordinator.observe(view)
         return view
     }
 
-    func updateNSView(_ view: PDFView, context: Context) {
-        if view.document?.documentURL != url {
-            view.document = PDFDocument(url: url)
-        }
+    func updateNSView(_ view: FitPagePDFView, context: Context) {
+        view.syncDocument(url: url, targetPageIndex: currentPageIndex)
+        context.coordinator.refreshMetadata(from: view)
     }
 }
 #else
@@ -94,28 +228,51 @@ final class PDFThumbnailRenderer {
     }
 }
 
+private final class FitPagePDFView: PDFView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        applyScaleToFitBounds()
+    }
+}
+
 private struct PDFKitRepresentedView: UIViewRepresentable {
     let url: URL
+    @Binding var currentPageIndex: Int
+    @Binding var totalPages: Int
 
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.document = PDFDocument(url: url)
+    func makeCoordinator() -> PDFPreviewCoordinator {
+        PDFPreviewCoordinator(currentPageIndex: $currentPageIndex, totalPages: $totalPages)
+    }
+
+    func makeUIView(context: Context) -> FitPagePDFView {
+        let view = FitPagePDFView()
+        view.configureFitSinglePage()
+        view.syncDocument(url: url, targetPageIndex: currentPageIndex)
+        context.coordinator.observe(view)
         return view
     }
 
-    func updateUIView(_ view: PDFView, context: Context) {
-        if view.document?.documentURL != url {
-            view.document = PDFDocument(url: url)
-        }
+    func updateUIView(_ view: FitPagePDFView, context: Context) {
+        view.syncDocument(url: url, targetPageIndex: currentPageIndex)
+        context.coordinator.refreshMetadata(from: view)
     }
 }
 #endif
 
 struct AttachmentPreviewSheet: View {
     let item: AttachmentPreviewItem
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @State private var currentPageIndex = 0
+    @State private var totalPages = 0
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var gestureMagnification: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var lastPanOffset: CGSize = .zero
+
+    private var effectiveZoom: CGFloat {
+        min(6.0, max(1.0, zoomScale * gestureMagnification))
+    }
 
     private var isImage: Bool {
         if item.attachment.mimeType.hasPrefix("image/") { return true }
@@ -145,10 +302,47 @@ struct AttachmentPreviewSheet: View {
             Divider()
             previewBody
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if isPDF && totalPages > 1 {
+                Divider()
+                pdfPageBar
+            }
         }
         #if os(macOS)
-        .frame(minWidth: 720, minHeight: 540)
+        .frame(minWidth: 520, minHeight: 420)
         #endif
+        .onChange(of: item.id) { _, _ in
+            currentPageIndex = 0
+            totalPages = 0
+            resetZoom()
+        }
+    }
+
+    private func closePreview() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func zoomIn() {
+        zoomScale = min(6.0, zoomScale * 1.25)
+    }
+
+    private func zoomOut() {
+        let next = max(1.0, zoomScale / 1.25)
+        zoomScale = next
+        if next <= 1.01 {
+            panOffset = .zero
+            lastPanOffset = .zero
+        }
+    }
+
+    private func resetZoom() {
+        zoomScale = 1.0
+        gestureMagnification = 1.0
+        panOffset = .zero
+        lastPanOffset = .zero
     }
 
     private var headerBar: some View {
@@ -165,6 +359,45 @@ struct AttachmentPreviewSheet: View {
             }
 
             Spacer()
+
+            if isImage {
+                HStack(spacing: 4) {
+                    Button {
+                        zoomOut()
+                    } label: {
+                        Image(systemName: "minus.magnifyingglass")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(effectiveZoom <= 1.01)
+                    .keyboardShortcut(.downArrow, modifiers: [])
+                    .hoverTooltip("Zoom out (↓)")
+
+                    Button {
+                        resetZoom()
+                    } label: {
+                        Text("\(Int(round(effectiveZoom * 100)))%")
+                            .font(.caption.monospacedDigit())
+                            .frame(minWidth: 42)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(effectiveZoom <= 1.01)
+                    .keyboardShortcut("0", modifiers: .command)
+                    .hoverTooltip("Reset zoom to fit (⌘0)")
+
+                    Button {
+                        zoomIn()
+                    } label: {
+                        Image(systemName: "plus.magnifyingglass")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(effectiveZoom >= 5.99)
+                    .keyboardShortcut(.upArrow, modifiers: [])
+                    .hoverTooltip("Zoom in (↑)")
+                }
+            }
 
             #if os(macOS)
             Button {
@@ -195,7 +428,7 @@ struct AttachmentPreviewSheet: View {
             #endif
 
             Button("Close") {
-                dismiss()
+                closePreview()
             }
             .buttonStyle(.bordered)
             .keyboardShortcut(.cancelAction)
@@ -205,20 +438,103 @@ struct AttachmentPreviewSheet: View {
         .background(.bar)
     }
 
+    private var pdfPageBar: some View {
+        HStack(spacing: 14) {
+            Button {
+                currentPageIndex = max(0, currentPageIndex - 1)
+            } label: {
+                Label("Previous", systemImage: "chevron.left")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(currentPageIndex <= 0)
+            .keyboardShortcut(.leftArrow, modifiers: [])
+
+            Text("Page \(currentPageIndex + 1) of \(totalPages)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            Button {
+                currentPageIndex = min(totalPages - 1, currentPageIndex + 1)
+            } label: {
+                Label("Next", systemImage: "chevron.right")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(currentPageIndex >= totalPages - 1)
+            .keyboardShortcut(.rightArrow, modifiers: [])
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+    }
+
     @ViewBuilder
     private var previewBody: some View {
         if isImage, let img = loadPlatformImage(url: item.fileURL) {
-            ScrollView([.horizontal, .vertical]) {
+            ZStack {
+                Color.black.opacity(0.04)
                 img
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: 1100, maxHeight: 820)
-                    .padding(20)
+                    .padding(16)
+                    .scaleEffect(effectiveZoom)
+                    .offset(panOffset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black.opacity(0.04))
+            .clipped()
+            .contentShape(Rectangle())
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        gestureMagnification = value.magnification
+                    }
+                    .onEnded { value in
+                        let committed = min(6.0, max(1.0, zoomScale * value.magnification))
+                        zoomScale = committed
+                        gestureMagnification = 1.0
+                        if committed <= 1.01 {
+                            panOffset = .zero
+                            lastPanOffset = .zero
+                        }
+                    }
+            )
+            .simultaneousGesture(
+                DragGesture()
+                    .onChanged { value in
+                        guard effectiveZoom > 1.01 else { return }
+                        panOffset = CGSize(
+                            width: lastPanOffset.width + value.translation.width,
+                            height: lastPanOffset.height + value.translation.height
+                        )
+                    }
+                    .onEnded { _ in
+                        guard effectiveZoom > 1.01 else {
+                            panOffset = .zero
+                            lastPanOffset = .zero
+                            return
+                        }
+                        lastPanOffset = panOffset
+                    }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    if effectiveZoom > 1.05 {
+                        resetZoom()
+                    } else {
+                        zoomScale = 2.5
+                    }
+                }
+            }
         } else if isPDF {
-            PDFKitRepresentedView(url: item.fileURL)
+            PDFKitRepresentedView(
+                url: item.fileURL,
+                currentPageIndex: $currentPageIndex,
+                totalPages: $totalPages
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(0.04))
         } else {
             VStack(spacing: 16) {
                 Image(systemName: "doc.fill")

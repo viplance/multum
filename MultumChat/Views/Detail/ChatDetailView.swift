@@ -247,20 +247,20 @@ struct ChatDetailView: View {
                                 onDownloadAttachment: { att in
                                     Task {
                                         if let path = await appState.downloadAttachment(message: msg, attachment: att) {
-                                            previewItem = AttachmentPreviewItem(
+                                            openAttachmentPreview(AttachmentPreviewItem(
                                                 id: att.id,
                                                 attachment: att.updatingLocalPath(path),
                                                 fileURL: URL(fileURLWithPath: path)
-                                            )
+                                            ))
                                         }
                                     }
                                 },
                                 onPreviewAttachment: { att, url in
-                                    previewItem = AttachmentPreviewItem(
+                                    openAttachmentPreview(AttachmentPreviewItem(
                                         id: att.id,
                                         attachment: att,
                                         fileURL: url
-                                    )
+                                    ))
                                 },
                                 onSaveAttachment: { att, url in
                                     #if os(macOS)
@@ -430,6 +430,14 @@ struct ChatDetailView: View {
         }
         .padding(12)
         .background(.bar)
+    }
+
+    private func openAttachmentPreview(_ item: AttachmentPreviewItem) {
+        #if os(macOS)
+        AttachmentPreviewWindowController.shared.show(item: item)
+        #else
+        previewItem = item
+        #endif
     }
 
     private func sendCurrentDraft() {

@@ -103,14 +103,6 @@ struct ChatSidebarView: View {
                     Task { await appState.selectConversation(newID) }
                 }
             )) {
-                ForEach(appState.visibleSyncingNotices) { notice in
-                    SyncingAccountRowView(
-                        notice: notice,
-                        descriptor: appState.registry.descriptor(for: notice.providerID)
-                    )
-                    .listRowBackground(Color.accentColor.opacity(0.08))
-                }
-
                 if showingArchivedChats {
                     if appState.archivedConversations.isEmpty {
                         Text("No archived chats")
@@ -188,6 +180,57 @@ struct ChatSidebarView: View {
         }
         .navigationTitle("Multum Chat")
         .searchable(text: $state.searchText, prompt: "Search chats & emails (FTS5)")
+        .toolbar {
+            syncToolbarContent
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var syncToolbarContent: some ToolbarContent {
+        #if os(macOS)
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .automatic) {
+                syncToolbarIndicator
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .automatic) {
+                syncToolbarIndicator
+            }
+        }
+        #else
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarTrailing) {
+                syncToolbarIndicator
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                syncToolbarIndicator
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var syncToolbarIndicator: some View {
+        let notices = appState.visibleSyncingNotices
+        if !notices.isEmpty {
+            let label = notices.count == 1
+                ? "Syncing \(notices[0].accountName)…"
+                : "Syncing \(notices.count) accounts…"
+            let tooltip = notices.map(\.detail).joined(separator: "\n")
+
+            HStack(spacing: 5) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text(label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .hoverTooltip(tooltip)
+        }
     }
 
     @ViewBuilder
@@ -305,47 +348,5 @@ private struct FilterChip: View {
             )
         }
         .buttonStyle(.plain)
-    }
-}
-
-private struct SyncingAccountRowView: View {
-    let notice: SyncingAccountNotice
-    let descriptor: ProviderDescriptor?
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            ZStack(alignment: .bottomTrailing) {
-                Circle()
-                    .fill(Color(hex: descriptor?.brandColorHex ?? "#64748B").opacity(0.16))
-                    .frame(width: 40, height: 40)
-                    .overlay {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-
-                MessengerBadgeView(descriptor: descriptor, fallbackID: notice.providerID, size: 17)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(.background, lineWidth: 1.5)
-                    )
-                    .offset(x: 3, y: 3)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("Syncing \(notice.accountName)…")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Spacer()
-                }
-                Text(notice.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Syncing \(notice.accountName), \(notice.detail)")
     }
 }
