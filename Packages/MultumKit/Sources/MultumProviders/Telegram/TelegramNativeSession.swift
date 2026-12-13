@@ -215,6 +215,10 @@ public final class TelegramNativeSession: @unchecked Sendable {
         try client.setArchived(chatRemoteID, archived: archived)
     }
 
+    public func setPinned(chatRemoteID: String, pinned: Bool) throws {
+        try client.setPinned(chatRemoteID, pinned: pinned)
+    }
+
     public func markRead(chatRemoteID: String, maxMessageID: Int) throws {
         try client.markRead(chatRemoteID, maxMessageID: maxMessageID)
     }

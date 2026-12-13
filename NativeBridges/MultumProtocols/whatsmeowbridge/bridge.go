@@ -46,6 +46,7 @@ type EventHandler interface {
 	OnMessageDeleted(accountID string, chatRemoteID string, messageRemoteID string)
 	OnReceiptJSON(accountID string, jsonPayload string)
 	OnArchiveState(accountID string, chatRemoteID string, archived bool)
+	OnPinState(accountID string, chatRemoteID string, pinned bool)
 	OnIncomingCall(accountID string, chatRemoteID string, peerName string, callID string, isVideo bool)
 	OnCallEnded(accountID string, callID string)
 }
@@ -74,6 +75,7 @@ type conversationDTO struct {
 	LastMessageTimestamp int64  `json:"lastMessageTimestamp"`
 	LastMessagePreview   string `json:"lastMessagePreview"`
 	IsArchived           *bool  `json:"isArchived,omitempty"`
+	IsPinned             *bool  `json:"isPinned,omitempty"`
 	AvatarURL            string `json:"avatarURL,omitempty"`
 }
 
@@ -561,6 +563,20 @@ func (w *WhatsMeowClient) SetArchived(chatRemoteID string, archived bool) error 
 	return w.client.SendAppState(ctx, appstate.BuildArchive(chatJID, archived, time.Time{}, nil))
 }
 
+// SetPinned pins or unpins a WhatsApp chat via App State sync.
+func (w *WhatsMeowClient) SetPinned(chatRemoteID string, pinned bool) error {
+	if w.client == nil || w.client.Store.ID == nil {
+		return errors.New("WhatsApp client is not connected")
+	}
+	chatJID, err := types.ParseJID(chatRemoteID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return w.client.SendAppState(ctx, appstate.BuildPin(chatJID, pinned))
+}
+
 // MarkRead sends a read receipt for the given incoming message IDs so other devices mark the chat as read.
 func (w *WhatsMeowClient) MarkRead(chatRemoteID string, messageIDsJSON string, senderID string) error {
 	if w.client == nil || w.client.Store.ID == nil {
@@ -651,6 +667,11 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 	case *events.Archive:
 		if evt != nil && evt.Action != nil {
 			w.handler.OnArchiveState(w.accountID, evt.JID.String(), evt.Action.GetArchived())
+		}
+
+	case *events.Pin:
+		if evt != nil && evt.Action != nil {
+			w.handler.OnPinState(w.accountID, evt.JID.String(), evt.Action.GetPinned())
 		}
 
 	case *events.CallOffer:
@@ -953,6 +974,7 @@ func (w *WhatsMeowClient) processHistoryConversation(conv *waHistorySync.Convers
 	}
 
 	archived := conv.GetArchived()
+	pinned := conv.GetPinned() > 0
 	convDTO := conversationDTO{
 		RemoteID:             chatJID.String(),
 		Title:                title,
@@ -961,6 +983,7 @@ func (w *WhatsMeowClient) processHistoryConversation(conv *waHistorySync.Convers
 		LastMessageTimestamp: latestTS,
 		LastMessagePreview:   latestPreview,
 		IsArchived:           &archived,
+		IsPinned:             &pinned,
 	}
 	w.emitConversation(convDTO)
 	if len(batch) > 0 {

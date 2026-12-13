@@ -244,6 +244,15 @@ struct ChatSidebarView: View {
         .tag(conv.id)
         .contextMenu {
             Button {
+                Task { await appState.setConversationPinned(conv, pinned: !conv.isPinned) }
+            } label: {
+                Label(
+                    conv.isPinned ? "Unpin Chat" : "Pin Chat",
+                    systemImage: conv.isPinned ? "pin.slash" : "pin"
+                )
+            }
+
+            Button {
                 Task { await appState.setConversationArchived(conv, archived: !conv.isArchived) }
             } label: {
                 Label(

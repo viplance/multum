@@ -47,6 +47,7 @@ type conversationDTO struct {
 	LastMessageTimestamp int64  `json:"lastMessageTimestamp"`
 	LastMessagePreview   string `json:"lastMessagePreview"`
 	IsArchived           *bool  `json:"isArchived,omitempty"`
+	IsPinned             *bool  `json:"isPinned,omitempty"`
 	AvatarURL            string `json:"avatarURL,omitempty"`
 }
 
@@ -620,6 +621,31 @@ func (t *TelegramClient) SetArchived(chatRemoteID string, archived bool) error {
 	return err
 }
 
+// SetPinned pins or unpins a Telegram dialog across devices.
+func (t *TelegramClient) SetPinned(chatRemoteID string, pinned bool) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	_, err := t.client.API().MessagesToggleDialogPin(ctx, &tg.MessagesToggleDialogPinRequest{
+		Peer:   &tg.InputDialogPeer{Peer: peer},
+		Pinned: pinned,
+	})
+	return err
+}
+
 // MarkRead marks incoming messages up to maxMessageID as read on Telegram servers so all devices sync.
 func (t *TelegramClient) MarkRead(chatRemoteID string, maxMessageID int) error {
 	baseCtx := t.currentRunCtx()
@@ -896,96 +922,152 @@ func (t *TelegramClient) syncDialogsInternal(ctx context.Context, limit int) err
 }
 
 func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, limit int) error {
-	req := &tg.MessagesGetDialogsRequest{
-		OffsetPeer: &tg.InputPeerEmpty{},
-		Limit:      limit,
+	maxTotal := limit
+	if maxTotal < 400 {
+		maxTotal = 400
 	}
-	req.SetFolderID(folderID)
-	res, err := t.client.API().MessagesGetDialogs(ctx, req)
-	if err != nil {
-		return err
-	}
+	const pageSize = 100
 
-	mod, ok := res.AsModified()
-	if !ok {
-		return nil
-	}
+	offsetDate := 0
+	offsetID := 0
+	var offsetPeer tg.InputPeerClass = &tg.InputPeerEmpty{}
+	emitted := make(map[string]bool)
 
-	entities := tg.EntitiesFrom(mod.GetUsers(), mod.GetChats())
-	t.cacheEntities(entities)
+	for page := 0; page < 5 && len(emitted) < maxTotal; page++ {
+		req := &tg.MessagesGetDialogsRequest{
+			OffsetDate: offsetDate,
+			OffsetID:   offsetID,
+			OffsetPeer: offsetPeer,
+			Limit:      pageSize,
+		}
+		req.SetFolderID(folderID)
+		res, err := t.client.API().MessagesGetDialogs(ctx, req)
+		if err != nil {
+			if page == 0 {
+				return err
+			}
+			break
+		}
 
-	type dialogTopInfo struct {
-		msgID   int
-		date    int
-		preview string
-	}
-	topMessages := make(map[string]dialogTopInfo)
-	for _, msgClass := range mod.GetMessages() {
-		switch msg := msgClass.(type) {
-		case *tg.Message:
-			key := peerRemoteID(msg.GetPeerID())
-			if existing, exists := topMessages[key]; !exists || msg.ID > existing.msgID {
-				topMessages[key] = dialogTopInfo{
-					msgID:   msg.ID,
-					date:    msg.GetDate(),
-					preview: previewFromTGMessage(msg),
+		mod, ok := res.AsModified()
+		if !ok {
+			break
+		}
+
+		entities := tg.EntitiesFrom(mod.GetUsers(), mod.GetChats())
+		t.cacheEntities(entities)
+
+		type dialogTopInfo struct {
+			msgID   int
+			date    int
+			preview string
+		}
+		topMessages := make(map[string]dialogTopInfo)
+		for _, msgClass := range mod.GetMessages() {
+			switch msg := msgClass.(type) {
+			case *tg.Message:
+				key := peerRemoteID(msg.GetPeerID())
+				if existing, exists := topMessages[key]; !exists || msg.ID > existing.msgID {
+					topMessages[key] = dialogTopInfo{
+						msgID:   msg.ID,
+						date:    msg.GetDate(),
+						preview: previewFromTGMessage(msg),
+					}
+				}
+			case *tg.MessageService:
+				key := peerRemoteID(msg.GetPeerID())
+				if existing, exists := topMessages[key]; !exists || msg.ID > existing.msgID {
+					previewText, ok := formatServiceMessage(msg)
+					if !ok {
+						previewText = "Service event"
+					}
+					topMessages[key] = dialogTopInfo{
+						msgID:   msg.ID,
+						date:    msg.GetDate(),
+						preview: previewText,
+					}
 				}
 			}
-		case *tg.MessageService:
-			key := peerRemoteID(msg.GetPeerID())
-			if existing, exists := topMessages[key]; !exists || msg.ID > existing.msgID {
-				previewText, ok := formatServiceMessage(msg)
-				if !ok {
-					previewText = "Service event"
+		}
+
+		dialogs := mod.GetDialogs()
+		if len(dialogs) == 0 {
+			break
+		}
+
+		var lastDlgRemoteID string
+		var lastTopMsgID int
+		var lastTopDate int
+
+		for _, dlgClass := range dialogs {
+			dlg, isDlg := dlgClass.(*tg.Dialog)
+			if !isDlg {
+				continue
+			}
+			remoteID := peerRemoteID(dlg.GetPeer())
+			if remoteID == "" {
+				continue
+			}
+			if maxOutID := dlg.GetReadOutboxMaxID(); maxOutID > 0 {
+				t.mu.Lock()
+				if maxOutID > t.readOutboxMaxID[remoteID] {
+					t.readOutboxMaxID[remoteID] = maxOutID
 				}
-				topMessages[key] = dialogTopInfo{
-					msgID:   msg.ID,
-					date:    msg.GetDate(),
-					preview: previewText,
+				t.mu.Unlock()
+			}
+			title := t.resolvePeerTitle(dlg.GetPeer(), entities)
+			isGroup := isGroupPeer(dlg.GetPeer(), entities)
+
+			lastTS := int64(0)
+			preview := ""
+			if topInfo, found := topMessages[remoteID]; found {
+				if topInfo.date > 0 {
+					lastTS = int64(topInfo.date)
+					lastTopDate = topInfo.date
 				}
+				lastTopMsgID = topInfo.msgID
+				preview = topInfo.preview
+			} else if dlg.GetTopMessage() > 0 {
+				lastTopMsgID = dlg.GetTopMessage()
 			}
-		}
-	}
+			lastDlgRemoteID = remoteID
 
-	isArchived := folderID == 1
-	for _, dlgClass := range mod.GetDialogs() {
-		dlg, isDlg := dlgClass.(*tg.Dialog)
-		if !isDlg {
-			continue
-		}
-		remoteID := peerRemoteID(dlg.GetPeer())
-		if remoteID == "" {
-			continue
-		}
-		if maxOutID := dlg.GetReadOutboxMaxID(); maxOutID > 0 {
-			t.mu.Lock()
-			if maxOutID > t.readOutboxMaxID[remoteID] {
-				t.readOutboxMaxID[remoteID] = maxOutID
+			dlgFolder, hasFolder := dlg.GetFolderID()
+			archivedFlag := hasFolder && dlgFolder == 1
+			if folderID == 1 && !archivedFlag {
+				continue
 			}
-			t.mu.Unlock()
-		}
-		title := t.resolvePeerTitle(dlg.GetPeer(), entities)
-		isGroup := isGroupPeer(dlg.GetPeer(), entities)
 
-		lastTS := int64(0)
-		preview := ""
-		if topInfo, found := topMessages[remoteID]; found {
-			if topInfo.date > 0 {
-				lastTS = int64(topInfo.date)
+			if emitted[remoteID] {
+				continue
 			}
-			preview = topInfo.preview
+			emitted[remoteID] = true
+
+			pinnedFlag := dlg.GetPinned()
+			t.emitConversation(conversationDTO{
+				RemoteID:             remoteID,
+				Title:                title,
+				IsGroup:              isGroup,
+				UnreadCount:          dlg.GetUnreadCount(),
+				LastMessageTimestamp: lastTS,
+				LastMessagePreview:   preview,
+				IsArchived:           &archivedFlag,
+				IsPinned:             &pinnedFlag,
+			})
 		}
 
-		archivedFlag := isArchived
-		t.emitConversation(conversationDTO{
-			RemoteID:             remoteID,
-			Title:                title,
-			IsGroup:              isGroup,
-			UnreadCount:          dlg.GetUnreadCount(),
-			LastMessageTimestamp: lastTS,
-			LastMessagePreview:   preview,
-			IsArchived:           &archivedFlag,
-		})
+		if len(dialogs) < pageSize || lastDlgRemoteID == "" || lastTopMsgID == 0 || lastTopMsgID == offsetID {
+			break
+		}
+		nextPeer, foundPeer := t.lookupPeer(lastDlgRemoteID)
+		if !foundPeer {
+			break
+		}
+		offsetPeer = nextPeer
+		offsetID = lastTopMsgID
+		if lastTopDate > 0 {
+			offsetDate = lastTopDate
+		}
 	}
 	return nil
 }

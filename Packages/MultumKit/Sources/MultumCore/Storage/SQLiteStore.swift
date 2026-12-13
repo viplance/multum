@@ -452,6 +452,29 @@ public actor SQLiteStore {
         }
     }
 
+    public func setConversationPinned(conversationID: UUID, pinned: Bool) throws {
+        let sql = "UPDATE conversations SET is_pinned = ? WHERE id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, pinned ? 1 : 0)
+        sqlite3_bind_text(stmt, 2, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    public func setConversationPinned(accountID: UUID, remoteID: String, pinned: Bool) throws {
+        let sql = "UPDATE conversations SET is_pinned = ? WHERE account_id = ? AND remote_id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, pinned ? 1 : 0)
+        sqlite3_bind_text(stmt, 2, accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 3, remoteID, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
     public func markConversationRead(conversationID: UUID) throws {
         let sql = "UPDATE conversations SET unread_count = 0 WHERE id = ?;"
         let stmt = try prepare(sql)

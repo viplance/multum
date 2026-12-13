@@ -24,6 +24,7 @@ public final class NativeProtocolManager {
     public var onReceiptReceived: (@MainActor (UUID, NativeReceiptPayload) -> Void)?
     public var onOutboxRead: (@MainActor (UUID, String, Int) -> Void)?
     public var onArchiveStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
+    public var onPinStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
     public var onAccountIdentifierDetected: (@MainActor (UUID, String) -> Void)?
     public var onSyncStatusChange: (@MainActor (UUID, Bool, String?) -> Void)?
     public var onIncomingCall: (@MainActor (UUID, ProviderID, String, String, String, Bool) -> Void)?
@@ -477,6 +478,35 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func setConversationPinned(
+        account: Account,
+        conversation: Conversation,
+        pinned: Bool
+    ) async throws {
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.setPinned(chatRemoteID: chatRemoteID, pinned: pinned)
+            }.value
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.setPinned(chatRemoteID: chatRemoteID, pinned: pinned)
+            }.value
+
+        default:
+            break
+        }
+    }
+
     public func startCall(
         account: Account,
         conversation: Conversation,
@@ -637,6 +667,11 @@ public final class NativeProtocolManager {
             onArchiveState: { [weak self] id, chatRemoteID, archived in
                 Task { @MainActor in
                     self?.onArchiveStateChanged?(id, chatRemoteID, archived)
+                }
+            },
+            onPinState: { [weak self] id, chatRemoteID, pinned in
+                Task { @MainActor in
+                    self?.onPinStateChanged?(id, chatRemoteID, pinned)
                 }
             },
             onIncomingCall: { [weak self] id, chatRemoteID, peerName, callID, isVideo in

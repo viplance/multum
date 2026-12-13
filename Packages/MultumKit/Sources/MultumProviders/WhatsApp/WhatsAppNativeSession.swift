@@ -12,6 +12,7 @@ public struct WhatsAppNativeCallbacks: Sendable {
     public var onMessageDeleted: @Sendable (UUID, String, String) -> Void
     public var onReceipt: @Sendable (UUID, NativeReceiptPayload) -> Void
     public var onArchiveState: @Sendable (UUID, String, Bool) -> Void
+    public var onPinState: @Sendable (UUID, String, Bool) -> Void
     public var onIncomingCall: @Sendable (UUID, String, String, String, Bool) -> Void
     public var onCallEnded: @Sendable (UUID, String) -> Void
 
@@ -25,6 +26,7 @@ public struct WhatsAppNativeCallbacks: Sendable {
         onMessageDeleted: @escaping @Sendable (UUID, String, String) -> Void = { _, _, _ in },
         onReceipt: @escaping @Sendable (UUID, NativeReceiptPayload) -> Void = { _, _ in },
         onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in },
+        onPinState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in },
         onIncomingCall: @escaping @Sendable (UUID, String, String, String, Bool) -> Void = { _, _, _, _, _ in },
         onCallEnded: @escaping @Sendable (UUID, String) -> Void = { _, _ in }
     ) {
@@ -37,6 +39,7 @@ public struct WhatsAppNativeCallbacks: Sendable {
         self.onMessageDeleted = onMessageDeleted
         self.onReceipt = onReceipt
         self.onArchiveState = onArchiveState
+        self.onPinState = onPinState
         self.onIncomingCall = onIncomingCall
         self.onCallEnded = onCallEnded
     }
@@ -104,6 +107,11 @@ private final class WhatsAppBridgeDelegate: NSObject, WhatsmeowbridgeEventHandle
     func onArchiveState(_ accountID: String?, chatRemoteID: String?, archived: Bool) {
         guard let chatRemoteID, !chatRemoteID.isEmpty else { return }
         callbacks.onArchiveState(self.accountID, chatRemoteID, archived)
+    }
+
+    func onPinState(_ accountID: String?, chatRemoteID: String?, pinned: Bool) {
+        guard let chatRemoteID, !chatRemoteID.isEmpty else { return }
+        callbacks.onPinState(self.accountID, chatRemoteID, pinned)
     }
 
     func onIncomingCall(_ accountID: String?, chatRemoteID: String?, peerName: String?, callID: String?, isVideo: Bool) {
@@ -258,6 +266,10 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
 
     public func setArchived(chatRemoteID: String, archived: Bool) throws {
         try client.setArchived(chatRemoteID, archived: archived)
+    }
+
+    public func setPinned(chatRemoteID: String, pinned: Bool) throws {
+        try client.setPinned(chatRemoteID, pinned: pinned)
     }
 
     public func markRead(chatRemoteID: String, messageIDs: [String], senderID: String = "") throws {

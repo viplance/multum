@@ -13,6 +13,7 @@ public struct NativeConversationUpdate: Sendable {
     public let lastMessageTimestamp: Date
     public let lastMessagePreview: String
     public let isArchived: Bool?
+    public let isPinned: Bool?
     public let avatarURL: String?
 }
 
@@ -136,6 +137,7 @@ struct NativeConversationPayload: Decodable {
     let lastMessageTimestamp: Int64
     let lastMessagePreview: String
     let isArchived: Bool?
+    let isPinned: Bool?
     let avatarURL: String?
 }
 
@@ -173,6 +175,7 @@ enum NativePayloadDecoder {
                 lastMessageTimestamp: ts,
                 lastMessagePreview: dto.lastMessagePreview,
                 isArchived: dto.isArchived,
+                isPinned: dto.isPinned,
                 avatarURL: (dto.avatarURL?.isEmpty == false) ? dto.avatarURL : nil
             )
         } catch {

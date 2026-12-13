@@ -840,6 +840,7 @@ public final class AppState {
             unreadCount: update.unreadCount,
             lastMessageAt: update.lastMessageTimestamp,
             lastMessagePreview: update.lastMessagePreview,
+            isPinned: update.isPinned ?? false,
             isArchived: update.isArchived ?? false,
             avatarURL: update.avatarURL
         )
@@ -849,6 +850,13 @@ public final class AppState {
                 accountID: update.accountID,
                 remoteID: update.remoteID,
                 archived: explicitArchived
+            )
+        }
+        if let explicitPinned = update.isPinned {
+            try? await store.setConversationPinned(
+                accountID: update.accountID,
+                remoteID: update.remoteID,
+                pinned: explicitPinned
             )
         }
         self.scheduleDebouncedReload()
@@ -1061,6 +1069,19 @@ public final class AppState {
                     accountID: accountID,
                     remoteID: chatRemoteID,
                     archived: archived
+                )
+                self.scheduleDebouncedReload()
+            }
+        }
+
+        nativeProtocols.onPinStateChanged = { [weak self] accountID, chatRemoteID, pinned in
+            guard let self else { return }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                try? await store.setConversationPinned(
+                    accountID: accountID,
+                    remoteID: chatRemoteID,
+                    pinned: pinned
                 )
                 self.scheduleDebouncedReload()
             }
@@ -1353,6 +1374,30 @@ public final class AppState {
                 )
             } catch {
                 lastSyncBanner = "Archive sync failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func setConversationPinned(_ conversation: Conversation, pinned: Bool) async {
+        guard let store else { return }
+        if let idx = conversations.firstIndex(where: { $0.id == conversation.id }) {
+            conversations[idx].isPinned = pinned
+        }
+        try? await store.setConversationPinned(conversationID: conversation.id, pinned: pinned)
+        await reloadAll()
+
+        if let acc = account(for: conversation.accountID),
+           !acc.isDemo,
+           let desc = registry.descriptor(for: acc.providerID),
+           desc.authStrategy == .qrOrPhone {
+            do {
+                try await nativeProtocols.setConversationPinned(
+                    account: acc,
+                    conversation: conversation,
+                    pinned: pinned
+                )
+            } catch {
+                lastSyncBanner = "Pin sync failed: \(error.localizedDescription)"
             }
         }
     }
