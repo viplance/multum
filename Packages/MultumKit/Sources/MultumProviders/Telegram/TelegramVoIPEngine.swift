@@ -421,6 +421,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     private var loggedFirstAudioFrame: Bool = false
     private var loggedFirstVideoFrame: Bool = false
     private var lastVideoFrameNanos: UInt64 = 0
+    private let voiceSuppressor = VoiceNoiseAndEchoSuppressor()
     #endif
 
     public init() {}
@@ -498,6 +499,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         playbackLock.lock()
         isSpeakerEnabledState = true
         playbackLock.unlock()
+        voiceSuppressor.reset()
 
         _ = api.onSignalingDataCallback(handle, ntgSignalingTrampoline, rawCtx)
         _ = api.onConnectionChangeCallback(handle, ntgConnectionChangeTrampoline, rawCtx)
@@ -817,6 +819,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         playbackLock.lock()
         isSpeakerEnabledState = true
         playbackLock.unlock()
+        voiceSuppressor.reset()
 
         if let handle, let api = NTGCallsDynamicAPI.shared {
             _ = api.onFramesCallback(handle, nil, nil)
@@ -923,6 +926,14 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         var aecEnabled = false
         do {
             try inputNode.setVoiceProcessingEnabled(true)
+            inputNode.isVoiceProcessingBypassed = false
+            inputNode.isVoiceProcessingAGCEnabled = true
+            if #available(macOS 14.0, *) {
+                inputNode.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                    enableAdvancedDucking: true,
+                    duckingLevel: .default
+                )
+            }
             aecEnabled = true
         } catch {
             voipLogger.warning("setVoiceProcessingEnabled(true) failed: \(error.localizedDescription, privacy: .public)")
@@ -1041,9 +1052,10 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
                 voipLogger.info("Captured first mic frame (rate=\(inRate, privacy: .public), channels=\(buffer.format.channelCount, privacy: .public), interleaved=\(buffer.format.isInterleaved, privacy: .public), in=\(inCount, privacy: .public), out=\(outCount, privacy: .public))")
             }
 
-            if pitchEnabled {
-                samples.withUnsafeMutableBufferPointer { buf in
-                    guard let ptr = buf.baseAddress else { return }
+            samples.withUnsafeMutableBufferPointer { buf in
+                guard let ptr = buf.baseAddress else { return }
+                self.voiceSuppressor.processInPlace(ptr, count: outCount)
+                if pitchEnabled {
                     pitchShifter.processInPlace(ptr, count: outCount, enabled: true)
                 }
             }
@@ -1179,15 +1191,21 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         }
         pcmBuffer.frameLength = AVAudioFrameCount(sampleCount)
         let int16Ptr = UnsafeRawPointer(dataPtr).bindMemory(to: Int16.self, capacity: sampleCount)
+        var sumSquares: Float = 0.0
         for i in 0..<sampleCount {
-            dst[i] = Float(int16Ptr[i]) / 32768.0
+            let sample = Float(int16Ptr[i]) / 32768.0
+            dst[i] = sample
+            sumSquares += sample * sample
         }
+        let farEndRMS = isSpeakerEnabledState ? sqrt(sumSquares / Float(sampleCount)) : 0.0
         let shouldLogFirstAudio = !loggedFirstAudioFrame
         if shouldLogFirstAudio {
             loggedFirstAudioFrame = true
         }
         pendingPlaybackBuffers += 1
         playbackLock.unlock()
+
+        voiceSuppressor.updateFarEndRMS(farEndRMS)
 
         if shouldLogFirstAudio {
             voipLogger.info("Received first remote audio frame (\(sampleCount, privacy: .public) samples)")
@@ -1705,3 +1723,120 @@ internal final class OctavePitchShifter: @unchecked Sendable {
     }
 }
 #endif
+
+/// Real-time 48 kHz mono DSP stage combining an 80 Hz 2nd-order Butterworth high-pass filter,
+/// stationary background noise suppression, and far-end residual echo suppression (NLP).
+public final class VoiceNoiseAndEchoSuppressor: @unchecked Sendable {
+    private let lock = NSLock()
+
+    // 80 Hz 2nd-order Butterworth high-pass filter @ 48 kHz (Direct Form II Transposed)
+    private let b0: Float
+    private let b1: Float
+    private let b2: Float
+    private let a1: Float
+    private let a2: Float
+    private var z1: Float = 0.0
+    private var z2: Float = 0.0
+
+    // Adaptive noise floor and far-end acoustic echo envelope
+    private var noiseFloor: Float = 0.0025
+    private var farEndEnvelope: Float = 0.0
+    private var currentGain: Float = 1.0
+    private var scratch: [Float] = []
+
+    public init(sampleRate: Double = 48_000.0, cutoffHz: Double = 80.0) {
+        let w0 = 2.0 * Double.pi * cutoffHz / sampleRate
+        let cosW0 = cos(w0)
+        let sinW0 = sin(w0)
+        let alpha = sinW0 / sqrt(2.0) // Q = 1 / sqrt(2) Butterworth
+        let a0 = 1.0 + alpha
+
+        self.b0 = Float(((1.0 + cosW0) * 0.5) / a0)
+        self.b1 = Float(-(1.0 + cosW0) / a0)
+        self.b2 = Float(((1.0 + cosW0) * 0.5) / a0)
+        self.a1 = Float((-2.0 * cosW0) / a0)
+        self.a2 = Float((1.0 - alpha) / a0)
+    }
+
+    public func reset() {
+        lock.lock()
+        z1 = 0.0
+        z2 = 0.0
+        noiseFloor = 0.0025
+        farEndEnvelope = 0.0
+        currentGain = 1.0
+        lock.unlock()
+    }
+
+    public func updateFarEndRMS(_ rms: Float) {
+        let clamped = max(0.0, min(1.0, rms))
+        lock.lock()
+        // Smooth peak envelope representing ~150 ms room/speaker acoustic tail per 10 ms frame
+        farEndEnvelope = max(farEndEnvelope * 0.935, clamped)
+        lock.unlock()
+    }
+
+    public func processInPlace(_ samples: UnsafeMutablePointer<Int16>, count: Int) {
+        guard count > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+
+        if scratch.count < count {
+            scratch = [Float](repeating: 0.0, count: count)
+        }
+
+        let subBlockSize = 480 // 10 ms @ 48 kHz
+        let attackCoeff: Float = 1.0 - exp(-1.0 / (0.005 * 48_000.0)) // ~5 ms attack
+        let releaseCoeff: Float = 1.0 - exp(-1.0 / (0.120 * 48_000.0)) // ~120 ms release
+
+        var offset = 0
+        while offset < count {
+            let blockLen = min(subBlockSize, count - offset)
+
+            // 1. Apply 80 Hz HPF to scratch buffer and compute sub-block RMS
+            var sumSquares: Float = 0.0
+            for j in 0..<blockLen {
+                let x = Float(samples[offset + j]) / 32768.0
+                let y = b0 * x + z1
+                z1 = b1 * x - a1 * y + z2
+                z2 = b2 * x - a2 * y
+                scratch[j] = y
+                sumSquares += y * y
+            }
+            let frameRMS = sqrt(sumSquares / Float(blockLen))
+
+            // 2. Adapt stationary noise floor slowly when far-end speaker is quiet or energy is low
+            if farEndEnvelope < 0.015 || frameRMS < noiseFloor * 1.5 {
+                if frameRMS < noiseFloor {
+                    noiseFloor = noiseFloor * 0.92 + frameRMS * 0.08
+                } else if frameRMS < noiseFloor * 2.5 {
+                    noiseFloor = noiseFloor * 0.995 + frameRMS * 0.005
+                }
+                noiseFloor = max(0.0005, min(0.02, noiseFloor))
+            }
+
+            // 3. Determine target suppression gain (NLP echo gate vs stationary noise vs speech)
+            let noiseThreshold = max(0.004, noiseFloor * 2.2)
+            let targetGain: Float
+            if farEndEnvelope > 0.02 && frameRMS < farEndEnvelope * 0.45 {
+                targetGain = 0.05 // -26 dB residual speaker echo attenuation
+            } else if frameRMS < noiseThreshold {
+                targetGain = 0.06 // -24 dB stationary background noise attenuation
+            } else {
+                targetGain = 1.0
+            }
+
+            // 4. Smooth per-sample gain envelope
+            let coeff = targetGain > currentGain ? attackCoeff : releaseCoeff
+            for j in 0..<blockLen {
+                currentGain += (targetGain - currentGain) * coeff
+                let out = max(-1.0, min(1.0, scratch[j] * currentGain))
+                samples[offset + j] = Int16((out * 32767.0).rounded())
+            }
+
+            // Decay far-end tail per 10 ms sub-block so silence resumes cleanly when playback stops
+            farEndEnvelope *= 0.935
+            offset += blockLen
+        }
+    }
+}
