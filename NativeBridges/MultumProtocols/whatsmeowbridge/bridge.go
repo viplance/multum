@@ -789,14 +789,19 @@ func (w *WhatsMeowClient) processIncomingMessage(evt *events.Message) {
 	}
 
 	chatJID := evt.Info.Chat
-	title := w.resolveChatTitle(chatJID, "", evt.Info.PushName)
+	isGroup := chatJID.Server == types.GroupServer
+	fallbackTitle := ""
+	if !isGroup {
+		fallbackTitle = evt.Info.PushName
+	}
+	title := w.resolveChatTitle(chatJID, "", fallbackTitle)
 	conv := conversationDTO{
 		RemoteID:             chatJID.String(),
 		Title:                title,
-		IsGroup:              chatJID.Server == types.GroupServer,
+		IsGroup:              isGroup,
 		UnreadCount:          0,
 		LastMessageTimestamp: dto.Timestamp,
-		LastMessagePreview:   previewForDTO(dto),
+		LastMessagePreview:   groupPreviewForDTO(dto, isGroup),
 	}
 	if !evt.Info.IsFromMe {
 		conv.UnreadCount = 1
@@ -930,7 +935,7 @@ func (w *WhatsMeowClient) processHistoryConversation(conv *waHistorySync.Convers
 		batch = append(batch, dto)
 		if dto.Timestamp >= latestTS {
 			latestTS = dto.Timestamp
-			latestPreview = previewForDTO(dto)
+			latestPreview = groupPreviewForDTO(dto, chatJID.Server == types.GroupServer)
 		}
 	}
 
@@ -945,7 +950,7 @@ func (w *WhatsMeowClient) processHistoryConversation(conv *waHistorySync.Convers
 			filtered = append(filtered, item)
 			if item.Timestamp >= latestTS {
 				latestTS = item.Timestamp
-				latestPreview = previewForDTO(item)
+				latestPreview = groupPreviewForDTO(item, chatJID.Server == types.GroupServer)
 			}
 		}
 		batch = filtered
@@ -1472,6 +1477,21 @@ func normalizeUnixSeconds(ts int64) int64 {
 		return ts / 1000
 	}
 	return ts
+}
+
+func groupPreviewForDTO(dto messageDTO, isGroup bool) string {
+	base := previewForDTO(dto)
+	if !isGroup || base == "" {
+		return base
+	}
+	sender := strings.TrimSpace(dto.SenderName)
+	if dto.IsOutgoing {
+		sender = "You"
+	}
+	if sender == "" {
+		return base
+	}
+	return sender + ": " + base
 }
 
 func previewForDTO(dto messageDTO) string {

@@ -270,6 +270,9 @@ struct ChatDetailView: View {
                                 onDelete: {
                                     Task { await appState.deleteMessage(msg) }
                                 },
+                                onRetry: {
+                                    Task { await appState.retryMessage(msg) }
+                                },
                                 onDownloadAttachment: { att in
                                     Task {
                                         if let path = await appState.downloadAttachment(message: msg, attachment: att),

@@ -18,6 +18,7 @@ struct MessageBubbleView: View {
     let onReply: () -> Void
     var onReact: ((String) -> Void)? = nil
     var onDelete: (() -> Void)? = nil
+    var onRetry: (() -> Void)? = nil
     var onDownloadAttachment: ((MessageAttachment) -> Void)? = nil
     var onPreviewAttachment: ((MessageAttachment, URL) -> Void)? = nil
     var onSaveAttachment: ((MessageAttachment, URL) -> Void)? = nil
@@ -183,6 +184,11 @@ struct MessageBubbleView: View {
                             }
                         }
                     }
+                    if message.isOutgoing && message.deliveryStatus == .failed, let onRetry {
+                        Button("Retry", systemImage: "arrow.clockwise") {
+                            onRetry()
+                        }
+                    }
                     Button("Reply", systemImage: "arrowshape.turn.up.left") {
                         onReply()
                     }
@@ -192,6 +198,27 @@ struct MessageBubbleView: View {
                             onDelete()
                         }
                     }
+                }
+
+                if message.isOutgoing && message.deliveryStatus == .failed {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.caption2)
+                        Text("Not delivered")
+                            .font(.caption2)
+                        if let onRetry {
+                            Button {
+                                onRetry()
+                            } label: {
+                                Label("Retry", systemImage: "arrow.clockwise")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 4)
                 }
 
                 if !groupedReactions.isEmpty {

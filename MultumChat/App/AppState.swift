@@ -408,113 +408,39 @@ public final class AppState {
               let store else { return }
 
         let targetReply = explicitReplyTo ?? replyTarget
-        let replyPreviewText: String? = {
-            guard let targetReply else { return nil }
-            let trimmedBody = targetReply.body.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedBody.isEmpty { return trimmedBody }
-            if let firstAtt = targetReply.attachments.first { return "📎 \(firstAtt.filename)" }
-            return nil
-        }()
-        let credentials = keychain.load(for: acc.id)
-        let provider = registry.provider(for: acc.providerID)
+        let replyPreviewText = Self.replyPreviewText(for: targetReply)
+        let tempRemoteID = "local-\(UUID().uuidString)"
+        let optimistic = Message(
+            conversationID: conv.id,
+            accountID: acc.id,
+            providerID: conv.providerID,
+            remoteID: tempRemoteID,
+            senderID: acc.accountIdentifier,
+            senderName: "You",
+            senderAddress: conv.senderAddress,
+            body: trimmed,
+            subject: explicitSubject,
+            timestamp: Date(),
+            isOutgoing: true,
+            deliveryStatus: acc.isDemo ? .sent : .sending,
+            replyToMessageID: targetReply?.remoteID,
+            replyToSenderName: targetReply?.senderName,
+            replyToPreview: replyPreviewText
+        )
 
-        do {
-            var newMessage: Message
-            if let provider {
-                let draft = try await provider.sendMessage(
-                    account: acc,
-                    conversation: conv,
-                    body: trimmed,
-                    replyTo: targetReply,
-                    subject: explicitSubject,
-                    credentials: credentials
-                )
-                newMessage = Message(
-                    id: draft.id,
-                    conversationID: draft.conversationID,
-                    accountID: draft.accountID,
-                    providerID: draft.providerID,
-                    remoteID: draft.remoteID,
-                    senderID: draft.senderID,
-                    senderName: draft.senderName,
-                    senderAddress: draft.senderAddress,
-                    body: draft.body,
-                    subject: draft.subject,
-                    timestamp: draft.timestamp,
-                    isOutgoing: draft.isOutgoing,
-                    replyToMessageID: draft.replyToMessageID ?? targetReply?.remoteID,
-                    replyToSenderName: targetReply?.senderName,
-                    replyToPreview: replyPreviewText,
-                    emailMessageID: draft.emailMessageID,
-                    inReplyToHeader: draft.inReplyToHeader,
-                    referencesHeader: draft.referencesHeader,
-                    threadID: draft.threadID,
-                    attachments: draft.attachments,
-                    reactions: draft.reactions
-                )
-            } else {
-                newMessage = Message(
-                    conversationID: conv.id,
-                    accountID: acc.id,
-                    providerID: conv.providerID,
-                    remoteID: UUID().uuidString,
-                    senderID: acc.accountIdentifier,
-                    senderName: "You",
-                    senderAddress: conv.senderAddress,
-                    body: trimmed,
-                    subject: explicitSubject,
-                    timestamp: Date(),
-                    isOutgoing: true,
-                    replyToMessageID: targetReply?.remoteID,
-                    replyToSenderName: targetReply?.senderName,
-                    replyToPreview: replyPreviewText
-                )
-            }
-
-            if !acc.isDemo, let desc = registry.descriptor(for: acc.providerID) {
-                if desc.authStrategy == .qrOrPhone {
-                    if let nativeRemoteID = try await nativeProtocols.sendMessage(
-                        account: acc,
-                        conversation: conv,
-                        body: trimmed,
-                        replyTo: targetReply
-                    ), !nativeRemoteID.isEmpty {
-                        newMessage = Message(
-                            id: newMessage.id,
-                            conversationID: newMessage.conversationID,
-                            accountID: newMessage.accountID,
-                            providerID: newMessage.providerID,
-                            remoteID: nativeRemoteID,
-                            senderID: newMessage.senderID,
-                            senderName: newMessage.senderName,
-                            senderAddress: newMessage.senderAddress,
-                            body: newMessage.body,
-                            subject: newMessage.subject,
-                            timestamp: newMessage.timestamp,
-                            isOutgoing: true,
-                            replyToMessageID: newMessage.replyToMessageID,
-                            replyToSenderName: newMessage.replyToSenderName,
-                            replyToPreview: newMessage.replyToPreview,
-                            attachments: newMessage.attachments,
-                            reactions: newMessage.reactions
-                        )
-                    }
-                } else if shouldUseWebBridge(for: acc, descriptor: desc) {
-                    webBridge.sendMessage(account: acc, conversation: conv, body: trimmed, descriptor: desc) { _ in }
-                }
-            }
-
-            try await store.upsertMessages([newMessage])
-            var updatedConv = conv
-            updatedConv.lastMessageAt = newMessage.timestamp
-            updatedConv.lastMessagePreview = trimmed
-            try await store.upsertConversation(updatedConv)
-
-            replyTarget = nil
-            await reloadAll()
-        } catch {
-            lastSyncBanner = "Send failed: \(error.localizedDescription)"
+        replyTarget = nil
+        if selectedConversationID == conv.id {
+            messages.append(optimistic)
         }
+        try? await store.upsertMessages([optimistic])
+        var updatedConv = conv
+        updatedConv.lastMessageAt = optimistic.timestamp
+        updatedConv.lastMessagePreview = Self.formatGroupPreview(trimmed, senderName: "You", isOutgoing: true, isGroup: updatedConv.isGroup)
+        try? await store.upsertConversation(updatedConv)
+        await reloadAll()
+
+        guard !acc.isDemo else { return }
+        await performTextSend(optimistic, in: updatedConv, account: acc, replyTo: targetReply)
     }
 
     public func sendAttachments(
@@ -630,126 +556,273 @@ public final class AppState {
         )
 
         let targetReply = explicitReplyTo ?? replyTarget
-        let replyPreviewText: String? = {
-            guard let targetReply else { return nil }
-            let trimmedBody = targetReply.body.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedBody.isEmpty { return trimmedBody }
-            if let firstAtt = targetReply.attachments.first { return "📎 \(firstAtt.filename)" }
-            return nil
-        }()
-        let credentials = keychain.load(for: acc.id)
-        let provider = registry.provider(for: acc.providerID)
+        let replyPreviewText = Self.replyPreviewText(for: targetReply)
+        let optimistic = Message(
+            conversationID: conv.id,
+            accountID: acc.id,
+            providerID: conv.providerID,
+            remoteID: "local-\(UUID().uuidString)",
+            senderID: acc.accountIdentifier,
+            senderName: "You",
+            senderAddress: conv.senderAddress,
+            body: trimmedCaption,
+            subject: explicitSubject,
+            timestamp: Date(),
+            isOutgoing: true,
+            deliveryStatus: acc.isDemo ? .sent : .sending,
+            replyToMessageID: targetReply?.remoteID,
+            replyToSenderName: targetReply?.senderName,
+            replyToPreview: replyPreviewText,
+            attachments: [localAttachment]
+        )
 
+        replyTarget = nil
+        if selectedConversationID == conv.id {
+            messages.append(optimistic)
+        }
+        try? await store.upsertMessages([optimistic])
+        var updatedConv = conv
+        updatedConv.lastMessageAt = optimistic.timestamp
+        let rawAttachPreview = trimmedCaption.isEmpty ? "📎 \(filename)" : trimmedCaption
+        updatedConv.lastMessagePreview = Self.formatGroupPreview(rawAttachPreview, senderName: "You", isOutgoing: true, isGroup: updatedConv.isGroup)
+        try? await store.upsertConversation(updatedConv)
+        await reloadAll()
+
+        guard !acc.isDemo else { return }
+        await performAttachmentSend(
+            optimistic,
+            attachment: localAttachment,
+            fileURL: stagedURL,
+            in: updatedConv,
+            account: acc,
+            replyTo: targetReply
+        )
+    }
+
+    public func retryMessage(_ message: Message) async {
+        guard message.isOutgoing,
+              let store,
+              let conv = conversations.first(where: { $0.id == message.conversationID }),
+              let acc = account(for: message.accountID) else { return }
+
+        let retrying = message.updatingDeliveryStatus(.sending)
+        if let idx = messages.firstIndex(where: { $0.id == retrying.id }) {
+            messages[idx] = retrying
+        }
+        try? await store.upsertMessages([retrying])
+        await reloadAll()
+
+        guard !acc.isDemo else {
+            await finalizeOutgoingMessage(retrying.updatingDeliveryStatus(.sent), oldRemoteID: retrying.remoteID, in: conv)
+            return
+        }
+
+        let replyTo = retrying.replyToMessageID.flatMap { rid in
+            messages.first(where: { $0.remoteID == rid })
+        }
+        if let att = retrying.attachments.first {
+            guard let localPath = att.localPath,
+                  !localPath.isEmpty,
+                  FileManager.default.fileExists(atPath: localPath) else {
+                await markOutgoingFailed(retrying, errorText: "Attachment file is no longer available on disk.")
+                return
+            }
+            await performAttachmentSend(
+                retrying,
+                attachment: att,
+                fileURL: URL(fileURLWithPath: localPath),
+                in: conv,
+                account: acc,
+                replyTo: replyTo
+            )
+        } else {
+            await performTextSend(retrying, in: conv, account: acc, replyTo: replyTo)
+        }
+    }
+
+    private func performTextSend(
+        _ message: Message,
+        in conv: Conversation,
+        account acc: Account,
+        replyTo: Message?
+    ) async {
+        guard let desc = registry.descriptor(for: acc.providerID) else {
+            await markOutgoingFailed(message, errorText: "Provider unavailable.")
+            return
+        }
         do {
-            var newMessage: Message
-            if let provider {
-                let draft = try await provider.sendAttachment(
+            if desc.authStrategy == .qrOrPhone {
+                let nativeRemoteID = try await nativeProtocols.sendMessage(
                     account: acc,
                     conversation: conv,
-                    fileURL: stagedURL,
-                    caption: trimmedCaption,
-                    replyTo: targetReply,
-                    subject: explicitSubject,
+                    body: message.body,
+                    replyTo: replyTo
+                )
+                let confirmedRemote = (nativeRemoteID?.isEmpty == false) ? nativeRemoteID! : message.remoteID
+                let confirmed = Self.replacingRemoteID(message, remoteID: confirmedRemote, status: .sent)
+                await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
+            } else if shouldUseWebBridge(for: acc, descriptor: desc) {
+                let ok = await withCheckedContinuation { continuation in
+                    webBridge.sendMessage(account: acc, conversation: conv, body: message.body, descriptor: desc) { success in
+                        continuation.resume(returning: success)
+                    }
+                }
+                if ok {
+                    await finalizeOutgoingMessage(message.updatingDeliveryStatus(.sent), oldRemoteID: message.remoteID, in: conv)
+                } else {
+                    await markOutgoingFailed(message, errorText: "Send failed for \(desc.displayName).")
+                }
+            } else if let provider = registry.provider(for: acc.providerID) {
+                let credentials = keychain.load(for: acc.id)
+                let draft = try await provider.sendMessage(
+                    account: acc,
+                    conversation: conv,
+                    body: message.body,
+                    replyTo: replyTo,
+                    subject: message.subject,
                     credentials: credentials
                 )
-                newMessage = Message(
-                    id: draft.id,
-                    conversationID: draft.conversationID,
-                    accountID: draft.accountID,
-                    providerID: draft.providerID,
-                    remoteID: draft.remoteID,
-                    senderID: draft.senderID,
-                    senderName: draft.senderName,
-                    senderAddress: draft.senderAddress,
-                    body: draft.body,
-                    subject: draft.subject,
-                    timestamp: draft.timestamp,
-                    isOutgoing: draft.isOutgoing,
-                    deliveryStatus: draft.deliveryStatus,
-                    replyToMessageID: draft.replyToMessageID ?? targetReply?.remoteID,
-                    replyToSenderName: targetReply?.senderName,
-                    replyToPreview: replyPreviewText,
-                    emailMessageID: draft.emailMessageID,
-                    inReplyToHeader: draft.inReplyToHeader,
-                    referencesHeader: draft.referencesHeader,
-                    threadID: draft.threadID,
-                    attachments: draft.attachments.isEmpty ? [localAttachment] : draft.attachments,
-                    reactions: draft.reactions
-                )
+                let confirmed = Self.replacingRemoteID(message, remoteID: draft.remoteID, status: .sent, emailMessageID: draft.emailMessageID)
+                await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
             } else {
-                newMessage = Message(
-                    conversationID: conv.id,
-                    accountID: acc.id,
-                    providerID: conv.providerID,
-                    remoteID: UUID().uuidString,
-                    senderID: acc.accountIdentifier,
-                    senderName: "You",
-                    senderAddress: conv.senderAddress,
-                    body: trimmedCaption,
-                    subject: explicitSubject,
-                    timestamp: Date(),
-                    isOutgoing: true,
-                    replyToMessageID: targetReply?.remoteID,
-                    replyToSenderName: targetReply?.senderName,
-                    replyToPreview: replyPreviewText,
-                    attachments: [localAttachment]
-                )
+                await finalizeOutgoingMessage(message.updatingDeliveryStatus(.sent), oldRemoteID: message.remoteID, in: conv)
             }
+        } catch {
+            await markOutgoingFailed(message, errorText: "Send failed: \(error.localizedDescription)")
+        }
+    }
 
-            if !acc.isDemo, let desc = registry.descriptor(for: acc.providerID) {
-                if desc.authStrategy == .qrOrPhone {
-                    if let nativeRemoteID = try await nativeProtocols.sendAttachment(
-                        account: acc,
-                        conversation: conv,
-                        fileURL: stagedURL,
-                        filename: filename,
-                        mimeType: mimeType,
-                        caption: trimmedCaption,
-                        replyTo: targetReply
-                    ), !nativeRemoteID.isEmpty {
-                        newMessage = Message(
-                            id: newMessage.id,
-                            conversationID: newMessage.conversationID,
-                            accountID: newMessage.accountID,
-                            providerID: newMessage.providerID,
-                            remoteID: nativeRemoteID,
-                            senderID: newMessage.senderID,
-                            senderName: newMessage.senderName,
-                            senderAddress: newMessage.senderAddress,
-                            body: newMessage.body,
-                            subject: newMessage.subject,
-                            timestamp: newMessage.timestamp,
-                            isOutgoing: true,
-                            deliveryStatus: .sent,
-                            replyToMessageID: newMessage.replyToMessageID,
-                            replyToSenderName: newMessage.replyToSenderName,
-                            replyToPreview: newMessage.replyToPreview,
-                            attachments: newMessage.attachments,
-                            reactions: newMessage.reactions
-                        )
-                    }
-                } else if shouldUseWebBridge(for: acc, descriptor: desc) {
+    private func performAttachmentSend(
+        _ message: Message,
+        attachment: MessageAttachment,
+        fileURL: URL,
+        in conv: Conversation,
+        account acc: Account,
+        replyTo: Message?
+    ) async {
+        guard let desc = registry.descriptor(for: acc.providerID) else {
+            await markOutgoingFailed(message, errorText: "Provider unavailable.")
+            return
+        }
+        do {
+            if desc.authStrategy == .qrOrPhone {
+                let nativeRemoteID = try await nativeProtocols.sendAttachment(
+                    account: acc,
+                    conversation: conv,
+                    fileURL: fileURL,
+                    filename: attachment.filename,
+                    mimeType: attachment.mimeType,
+                    caption: message.body,
+                    replyTo: replyTo
+                )
+                let confirmedRemote = (nativeRemoteID?.isEmpty == false) ? nativeRemoteID! : message.remoteID
+                let confirmed = Self.replacingRemoteID(message, remoteID: confirmedRemote, status: .sent)
+                await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
+            } else if shouldUseWebBridge(for: acc, descriptor: desc) {
+                let ok = await withCheckedContinuation { continuation in
                     webBridge.sendAttachment(
                         account: acc,
                         conversation: conv,
                         descriptor: desc,
-                        fileURL: stagedURL,
-                        caption: trimmedCaption
-                    ) { _ in }
+                        fileURL: fileURL,
+                        caption: message.body
+                    ) { success in
+                        continuation.resume(returning: success)
+                    }
                 }
+                if ok {
+                    await finalizeOutgoingMessage(message.updatingDeliveryStatus(.sent), oldRemoteID: message.remoteID, in: conv)
+                } else {
+                    await markOutgoingFailed(message, errorText: "Attachment send failed for \(desc.displayName).")
+                }
+            } else if let provider = registry.provider(for: acc.providerID) {
+                let credentials = keychain.load(for: acc.id)
+                let draft = try await provider.sendAttachment(
+                    account: acc,
+                    conversation: conv,
+                    fileURL: fileURL,
+                    caption: message.body,
+                    replyTo: replyTo,
+                    subject: message.subject,
+                    credentials: credentials
+                )
+                let mergedAtts = draft.attachments.isEmpty ? message.attachments : draft.attachments
+                let confirmed = Self.replacingRemoteID(
+                    message.updatingAttachments(mergedAtts),
+                    remoteID: draft.remoteID,
+                    status: .sent,
+                    emailMessageID: draft.emailMessageID
+                )
+                await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
+            } else {
+                await finalizeOutgoingMessage(message.updatingDeliveryStatus(.sent), oldRemoteID: message.remoteID, in: conv)
             }
-
-            try await store.upsertMessages([newMessage])
-            var updatedConv = conv
-            updatedConv.lastMessageAt = newMessage.timestamp
-            updatedConv.lastMessagePreview = trimmedCaption.isEmpty ? "📎 \(filename)" : trimmedCaption
-            try await store.upsertConversation(updatedConv)
-
-            replyTarget = nil
-            await reloadAll()
         } catch {
-            lastSyncBanner = "Attachment failed: \(error.localizedDescription)"
+            await markOutgoingFailed(message, errorText: "Attachment failed: \(error.localizedDescription)")
         }
+    }
+
+    private func finalizeOutgoingMessage(_ updated: Message, oldRemoteID: String, in conv: Conversation) async {
+        guard let store else { return }
+        if oldRemoteID != updated.remoteID {
+            _ = try? await store.deleteMessage(accountID: updated.accountID, remoteID: oldRemoteID)
+        }
+        try? await store.upsertMessages([updated])
+        if selectedConversationID == conv.id {
+            self.messages = (try? await store.fetchMessages(conversationID: conv.id, limit: 500)) ?? self.messages
+        }
+        await reloadAll()
+    }
+
+    private func markOutgoingFailed(_ message: Message, errorText: String) async {
+        guard let store else { return }
+        let failed = message.updatingDeliveryStatus(.failed)
+        if let idx = self.messages.firstIndex(where: { $0.id == failed.id }) {
+            self.messages[idx] = failed
+        }
+        try? await store.upsertMessages([failed])
+        self.lastSyncBanner = errorText
+        await reloadAll()
+    }
+
+    private static func replyPreviewText(for reply: Message?) -> String? {
+        guard let reply else { return nil }
+        let trimmedBody = reply.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedBody.isEmpty { return trimmedBody }
+        if let firstAtt = reply.attachments.first { return "📎 \(firstAtt.filename)" }
+        return nil
+    }
+
+    private static func replacingRemoteID(
+        _ message: Message,
+        remoteID: String,
+        status: MessageDeliveryStatus,
+        emailMessageID: String? = nil
+    ) -> Message {
+        Message(
+            id: message.id,
+            conversationID: message.conversationID,
+            accountID: message.accountID,
+            providerID: message.providerID,
+            remoteID: remoteID,
+            senderID: message.senderID,
+            senderName: message.senderName,
+            senderAddress: message.senderAddress,
+            body: message.body,
+            subject: message.subject,
+            timestamp: message.timestamp,
+            isOutgoing: message.isOutgoing,
+            deliveryStatus: status,
+            replyToMessageID: message.replyToMessageID,
+            replyToSenderName: message.replyToSenderName,
+            replyToPreview: message.replyToPreview,
+            emailMessageID: emailMessageID ?? message.emailMessageID,
+            inReplyToHeader: message.inReplyToHeader,
+            referencesHeader: message.referencesHeader,
+            threadID: message.threadID,
+            attachments: message.attachments,
+            reactions: message.reactions
+        )
     }
 
     public func addAccount(
@@ -916,9 +989,30 @@ public final class AppState {
         let existingIsValid = !existingTitle.isEmpty
             && existingTitle != "Group"
             && !existingTitle.contains("@")
+            && !existingTitle.allSatisfy(\.isNumber)
             && existingTitle != update.remoteID
 
         if existingIsValid {
+            if update.remoteID.contains("@g.us") && (incoming.isEmpty || incoming == "Group" || incoming.contains("@") || incoming.allSatisfy(\.isNumber) || incoming == update.remoteID) {
+                return existingTitle
+            }
+            if update.remoteID.contains("@g.us"),
+               let recent = try? await store.fetchMessages(conversationID: existing.id, limit: 30) {
+                let existingMatchesSender = recent.contains {
+                    !$0.isOutgoing && $0.senderName.trimmingCharacters(in: .whitespacesAndNewlines) == existingTitle
+                }
+                if existingMatchesSender && !incoming.isEmpty && !incoming.allSatisfy(\.isNumber) {
+                    let incomingMatchesSender = recent.contains {
+                        !$0.isOutgoing && $0.senderName.trimmingCharacters(in: .whitespacesAndNewlines) == incoming
+                    }
+                    if !incomingMatchesSender {
+                        return incoming
+                    }
+                }
+            }
+            if update.remoteID.contains("@g.us") {
+                return existingTitle
+            }
             if incoming.isEmpty || incoming == "Group" || incoming.contains("@") || incoming == update.remoteID {
                 return existingTitle
             }
@@ -1021,6 +1115,24 @@ public final class AppState {
             )
             if !mapped.isEmpty {
                 try? await store.upsertMessages(mapped)
+                if let latest = mapped.max(by: { $0.timestamp < $1.timestamp }),
+                   latest.timestamp >= conv.lastMessageAt {
+                    var updatedConv = conv
+                    let rawPreview = latest.body.isEmpty
+                        ? (latest.attachments.first.map { "📎 \($0.filename)" } ?? "")
+                        : latest.body
+                    let formattedPreview = Self.formatGroupPreview(
+                        rawPreview,
+                        senderName: latest.senderName,
+                        isOutgoing: latest.isOutgoing,
+                        isGroup: conv.isGroup
+                    )
+                    if !formattedPreview.isEmpty {
+                        updatedConv.lastMessageAt = latest.timestamp
+                        updatedConv.lastMessagePreview = formattedPreview
+                        try? await store.upsertConversation(updatedConv)
+                    }
+                }
                 if self.selectedConversationID == conv.id {
                     touchedSelected = true
                 }
@@ -1737,6 +1849,23 @@ public final class AppState {
             return
         }
         ftsMatchIDs = try? await store.searchConversationIDs(query: q)
+    }
+
+    private static func formatGroupPreview(
+        _ preview: String,
+        senderName: String,
+        isOutgoing: Bool,
+        isGroup: Bool
+    ) -> String {
+        let trimmedPreview = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPreview.isEmpty else { return "" }
+        guard isGroup else { return trimmedPreview }
+        let sender = isOutgoing ? "You" : senderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sender.isEmpty else { return trimmedPreview }
+        if trimmedPreview.hasPrefix("\(sender):") {
+            return trimmedPreview
+        }
+        return "\(sender): \(trimmedPreview)"
     }
 
     private static func databasePath(fileName: String) -> String {
