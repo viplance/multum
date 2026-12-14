@@ -914,26 +914,35 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
 
     private func startCaptureAudioPipeline(api: NTGCallsDynamicAPI, handle: OpaquePointer, chatKey: Int64) -> Bool {
         stopCaptureAudioPipeline()
+        stopPlaybackAudioPipeline()
 
         let engine = AVAudioEngine()
+        let _ = engine.mainMixerNode
+        let _ = engine.outputNode
         let inputNode = engine.inputNode
+        var aecEnabled = false
+        do {
+            try inputNode.setVoiceProcessingEnabled(true)
+            aecEnabled = true
+        } catch {
+            voipLogger.warning("setVoiceProcessingEnabled(true) failed: \(error.localizedDescription, privacy: .public)")
+        }
+
         let hwFormat = inputNode.outputFormat(forBus: 0)
         guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
-            voipLogger.warning("Invalid CoreAudio input format for Joke voice mode")
+            voipLogger.warning("Invalid CoreAudio input format for full-duplex audio pipeline")
             return false
         }
 
-        guard let monoInt16Format = AVAudioFormat(
-            commonFormat: .pcmFormatInt16,
-            sampleRate: 48_000,
-            channels: 1,
-            interleaved: true
-        ),
-        let converter = AVAudioConverter(from: hwFormat, to: monoInt16Format),
-        let pitchShifter = OctavePitchShifter() else {
-            voipLogger.warning("Failed to configure CoreAudio NewTimePitch processor for Joke voice mode")
+        guard let floatFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1),
+              let pitchShifter = OctavePitchShifter() else {
+            voipLogger.warning("Failed to configure CoreAudio format/pitch processor for audio pipeline")
             return false
         }
+
+        let playerNode = AVAudioPlayerNode()
+        engine.attach(playerNode)
+        engine.connect(playerNode, to: engine.mainMixerNode, format: floatFormat)
 
         setCaptureSource(
             api: api,
@@ -944,14 +953,17 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
             input: ""
         )
 
-        let frameByteSize = 1920 // 960 samples (20 ms) @ 48 kHz mono Int16
-        let maxBufferedBytes = 19_200 // ~200 ms cap to avoid lag accumulation
+        let frameByteSize = 960 // 480 samples (10 ms) @ 48 kHz mono Int16
+        let maxBufferedBytes = 48_000 // ~500 ms cap to accommodate 100ms VPIO tap bursts without dropping frames
 
         jokeBufferLock.lock()
         jokePendingPCM.removeAll(keepingCapacity: true)
         jokeBufferLock.unlock()
 
-        inputNode.installTap(onBus: 0, bufferSize: 960, format: hwFormat) { [weak self] buffer, _ in
+        let micLogLock = NSLock()
+        var didLogFirstMicFrame = false
+
+        inputNode.installTap(onBus: 0, bufferSize: 960, format: nil) { [weak self] buffer, _ in
             guard let self else { return }
             self.lock.lock()
             let muted = self.isMutedState
@@ -959,36 +971,84 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
             self.lock.unlock()
             guard !muted else { return }
 
-            let ratio = monoInt16Format.sampleRate / max(1, hwFormat.sampleRate)
-            let outCapacity = AVAudioFrameCount(max(480, Int(ceil(Double(buffer.frameLength) * ratio)) + 64))
-            guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: monoInt16Format, frameCapacity: outCapacity) else {
-                return
-            }
+            let inCount = Int(buffer.frameLength)
+            let inRate = buffer.format.sampleRate
+            guard inCount > 0, inRate > 0 else { return }
 
-            var provided = false
-            var convError: NSError?
-            let status = converter.convert(to: pcmBuffer, error: &convError) { _, outStatus in
-                if provided {
-                    outStatus.pointee = .noDataNow
-                    return nil
+            let targetRate = 48_000.0
+            let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1
+            let outCount: Int
+            var samples: [Int16]
+
+            if let floatCh0 = buffer.floatChannelData?[0] {
+                if abs(inRate - targetRate) < 1.0 {
+                    outCount = inCount
+                    samples = [Int16](repeating: 0, count: outCount)
+                    for i in 0..<outCount {
+                        let clamped = max(-1.0, min(1.0, floatCh0[i * stride]))
+                        samples[i] = Int16(clamped * 32767.0)
+                    }
+                } else {
+                    let ratio = targetRate / inRate
+                    outCount = max(1, Int(floor(Double(inCount) * ratio)))
+                    samples = [Int16](repeating: 0, count: outCount)
+                    let step = inRate / targetRate
+                    for i in 0..<outCount {
+                        let pos = Double(i) * step
+                        let idx0 = min(inCount - 1, Int(pos))
+                        let idx1 = min(inCount - 1, idx0 + 1)
+                        let frac = Float(pos - Double(idx0))
+                        let s0 = floatCh0[idx0 * stride]
+                        let s1 = floatCh0[idx1 * stride]
+                        let interp = s0 + (s1 - s0) * frac
+                        let clamped = max(-1.0, min(1.0, interp))
+                        samples[i] = Int16(clamped * 32767.0)
+                    }
                 }
-                provided = true
-                outStatus.pointee = .haveData
-                return buffer
-            }
-
-            guard status != .error, convError == nil, pcmBuffer.frameLength > 0,
-                  let int16Ptr = pcmBuffer.int16ChannelData?[0]
-            else {
+            } else if let int16Ch0 = buffer.int16ChannelData?[0] {
+                if abs(inRate - targetRate) < 1.0 {
+                    outCount = inCount
+                    samples = [Int16](repeating: 0, count: outCount)
+                    for i in 0..<outCount {
+                        samples[i] = int16Ch0[i * stride]
+                    }
+                } else {
+                    let ratio = targetRate / inRate
+                    outCount = max(1, Int(floor(Double(inCount) * ratio)))
+                    samples = [Int16](repeating: 0, count: outCount)
+                    let step = inRate / targetRate
+                    for i in 0..<outCount {
+                        let pos = Double(i) * step
+                        let idx0 = min(inCount - 1, Int(pos))
+                        let idx1 = min(inCount - 1, idx0 + 1)
+                        let frac = pos - Double(idx0)
+                        let s0 = Double(int16Ch0[idx0 * stride])
+                        let s1 = Double(int16Ch0[idx1 * stride])
+                        samples[i] = Int16(max(-32768.0, min(32767.0, s0 + (s1 - s0) * frac)))
+                    }
+                }
+            } else {
                 return
             }
 
-            let sampleCount = Int(pcmBuffer.frameLength)
-            pitchShifter.processInPlace(int16Ptr, count: sampleCount, enabled: pitchEnabled)
+            micLogLock.lock()
+            let shouldLogMic = !didLogFirstMicFrame
+            if shouldLogMic {
+                didLogFirstMicFrame = true
+            }
+            micLogLock.unlock()
+            if shouldLogMic {
+                voipLogger.info("Captured first mic frame (rate=\(inRate, privacy: .public), channels=\(buffer.format.channelCount, privacy: .public), interleaved=\(buffer.format.isInterleaved, privacy: .public), in=\(inCount, privacy: .public), out=\(outCount, privacy: .public))")
+            }
 
-            let byteCount = sampleCount * MemoryLayout<Int16>.size
-            let pcmData = Data(bytes: int16Ptr, count: byteCount)
+            if pitchEnabled {
+                samples.withUnsafeMutableBufferPointer { buf in
+                    guard let ptr = buf.baseAddress else { return }
+                    pitchShifter.processInPlace(ptr, count: outCount, enabled: true)
+                }
+            }
 
+            let pcmData = samples.withUnsafeBytes { Data($0) }
             self.jokeBufferLock.lock()
             self.jokePendingPCM.append(pcmData)
             if self.jokePendingPCM.count > maxBufferedBytes {
@@ -999,61 +1059,73 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         }
 
         let silenceFrame = Data(repeating: 0, count: frameByteSize)
-        let timer = DispatchSource.makeTimerSource(queue: jokePacerQueue)
-        timer.schedule(deadline: .now() + .milliseconds(20), repeating: .milliseconds(20), leeway: .milliseconds(2))
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            let currentHandle = self.ntgInstance
-            let currentChatKey = self.activeChatKey
-            let muted = self.isMutedState
-            self.lock.unlock()
-
-            guard let currentHandle, currentChatKey != 0 else { return }
-
-            let chunk: Data
-            if muted {
-                chunk = silenceFrame
-            } else {
-                self.jokeBufferLock.lock()
-                if self.jokePendingPCM.count >= frameByteSize {
-                    chunk = Data(self.jokePendingPCM.prefix(frameByteSize))
-                    self.jokePendingPCM.removeFirst(frameByteSize)
-                } else {
-                    chunk = silenceFrame
-                }
-                self.jokeBufferLock.unlock()
-            }
-
-            let timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
-            chunk.withUnsafeBytes { rawBuf in
-                guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
-                _ = api.sendExternalFrame(
-                    currentHandle,
-                    currentChatKey,
-                    0, // NTG_STREAM_DEVICE_MICROPHONE
-                    base,
-                    frameByteSize,
-                    timestampMs,
-                    0
-                )
-            }
-        }
 
         do {
             engine.prepare()
             try engine.start()
+            playbackLock.lock()
+            playerNode.volume = isSpeakerEnabledState ? 1.0 : 0.0
+            playerNode.play()
+            playbackAudioEngine = engine
+            playbackPlayerNode = playerNode
+            playbackFloatFormat = floatFormat
+            pendingPlaybackBuffers = 0
+            loggedFirstAudioFrame = false
+            playbackLock.unlock()
+
+            let timer = DispatchSource.makeTimerSource(queue: jokePacerQueue)
+            timer.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(10), leeway: .milliseconds(1))
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                let currentHandle = self.ntgInstance
+                let currentChatKey = self.activeChatKey
+                let muted = self.isMutedState
+                self.lock.unlock()
+
+                guard let currentHandle, currentChatKey != 0 else { return }
+
+                let chunk: Data
+                if muted {
+                    chunk = silenceFrame
+                } else {
+                    self.jokeBufferLock.lock()
+                    if self.jokePendingPCM.count >= frameByteSize {
+                        chunk = Data(self.jokePendingPCM.prefix(frameByteSize))
+                        self.jokePendingPCM.removeFirst(frameByteSize)
+                    } else {
+                        chunk = silenceFrame
+                    }
+                    self.jokeBufferLock.unlock()
+                }
+
+                let timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
+                chunk.withUnsafeBytes { rawBuf in
+                    guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
+                    _ = api.sendExternalFrame(
+                        currentHandle,
+                        currentChatKey,
+                        0, // NTG_STREAM_DEVICE_MICROPHONE
+                        base,
+                        frameByteSize,
+                        timestampMs,
+                        0
+                    )
+                }
+            }
             timer.resume()
+
             lock.lock()
             self.jokeAudioEngine = engine
             self.jokePacerTimer = timer
             lock.unlock()
-            voipLogger.info("Started Joke (+1 octave) 20ms external audio pacer")
+            voipLogger.info("Started full-duplex CoreAudio VoiceProcessing (AEC=\(aecEnabled, privacy: .public)) pipeline (48kHz mono)")
             return true
         } catch {
-            timer.cancel()
             inputNode.removeTap(onBus: 0)
-            voipLogger.error("Failed to start Joke AVAudioEngine: \(error.localizedDescription, privacy: .public)")
+            playerNode.stop()
+            engine.stop()
+            voipLogger.error("Failed to start full-duplex AVAudioEngine: \(error.localizedDescription, privacy: .public)")
             return false
         }
     }
@@ -1069,8 +1141,21 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         timer?.cancel()
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
         }
+        playbackLock.lock()
+        let isSharedPlaybackEngine = (engine != nil && playbackAudioEngine === engine)
+        let node = isSharedPlaybackEngine ? playbackPlayerNode : nil
+        if isSharedPlaybackEngine {
+            playbackAudioEngine = nil
+            playbackPlayerNode = nil
+            playbackFloatFormat = nil
+            pendingPlaybackBuffers = 0
+            loggedFirstAudioFrame = false
+        }
+        playbackLock.unlock()
+
+        node?.stop()
+        engine?.stop()
         jokeBufferLock.lock()
         jokePendingPCM.removeAll(keepingCapacity: false)
         jokeBufferLock.unlock()
@@ -1280,6 +1365,19 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         loggedFirstAudioFrame = false
         playbackLock.unlock()
 
+        lock.lock()
+        let isSharedCaptureEngine = (engine != nil && jokeAudioEngine === engine)
+        let timer = isSharedCaptureEngine ? jokePacerTimer : nil
+        if isSharedCaptureEngine {
+            jokeAudioEngine = nil
+            jokePacerTimer = nil
+        }
+        lock.unlock()
+
+        timer?.cancel()
+        if isSharedCaptureEngine, let engine {
+            engine.inputNode.removeTap(onBus: 0)
+        }
         node?.stop()
         engine?.stop()
     }
@@ -1305,10 +1403,6 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
 
         let micMetadata = pickDeviceMetadata(ptr: micPtr, count: micLen, preferredUID: defaultMicUID) ?? ""
         let camMetadata = isVideo ? (pickDeviceMetadata(ptr: camPtr, count: camLen, preferredUID: defaultCamUID) ?? "") : ""
-
-        // Start local CoreAudio playback pipeline and route peer audio via external frames callback
-        // (avoids WebRTC ADM 'Unable to set playout device.' failures on macOS).
-        startPlaybackAudioPipeline()
 
         let spkInputCStr = strdup("")
         let playCamInputCStr = strdup("")
@@ -1351,14 +1445,15 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         lock.lock()
         cachedMicMetadata = micMetadata
         cachedCameraMetadata = camMetadata
-        let shouldStartJoke = jokeVoiceEnabled
         let isMicMuted = isMutedState
         lock.unlock()
 
         voipLogger.info("Configured Telegram media streams: mic=\(!micMetadata.isEmpty, privacy: .public), video=\(isVideo, privacy: .public), cam=\(!camMetadata.isEmpty, privacy: .public)")
 
-        // Use native WebRTC CoreAudio mic for normal calls; switch to pitched external pacer only in Joke mode
-        if !shouldStartJoke || !startCaptureAudioPipeline(api: api, handle: handle, chatKey: chatKey) {
+        // Always start unified full-duplex AVAudioEngine with VoiceProcessing AEC so speaker
+        // playback serves as the echo-cancellation reference for microphone capture.
+        if !startCaptureAudioPipeline(api: api, handle: handle, chatKey: chatKey) {
+            startPlaybackAudioPipeline()
             setCaptureSource(
                 api: api,
                 handle: handle,
