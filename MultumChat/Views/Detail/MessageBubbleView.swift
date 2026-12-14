@@ -157,7 +157,7 @@ struct MessageBubbleView: View {
                     }
 
                     HStack(spacing: 4) {
-                        Text(message.timestamp, style: .time)
+                        Text(MessageTimestampFormatter.format(message.timestamp))
                             .font(.caption2)
                             .foregroundStyle(message.isOutgoing ? .white.opacity(0.75) : .secondary)
                         if message.isOutgoing {

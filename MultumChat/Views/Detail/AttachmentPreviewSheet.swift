@@ -12,6 +12,14 @@ struct AttachmentPreviewItem: Identifiable {
     let id: UUID
     let attachment: MessageAttachment
     let fileURL: URL
+    let timestamp: Date?
+
+    init(id: UUID, attachment: MessageAttachment, fileURL: URL, timestamp: Date? = nil) {
+        self.id = id
+        self.attachment = attachment
+        self.fileURL = fileURL
+        self.timestamp = timestamp
+    }
 
     static func isVideoAttachment(_ attachment: MessageAttachment, url: URL) -> Bool {
         if attachment.mimeType.hasPrefix("video/") { return true }
@@ -474,6 +482,11 @@ struct AttachmentPreviewSheet: View {
                     if hasGallerySiblings {
                         Text("\(currentIndex + 1) / \(items.count)")
                             .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    if let timestamp = item.timestamp {
+                        Text(MessageTimestampFormatter.format(timestamp))
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     if !formattedSize.isEmpty {

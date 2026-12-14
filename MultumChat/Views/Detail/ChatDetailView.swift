@@ -303,7 +303,8 @@ struct ChatDetailView: View {
                                             openAttachmentPreview(AttachmentPreviewItem(
                                                 id: att.id,
                                                 attachment: att.updatingLocalPath(path),
-                                                fileURL: URL(fileURLWithPath: path)
+                                                fileURL: URL(fileURLWithPath: path),
+                                                timestamp: msg.timestamp
                                             ))
                                         }
                                     }
@@ -312,7 +313,8 @@ struct ChatDetailView: View {
                                     openAttachmentPreview(AttachmentPreviewItem(
                                         id: att.id,
                                         attachment: att,
-                                        fileURL: url
+                                        fileURL: url,
+                                        timestamp: msg.timestamp
                                     ))
                                 },
                                 onSaveAttachment: { att, url in
@@ -637,7 +639,7 @@ struct ChatDetailView: View {
                     || AttachmentPreviewItem.isVideoAttachment(att, url: fileURL)
                 guard isMedia else { continue }
                 seenIDs.insert(att.id)
-                collected.append(AttachmentPreviewItem(id: att.id, attachment: att, fileURL: fileURL))
+                collected.append(AttachmentPreviewItem(id: att.id, attachment: att, fileURL: fileURL, timestamp: msg.timestamp))
             }
         }
         if let existingIdx = collected.firstIndex(where: { $0.id == tapped.id || $0.fileURL == tapped.fileURL }) {
