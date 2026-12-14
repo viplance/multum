@@ -34,10 +34,6 @@ struct RootSplitView: View {
                 }
             }
             .navigationTitle("")
-            #if os(macOS)
-            .ignoresSafeArea(.container, edges: .top)
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-            #endif
         }
         .sheet(isPresented: $state.isSettingsPresented) {
             SettingsView()

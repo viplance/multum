@@ -59,8 +59,10 @@ struct ChatDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if !os(macOS)
             headerBar
             Divider()
+            #endif
 
             if let summary = appState.activeSummary {
                 aiSummaryBanner(summary)
@@ -97,6 +99,9 @@ struct ChatDetailView: View {
             focusComposer()
         }
         #if os(macOS)
+        .toolbar {
+            macOSHeaderToolbar
+        }
         .onDisappear {
             if let monitor = pasteKeyMonitor {
                 NSEvent.removeMonitor(monitor)
@@ -105,6 +110,33 @@ struct ChatDetailView: View {
         }
         #endif
     }
+
+    #if os(macOS)
+    @ToolbarContentBuilder
+    private var macOSHeaderToolbar: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) {
+                headerIdentity
+                    .padding(.leading, 12)
+            }
+            .sharedBackgroundVisibility(.hidden)
+
+            ToolbarItem(placement: .primaryAction) {
+                headerActions
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .navigation) {
+                headerIdentity
+                    .padding(.leading, 12)
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                headerActions
+            }
+        }
+    }
+    #endif
 
     private var headerBar: some View {
         HStack(spacing: 12) {
