@@ -81,6 +81,8 @@ public final class AppState {
     public var dbStats: (accounts: Int, conversations: Int, messages: Int) = (0, 0, 0)
     public var isSettingsPresented: Bool = false
     public var isJokeVoiceEnabled: Bool = false
+    public var isCallAllMuted: Bool = false
+    public var isSelectedChatNearBottom: Bool = true
     public var remoteCallVideoFrame: CGImage?
 
     public let storageProfile: StorageProfile
@@ -127,6 +129,7 @@ public final class AppState {
             }
             self.callCoordinator.onEndOrDeclineCall = { [weak self] session in
                 self?.isJokeVoiceEnabled = false
+                self?.isCallAllMuted = false
                 self?.remoteCallVideoFrame = nil
                 self?.telegramVoIP.stop()
                 await self?.nativeProtocols.endOrDeclineCall(session: session)
@@ -244,6 +247,7 @@ public final class AppState {
 
     public func selectConversation(_ id: UUID?) async {
         selectedConversationID = id
+        isSelectedChatNearBottom = true
         replyTarget = nil
         activeSummary = nil
         isLoadingMessages = false
@@ -1038,6 +1042,11 @@ public final class AppState {
         let providerID = acc?.providerID ?? (update.remoteID.hasPrefix("tg-") ? .telegram : .whatsapp)
         let accLabel = acc?.displayName ?? providerID.rawValue
         let resolvedTitle = await resolvedGroupSafeTitle(for: update, store: store)
+        let selectedConv = self.selectedConversation
+        let isVisibleOpenChat = selectedConv?.accountID == update.accountID
+            && selectedConv?.remoteID == update.remoteID
+            && self.isSelectedChatNearBottom
+        let effectiveUnread = isVisibleOpenChat ? 0 : update.unreadCount
         let conv = Conversation(
             accountID: update.accountID,
             providerID: providerID,
@@ -1046,7 +1055,7 @@ public final class AppState {
             subtitle: update.isGroup ? "Group · \(accLabel)" : accLabel,
             isGroup: update.isGroup,
             participantNames: [resolvedTitle],
-            unreadCount: update.unreadCount,
+            unreadCount: effectiveUnread,
             lastMessageAt: update.lastMessageTimestamp,
             lastMessagePreview: update.lastMessagePreview,
             isPinned: update.isPinned ?? false,
@@ -1054,6 +1063,14 @@ public final class AppState {
             avatarURL: update.avatarURL
         )
         try? await store.upsertConversation(conv)
+        if isVisibleOpenChat {
+            try? await store.markConversationRead(conversationID: selectedConv!.id)
+        } else if update.isArchived != nil {
+            let fetched = try? await store.fetchConversations(accountID: update.accountID)
+            if let existing = fetched?.first(where: { $0.remoteID == update.remoteID }) {
+                try? await store.setConversationUnreadCount(conversationID: existing.id, unreadCount: update.unreadCount)
+            }
+        }
         if let explicitArchived = update.isArchived {
             try? await store.setConversationArchived(
                 accountID: update.accountID,
@@ -1086,6 +1103,7 @@ public final class AppState {
         }
 
         var touchedSelected = false
+        var selectedHasIncoming = false
         for (convRemoteID, items) in grouped where !convRemoteID.isEmpty {
             let conv: Conversation
             if let existing = existingByRemote[convRemoteID] {
@@ -1138,6 +1156,9 @@ public final class AppState {
                 }
                 if self.selectedConversationID == conv.id {
                     touchedSelected = true
+                    if mapped.contains(where: { !$0.isOutgoing }) {
+                        selectedHasIncoming = true
+                    }
                 }
             }
         }
@@ -1149,6 +1170,20 @@ public final class AppState {
             self.messages = (try? await store.fetchMessages(conversationID: selID, limit: 500)) ?? self.messages
             self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
             self.scheduleMediaPrefetch(for: selID)
+            if self.isSelectedChatNearBottom,
+               let conv = self.selectedConversation,
+               (selectedHasIncoming || conv.unreadCount > 0) {
+                try? await store.markConversationRead(conversationID: selID)
+                if let idx = self.conversations.firstIndex(where: { $0.id == selID }) {
+                    self.conversations[idx].unreadCount = 0
+                }
+                if let acc = self.account(for: conv.accountID),
+                   !acc.isDemo,
+                   let desc = self.registry.descriptor(for: acc.providerID),
+                   desc.authStrategy == .qrOrPhone {
+                    self.nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: self.messages)
+                }
+            }
         }
         self.scheduleDebouncedReload()
     }
@@ -1291,6 +1326,25 @@ public final class AppState {
             }
         }
 
+        nativeProtocols.onInboxRead = { [weak self] accountID, chatRemoteID, unreadCount in
+            guard let self else { return }
+            let clamped = max(0, unreadCount)
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                var convID = self.conversations.first(where: { $0.accountID == accountID && $0.remoteID == chatRemoteID })?.id
+                if convID == nil {
+                    let fetched = try? await store.fetchConversations(accountID: accountID)
+                    convID = fetched?.first(where: { $0.remoteID == chatRemoteID })?.id
+                }
+                guard let convID else { return }
+                try? await store.setConversationUnreadCount(conversationID: convID, unreadCount: clamped)
+                if let idx = self.conversations.firstIndex(where: { $0.id == convID }) {
+                    self.conversations[idx].unreadCount = clamped
+                }
+                self.scheduleDebouncedReload()
+            }
+        }
+
         nativeProtocols.onArchiveStateChanged = { [weak self] accountID, chatRemoteID, archived in
             guard let self else { return }
             self.enqueueNativePersistence { [weak self] in
@@ -1392,6 +1446,7 @@ public final class AppState {
         nativeProtocols.onCallEnded = { [weak self] _, callID, reason in
             guard let self else { return }
             self.isJokeVoiceEnabled = false
+            self.isCallAllMuted = false
             self.remoteCallVideoFrame = nil
             self.telegramVoIP.stop()
             guard let current = self.callCoordinator.activeSession,
@@ -1612,6 +1667,7 @@ public final class AppState {
         guard let conv = selectedConversation,
               let acc = account(for: conv.accountID) else { return }
         isJokeVoiceEnabled = false
+        isCallAllMuted = false
         remoteCallVideoFrame = nil
         let provider = registry.provider(for: acc.providerID)
         let creds = keychain.load(for: acc.id)
@@ -1649,6 +1705,42 @@ public final class AppState {
     public func toggleCallMute() {
         callCoordinator.toggleMute()
         telegramVoIP.setMuted(callCoordinator.isMuted)
+    }
+
+    public func toggleCallCamera() {
+        callCoordinator.toggleCamera()
+        telegramVoIP.setCameraEnabled(callCoordinator.isCameraEnabled)
+    }
+
+    public func toggleCallSpeaker() {
+        callCoordinator.toggleSpeaker()
+        telegramVoIP.setSpeakerEnabled(callCoordinator.isSpeakerEnabled)
+    }
+
+    public func toggleCallAllMuted() {
+        isCallAllMuted.toggle()
+        telegramVoIP.setAllMuted(isCallAllMuted)
+    }
+
+    public func setSelectedChatNearBottom(_ nearBottom: Bool) {
+        isSelectedChatNearBottom = nearBottom
+        guard nearBottom,
+              let conv = selectedConversation,
+              conv.unreadCount > 0,
+              let store else { return }
+        if let idx = conversations.firstIndex(where: { $0.id == conv.id }) {
+            conversations[idx].unreadCount = 0
+        }
+        let currentMessages = messages
+        Task {
+            try? await store.markConversationRead(conversationID: conv.id)
+        }
+        if let acc = account(for: conv.accountID),
+           !acc.isDemo,
+           let desc = registry.descriptor(for: acc.providerID),
+           desc.authStrategy == .qrOrPhone {
+            nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: currentMessages)
+        }
     }
 
     public func downloadAttachment(message: Message, attachment: MessageAttachment) async -> String? {

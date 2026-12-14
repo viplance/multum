@@ -36,6 +36,7 @@ type TelegramEventHandler interface {
 	OnConversationJSON(accountID string, jsonPayload string)
 	OnMessagesJSON(accountID string, jsonPayload string)
 	OnOutboxRead(accountID string, chatRemoteID string, maxMessageID int)
+	OnInboxRead(accountID string, chatRemoteID string, unreadCount int)
 	OnMessageReactionsJSON(accountID string, chatRemoteID string, messageRemoteID string, jsonPayload string)
 	OnArchiveState(accountID string, chatRemoteID string, archived bool)
 	OnIncomingCall(accountID string, chatRemoteID string, peerName string, callID string, isVideo bool)
@@ -229,6 +230,20 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 			}
 			t.mu.Unlock()
 			t.handler.OnOutboxRead(t.accountID, remoteID, maxID)
+		}
+		return nil
+	})
+	dispatcher.OnReadHistoryInbox(func(ctx context.Context, e tg.Entities, update *tg.UpdateReadHistoryInbox) error {
+		remoteID := peerRemoteID(update.GetPeer())
+		if remoteID != "" {
+			t.handler.OnInboxRead(t.accountID, remoteID, update.GetStillUnreadCount())
+		}
+		return nil
+	})
+	dispatcher.OnReadChannelInbox(func(ctx context.Context, e tg.Entities, update *tg.UpdateReadChannelInbox) error {
+		if update.GetChannelID() > 0 {
+			remoteID := fmt.Sprintf("tg-peer:-100%d", update.GetChannelID())
+			t.handler.OnInboxRead(t.accountID, remoteID, update.GetStillUnreadCount())
 		}
 		return nil
 	})

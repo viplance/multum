@@ -23,6 +23,7 @@ public final class NativeProtocolManager {
     public var onMessageDeleted: (@MainActor (UUID, String, String) -> Void)?
     public var onReceiptReceived: (@MainActor (UUID, NativeReceiptPayload) -> Void)?
     public var onOutboxRead: (@MainActor (UUID, String, Int) -> Void)?
+    public var onInboxRead: (@MainActor (UUID, String, Int) -> Void)?
     public var onArchiveStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
     public var onPinStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
     public var onAccountIdentifierDetected: (@MainActor (UUID, String) -> Void)?
@@ -794,6 +795,11 @@ public final class NativeProtocolManager {
             onOutboxRead: { [weak self] id, chatRemoteID, maxMessageID in
                 Task { @MainActor in
                     self?.onOutboxRead?(id, chatRemoteID, maxMessageID)
+                }
+            },
+            onInboxRead: { [weak self] id, chatRemoteID, unreadCount in
+                Task { @MainActor in
+                    self?.onInboxRead?(id, chatRemoteID, unreadCount)
                 }
             },
             onMessageReactions: { [weak self] id, chatRemoteID, messageRemoteID, reactions in

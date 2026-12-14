@@ -332,6 +332,12 @@ struct ChatDetailView: View {
             }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                let distanceFromBottom = geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height)
+                return distanceFromBottom <= 140
+            } action: { _, nearBottom in
+                appState.setSelectedChatNearBottom(nearBottom)
+            }
             .id(conversation.id)
             .onAppear {
                 loadedStreamConversationID = appState.messages.isEmpty ? nil : conversation.id
@@ -343,7 +349,7 @@ struct ChatDetailView: View {
                 guard lastID != nil else { return }
                 let isIncrementalUpdate = loadedStreamConversationID == conversation.id && oldID != nil
                 loadedStreamConversationID = conversation.id
-                if isIncrementalUpdate {
+                if isIncrementalUpdate && (appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true) {
                     scrollToBottom(proxy: proxy, animated: true)
                 }
             }

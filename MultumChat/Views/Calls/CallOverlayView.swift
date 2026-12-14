@@ -32,8 +32,8 @@ struct CallOverlayView: View {
                 if let remoteFrame = appState.remoteCallVideoFrame {
                     Image(decorative: remoteFrame, scale: 1.0)
                         .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(height: 240)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 240)
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .overlay(alignment: .bottomTrailing) {
                             if coordinator.isCameraEnabled, let capture = coordinator.captureSession {
@@ -93,11 +93,11 @@ struct CallOverlayView: View {
                 }
             } else {
                 // Mic level indicator
-                ProgressView(value: coordinator.isMuted ? 0 : coordinator.micLevel)
+                ProgressView(value: (coordinator.isMuted || appState.isCallAllMuted) ? 0 : coordinator.micLevel)
                     .tint(.green)
                     .frame(maxWidth: 260)
 
-                HStack(spacing: 18) {
+                HStack(spacing: 10) {
                     Button {
                         appState.toggleCallMute()
                     } label: {
@@ -106,18 +106,35 @@ struct CallOverlayView: View {
                     .buttonStyle(.bordered)
 
                     Button {
-                        coordinator.toggleCamera()
+                        appState.toggleCallCamera()
                     } label: {
                         Label(coordinator.isCameraEnabled ? "Camera Off" : "Camera On", systemImage: coordinator.isCameraEnabled ? "video.fill" : "video.slash.fill")
                     }
                     .buttonStyle(.bordered)
 
                     Button {
-                        coordinator.toggleSpeaker()
+                        appState.toggleCallSpeaker()
                     } label: {
                         Label("Speaker", systemImage: coordinator.isSpeakerEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     }
                     .buttonStyle(.bordered)
+
+                    if appState.isCallAllMuted {
+                        Button {
+                            appState.toggleCallAllMuted()
+                        } label: {
+                            Label("Resume", systemImage: "play.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                    } else {
+                        Button {
+                            appState.toggleCallAllMuted()
+                        } label: {
+                            Label("Mute All", systemImage: "pause.circle.fill")
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
 
                 if session.externalLaunchURL != nil || appState.supportsJokeVoice(for: session) {
@@ -169,7 +186,7 @@ struct CallOverlayView: View {
         }
         .padding(24)
         #if os(macOS)
-        .frame(width: 440)
+        .frame(width: 480)
         #endif
     }
 

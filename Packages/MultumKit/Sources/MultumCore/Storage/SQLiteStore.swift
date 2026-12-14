@@ -485,6 +485,17 @@ public actor SQLiteStore {
         }
     }
 
+    public func setConversationUnreadCount(conversationID: UUID, unreadCount: Int) throws {
+        let sql = "UPDATE conversations SET unread_count = ? WHERE id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, Int32(max(0, unreadCount)))
+        sqlite3_bind_text(stmt, 2, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
     // MARK: - Messages & FTS5
 
     public func upsertMessages(_ messages: [Message]) throws {
