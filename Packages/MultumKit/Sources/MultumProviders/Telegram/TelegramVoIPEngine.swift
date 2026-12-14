@@ -175,6 +175,7 @@ private let ntgConnectionChangeTrampoline: @convention(c) (
     let state = Int32(truncatingIfNeeded: packedInfo & 0xFFFF_FFFF)
     let kind = Int32(truncatingIfNeeded: packedInfo >> 32)
     voipLogger.info("ntgcalls connection state=\(state, privacy: .public) kind=\(kind, privacy: .public) callID=\(ctx.callID, privacy: .public)")
+    ctx.engine?.handleConnectionStateChanged(state: state)
 }
 
 private let ntgLogTrampoline: @convention(c) (UnsafeRawPointer, UnsafeMutableRawPointer?) -> Void = { msgPtr, _ in
@@ -421,6 +422,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     private var loggedFirstAudioFrame: Bool = false
     private var loggedFirstVideoFrame: Bool = false
     private var lastVideoFrameNanos: UInt64 = 0
+    private var didReapplyCameraOnConnect: Bool = false
     private let voiceSuppressor = VoiceNoiseAndEchoSuppressor()
     #endif
 
@@ -494,6 +496,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         isAllMutedState = false
         loggedFirstVideoFrame = false
         lastVideoFrameNanos = 0
+        didReapplyCameraOnConnect = false
         lock.unlock()
 
         playbackLock.lock()
@@ -814,6 +817,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         cachedCameraMetadata = ""
         loggedFirstVideoFrame = false
         lastVideoFrameNanos = 0
+        didReapplyCameraOnConnect = false
         lock.unlock()
 
         playbackLock.lock()
@@ -829,6 +833,45 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
             api.instanceDestroy(handle)
         }
         ctx?.release()
+    }
+
+    fileprivate func handleConnectionStateChanged(state: Int32) {
+        // NTG_CONNECTION_STATE_CONNECTED == 1: ensure camera capture binds cleanly once P2P DTLS/ICE is connected.
+        guard state == 1 else { return }
+        voipQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let shouldReapply = !self.didReapplyCameraOnConnect && self.activeIsVideo && self.isCameraEnabledState
+            if shouldReapply {
+                self.didReapplyCameraOnConnect = true
+            }
+            let handle = self.ntgInstance
+            let chatKey = self.activeChatKey
+            let micMeta = self.cachedMicMetadata
+            var camMeta = self.cachedCameraMetadata
+            let micMuted = self.isMutedState
+            let hasExternalEngine = self.jokeAudioEngine != nil
+            self.lock.unlock()
+
+            guard shouldReapply, let handle, chatKey != 0, let api = NTGCallsDynamicAPI.shared else { return }
+            if camMeta.isEmpty {
+                camMeta = self.discoverCameraMetadata(api: api)
+                self.lock.lock()
+                self.cachedCameraMetadata = camMeta
+                self.lock.unlock()
+            }
+            guard !camMeta.isEmpty else { return }
+            self.setCaptureSource(
+                api: api,
+                handle: handle,
+                chatKey: chatKey,
+                mediaSource: hasExternalEngine ? 6 : 4,
+                channelCount: 1,
+                input: hasExternalEngine ? "" : micMeta,
+                includeMic: hasExternalEngine || !micMuted
+            )
+            voipLogger.info("Re-applied camera capture source on P2P connected")
+        }
     }
 
     private func setCaptureSource(

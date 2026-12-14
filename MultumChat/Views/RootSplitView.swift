@@ -42,6 +42,7 @@ struct RootSplitView: View {
                 .frame(minWidth: 640, minHeight: 520)
                 #endif
         }
+        #if os(iOS)
         .sheet(item: Binding(
             get: { appState.callCoordinator.activeSession },
             set: { newValue in
@@ -53,6 +54,20 @@ struct RootSplitView: View {
             CallOverlayView(session: session)
                 .environment(appState)
         }
+        #else
+        .onAppear {
+            if let session = appState.callCoordinator.activeSession {
+                CallWindowController.shared.show(session: session, appState: appState)
+            }
+        }
+        .onChange(of: appState.callCoordinator.activeSession) { _, newSession in
+            if let newSession {
+                CallWindowController.shared.show(session: newSession, appState: appState)
+            } else {
+                CallWindowController.shared.close()
+            }
+        }
+        #endif
         .background {
             Color.clear
                 .frame(width: 1, height: 1)
