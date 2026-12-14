@@ -70,14 +70,17 @@ type callReadyDTO struct {
 }
 
 type activeCallState struct {
-	id         int64
-	accessHash int64
-	isOutgoing bool
-	isVideo    bool
-	secretA    *big.Int
-	gA         []byte
-	primeP     *big.Int
-	dhG        int
+	id            int64
+	accessHash    int64
+	isOutgoing    bool
+	isVideo       bool
+	received      bool
+	connected     bool
+	timeoutCancel context.CancelFunc
+	secretA       *big.Int
+	gA            []byte
+	primeP        *big.Int
+	dhG           int
 }
 
 type conversationDTO struct {
@@ -284,6 +287,21 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 			isVideo := call.GetVideo()
 			t.handler.OnIncomingCall(t.accountID, chatRemoteID, peerName, fmt.Sprintf("%d", call.ID), isVideo)
 
+		case *tg.PhoneCallWaiting:
+			recvDate, hasRecv := call.GetReceiveDate()
+			if hasRecv && recvDate > 0 {
+				var shouldUpgrade bool
+				t.mu.Lock()
+				if st := t.activeCalls[call.ID]; st != nil && !st.received && !st.connected {
+					st.received = true
+					shouldUpgrade = true
+				}
+				t.mu.Unlock()
+				if shouldUpgrade {
+					t.startOutgoingCallTimeout(call.ID, true)
+				}
+			}
+
 		case *tg.PhoneCallAccepted:
 			t.mu.RLock()
 			st := t.activeCalls[call.ID]
@@ -301,6 +319,15 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 				})
 				if confirmErr == nil && confirmedRes != nil {
 					if confirmedCall, ok := confirmedRes.GetPhoneCall().(*tg.PhoneCall); ok {
+						t.mu.Lock()
+						if s := t.activeCalls[call.ID]; s != nil {
+							s.connected = true
+							if s.timeoutCancel != nil {
+								s.timeoutCancel()
+								s.timeoutCancel = nil
+							}
+						}
+						t.mu.Unlock()
 						t.emitCallReady(confirmedCall, authKey, fingerprint, true)
 					}
 				}
@@ -313,6 +340,15 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 			if st != nil && st.secretA != nil && st.primeP != nil && len(call.GAOrB) > 0 {
 				authKey, fingerprint := computeDHKeyAndFingerprint(call.GAOrB, st.secretA, st.primeP)
 				if fingerprint == call.KeyFingerprint {
+					t.mu.Lock()
+					if s := t.activeCalls[call.ID]; s != nil {
+						s.connected = true
+						if s.timeoutCancel != nil {
+							s.timeoutCancel()
+							s.timeoutCancel = nil
+						}
+					}
+					t.mu.Unlock()
 					t.emitCallReady(call, authKey, fingerprint, st.isOutgoing)
 				}
 			}
@@ -327,8 +363,11 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 					reason = "missed"
 				case *tg.PhoneCallDiscardReasonHangup:
 					reason = "hangup"
+				case *tg.PhoneCallDiscardReasonDisconnect:
+					reason = "disconnected"
 				}
 			}
+			t.clearActiveCall(call.ID)
 			t.handler.OnCallEnded(t.accountID, fmt.Sprintf("%d", call.ID), reason)
 		}
 		return nil
@@ -829,13 +868,20 @@ func (t *TelegramClient) StartCall(chatRemoteID string, isVideo bool) (string, e
 	}
 
 	var callID, accessHash int64
+	alreadyReceived := false
 	switch c := res.GetPhoneCall().(type) {
 	case *tg.PhoneCallWaiting:
 		callID, accessHash = c.ID, c.AccessHash
+		if recvDate, ok := c.GetReceiveDate(); ok && recvDate > 0 {
+			alreadyReceived = true
+		}
 	case *tg.PhoneCallRequested:
 		callID, accessHash = c.ID, c.AccessHash
 	case *tg.PhoneCallAccepted:
 		callID, accessHash = c.ID, c.AccessHash
+		alreadyReceived = true
+	case *tg.PhoneCallDiscarded:
+		return "", errors.New("call was immediately discarded by Telegram")
 	}
 	if callID != 0 {
 		t.mu.Lock()
@@ -851,12 +897,14 @@ func (t *TelegramClient) StartCall(chatRemoteID string, isVideo bool) (string, e
 			accessHash: accessHash,
 			isOutgoing: true,
 			isVideo:    isVideo,
+			received:   alreadyReceived,
 			secretA:    secretA,
 			gA:         gA,
 			primeP:     primeP,
 			dhG:        dhMod.G,
 		}
 		t.mu.Unlock()
+		t.startOutgoingCallTimeout(callID, alreadyReceived)
 		return fmt.Sprintf("%d", callID), nil
 	}
 	return "", nil
@@ -1031,6 +1079,78 @@ func (t *TelegramClient) emitCallReady(call *tg.PhoneCall, authKey []byte, finge
 	t.handler.OnCallReadyJSON(t.accountID, fmt.Sprintf("%d", call.ID), string(raw))
 }
 
+func (t *TelegramClient) clearActiveCall(callID int64) {
+	t.mu.Lock()
+	if st := t.activeCalls[callID]; st != nil && st.timeoutCancel != nil {
+		st.timeoutCancel()
+		st.timeoutCancel = nil
+	}
+	delete(t.activeCalls, callID)
+	delete(t.activeCallHashes, callID)
+	t.mu.Unlock()
+}
+
+func (t *TelegramClient) startOutgoingCallTimeout(callID int64, alreadyReceived bool) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return
+	}
+	waitDuration := 20 * time.Second
+	reason := "offline"
+	if alreadyReceived {
+		waitDuration = 60 * time.Second
+		reason = "missed"
+	}
+
+	ctx, cancel := context.WithCancel(baseCtx)
+	t.mu.Lock()
+	st := t.activeCalls[callID]
+	if st == nil || st.connected {
+		t.mu.Unlock()
+		cancel()
+		return
+	}
+	if st.timeoutCancel != nil {
+		st.timeoutCancel()
+	}
+	st.timeoutCancel = cancel
+	t.mu.Unlock()
+
+	go func() {
+		timer := time.NewTimer(waitDuration)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+
+		t.mu.RLock()
+		cur := t.activeCalls[callID]
+		if cur == nil || cur.connected || (!alreadyReceived && cur.received) {
+			t.mu.RUnlock()
+			return
+		}
+		accessHash := cur.accessHash
+		t.mu.RUnlock()
+
+		t.clearActiveCall(callID)
+		if runCtx := t.currentRunCtx(); runCtx != nil {
+			discardCtx, discardCancel := context.WithTimeout(runCtx, 10*time.Second)
+			_, _ = t.client.API().PhoneDiscardCall(discardCtx, &tg.PhoneDiscardCallRequest{
+				Peer: tg.InputPhoneCall{
+					ID:         callID,
+					AccessHash: accessHash,
+				},
+				Duration: 0,
+				Reason:   &tg.PhoneCallDiscardReasonMissed{},
+			})
+			discardCancel()
+		}
+		t.handler.OnCallEnded(t.accountID, fmt.Sprintf("%d", callID), reason)
+	}()
+}
+
 // DiscardCall hangs up or declines an active Telegram call by ID.
 func (t *TelegramClient) DiscardCall(callIDStr string) error {
 	baseCtx := t.currentRunCtx()
@@ -1044,6 +1164,7 @@ func (t *TelegramClient) DiscardCall(callIDStr string) error {
 	t.mu.RLock()
 	accessHash := t.activeCallHashes[callID]
 	t.mu.RUnlock()
+	t.clearActiveCall(callID)
 
 	ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
 	defer cancel()

@@ -29,7 +29,25 @@ struct CallOverlayView: View {
                     .fill(Color.black.opacity(0.86))
                     .frame(height: 240)
 
-                if coordinator.isCameraEnabled, let capture = coordinator.captureSession {
+                if let remoteFrame = appState.remoteCallVideoFrame {
+                    Image(decorative: remoteFrame, scale: 1.0)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(height: 240)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) {
+                            if coordinator.isCameraEnabled, let capture = coordinator.captureSession {
+                                CameraPreviewView(session: capture)
+                                    .frame(width: 96, height: 72)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(.white.opacity(0.35), lineWidth: 1)
+                                    )
+                                    .padding(10)
+                            }
+                        }
+                } else if coordinator.isCameraEnabled, let capture = coordinator.captureSession {
                     CameraPreviewView(session: capture)
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .frame(height: 240)

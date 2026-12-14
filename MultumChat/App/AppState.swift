@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import Observation
 import UniformTypeIdentifiers
 import MultumCore
@@ -80,6 +81,7 @@ public final class AppState {
     public var dbStats: (accounts: Int, conversations: Int, messages: Int) = (0, 0, 0)
     public var isSettingsPresented: Bool = false
     public var isJokeVoiceEnabled: Bool = false
+    public var remoteCallVideoFrame: CGImage?
 
     public let storageProfile: StorageProfile
     public let callCoordinator = CallCoordinator()
@@ -125,6 +127,7 @@ public final class AppState {
             }
             self.callCoordinator.onEndOrDeclineCall = { [weak self] session in
                 self?.isJokeVoiceEnabled = false
+                self?.remoteCallVideoFrame = nil
                 self?.telegramVoIP.stop()
                 await self?.nativeProtocols.endOrDeclineCall(session: session)
             }
@@ -1364,6 +1367,7 @@ public final class AppState {
 
         nativeProtocols.onCallReady = { [weak self] accountID, payload in
             guard let self else { return }
+            self.remoteCallVideoFrame = nil
             self.telegramVoIP.onEmitSignalingData = { [weak self] callID, dataBase64 in
                 Task { @MainActor in
                     self?.nativeProtocols.sendCallSignalingData(
@@ -1373,6 +1377,11 @@ public final class AppState {
                     )
                 }
             }
+            self.telegramVoIP.onRemoteVideoFrame = { [weak self] image in
+                Task { @MainActor in
+                    self?.remoteCallVideoFrame = image
+                }
+            }
             self.telegramVoIP.start(payload: payload)
         }
 
@@ -1380,13 +1389,24 @@ public final class AppState {
             self?.telegramVoIP.receiveSignalingData(callID: callID, dataBase64: dataBase64)
         }
 
-        nativeProtocols.onCallEnded = { [weak self] _, callID, _ in
+        nativeProtocols.onCallEnded = { [weak self] _, callID, reason in
             guard let self else { return }
             self.isJokeVoiceEnabled = false
+            self.remoteCallVideoFrame = nil
             self.telegramVoIP.stop()
             guard let current = self.callCoordinator.activeSession,
                   current.remoteCallID == callID else { return }
             self.callCoordinator.endCall(notifyRemote: false)
+            switch reason {
+            case "offline":
+                self.lastSyncBanner = "User is offline — call ended"
+            case "missed":
+                self.lastSyncBanner = "No answer — call ended"
+            case "busy":
+                self.lastSyncBanner = "User is busy"
+            default:
+                break
+            }
         }
     }
 
@@ -1592,6 +1612,7 @@ public final class AppState {
         guard let conv = selectedConversation,
               let acc = account(for: conv.accountID) else { return }
         isJokeVoiceEnabled = false
+        remoteCallVideoFrame = nil
         let provider = registry.provider(for: acc.providerID)
         let creds = keychain.load(for: acc.id)
         do {

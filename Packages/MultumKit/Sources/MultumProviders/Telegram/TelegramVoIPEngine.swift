@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import OSLog
 #if os(macOS)
 import AudioToolbox
@@ -46,9 +47,18 @@ private enum NTGABI {
     static let audioDescInputOffset = 16
     static let audioDescKeepOpenOffset = 24
 
+    static let videoDescSize = 32
+    static let videoDescMediaSourceOffset = 0
+    static let videoDescWidthOffset = 4
+    static let videoDescHeightOffset = 6
+    static let videoDescFPSOffset = 8
+    static let videoDescInputOffset = 16
+    static let videoDescKeepOpenOffset = 24
+
     static let mediaDescSize = 32
     static let mediaDescMicrophoneOffset = 0
     static let mediaDescSpeakerOffset = 8
+    static let mediaDescCameraOffset = 16
 
     static let rtcServerSize = 72
     static let rtcServerIDOffset = 0
@@ -68,8 +78,17 @@ private enum NTGABI {
     static let mediaDevicesMicLenOffset = 8
     static let mediaDevicesSpkOffset = 16
     static let mediaDevicesSpkLenOffset = 24
+    static let mediaDevicesCamOffset = 32
+    static let mediaDevicesCamLenOffset = 40
     static let deviceInfoSize = 16
     static let deviceInfoMetadataOffset = 8
+
+    static let frameSize = 40
+    static let frameDataPtrOffset = 8
+    static let frameDataLenOffset = 16
+    static let frameRotationOffset = 32
+    static let frameWidthOffset = 36
+    static let frameHeightOffset = 38
 
     static let logMessageLevelOffset = 0
     static let logMessageTextOffset = 24
@@ -79,11 +98,54 @@ private final class NTGCallCallbackContext: @unchecked Sendable {
     let callID: String
     let chatKey: Int64
     let emitSignaling: (@Sendable (String, String) -> Void)?
+    weak var engine: TelegramVoIPEngine?
 
-    init(callID: String, chatKey: Int64, emitSignaling: (@Sendable (String, String) -> Void)?) {
+    init(
+        callID: String,
+        chatKey: Int64,
+        emitSignaling: (@Sendable (String, String) -> Void)?,
+        engine: TelegramVoIPEngine
+    ) {
         self.callID = callID
         self.chatKey = chatKey
         self.emitSignaling = emitSignaling
+        self.engine = engine
+    }
+}
+
+private let ntgFramesTrampoline: @convention(c) (
+    OpaquePointer?,
+    Int64,
+    Int32,
+    Int32,
+    UnsafeRawPointer?,
+    Int,
+    UnsafeMutableRawPointer?
+) -> Void = { _, _, mode, device, framesPtr, framesLen, userData in
+    // Deliver NTG_STREAM_MODE_PLAYBACK (1) audio and video frames to Swift pipelines.
+    guard mode == 1, let framesPtr, framesLen > 0, let userData else { return }
+    let ctx = Unmanaged<NTGCallCallbackContext>.fromOpaque(userData).takeUnretainedValue()
+    guard let engine = ctx.engine else { return }
+    for idx in 0..<framesLen {
+        let frame = framesPtr.advanced(by: idx * NTGABI.frameSize)
+        let dataPtr = frame.load(fromByteOffset: NTGABI.frameDataPtrOffset, as: UnsafePointer<UInt8>?.self)
+        let dataLen = frame.load(fromByteOffset: NTGABI.frameDataLenOffset, as: Int.self)
+        if device == 0 || device == 1 {
+            if let dataPtr, dataLen >= 2 {
+                engine.enqueuePlaybackPCM(dataPtr, byteCount: dataLen)
+            }
+        } else if device == 2 || device == 3 {
+            if let dataPtr, dataLen > 0 {
+                let width = frame.load(fromByteOffset: NTGABI.frameWidthOffset, as: UInt16.self)
+                let height = frame.load(fromByteOffset: NTGABI.frameHeightOffset, as: UInt16.self)
+                engine.handleRemoteVideoFrame(
+                    dataPtr,
+                    byteCount: dataLen,
+                    width: Int(width),
+                    height: Int(height)
+                )
+            }
+        }
     }
 }
 
@@ -160,6 +222,11 @@ private final class NTGCallsDynamicAPI: @unchecked Sendable {
         (@convention(c) (OpaquePointer?, Int64, UInt64, UnsafeMutableRawPointer?) -> Void)?,
         UnsafeMutableRawPointer?
     ) -> Int32
+    typealias OnFramesCallbackFn = @convention(c) (
+        OpaquePointer?,
+        (@convention(c) (OpaquePointer?, Int64, Int32, Int32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?) -> Void)?,
+        UnsafeMutableRawPointer?
+    ) -> Int32
 
     static let shared: NTGCallsDynamicAPI? = NTGCallsDynamicAPI.load()
 
@@ -183,6 +250,7 @@ private final class NTGCallsDynamicAPI: @unchecked Sendable {
     let stop: StopFn
     let onSignalingDataCallback: OnSignalingDataCallbackFn
     let onConnectionChangeCallback: OnConnectionChangeCallbackFn
+    let onFramesCallback: OnFramesCallbackFn
 
     private init?(handle: UnsafeMutableRawPointer) {
         func sym<T>(_ name: String) -> T? {
@@ -209,7 +277,8 @@ private final class NTGCallsDynamicAPI: @unchecked Sendable {
               let unmute: UnmuteFn = sym("ntg_unmute"),
               let stop: StopFn = sym("ntg_stop"),
               let onSignalingDataCallback: OnSignalingDataCallbackFn = sym("ntg_on_signaling_data_callback"),
-              let onConnectionChangeCallback: OnConnectionChangeCallbackFn = sym("ntg_on_connection_change_callback")
+              let onConnectionChangeCallback: OnConnectionChangeCallbackFn = sym("ntg_on_connection_change_callback"),
+              let onFramesCallback: OnFramesCallbackFn = sym("ntg_on_frames_callback")
         else {
             return nil
         }
@@ -233,6 +302,7 @@ private final class NTGCallsDynamicAPI: @unchecked Sendable {
         self.stop = stop
         self.onSignalingDataCallback = onSignalingDataCallback
         self.onConnectionChangeCallback = onConnectionChangeCallback
+        self.onFramesCallback = onFramesCallback
         self.version = getVersion().map { String(cString: $0) } ?? "unknown"
         self.setLogCallback?(ntgLogTrampoline, nil)
     }
@@ -319,6 +389,7 @@ private func defaultAudioDeviceUID(isInput: Bool) -> String? {
 /// (`libntgcalls.dylib`) on macOS arm64. On iOS, compiles cleanly without external native binaries.
 public final class TelegramVoIPEngine: @unchecked Sendable {
     public var onEmitSignalingData: (@Sendable (String, String) -> Void)?
+    public var onRemoteVideoFrame: (@Sendable (CGImage) -> Void)?
 
     private let lock = NSLock()
     private var activeCallID: String?
@@ -335,6 +406,16 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     private var jokePacerTimer: DispatchSourceTimer?
     private var jokePendingPCM = Data()
     private var cachedMicMetadata: String = ""
+    private var cachedCameraMetadata: String = ""
+    private var activeIsVideo: Bool = false
+    private let playbackLock = NSLock()
+    private var playbackAudioEngine: AVAudioEngine?
+    private var playbackPlayerNode: AVAudioPlayerNode?
+    private var playbackFloatFormat: AVAudioFormat?
+    private var pendingPlaybackBuffers: Int = 0
+    private var loggedFirstAudioFrame: Bool = false
+    private var loggedFirstVideoFrame: Bool = false
+    private var lastVideoFrameNanos: UInt64 = 0
     #endif
 
     public init() {}
@@ -390,7 +471,8 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         let ctx = NTGCallCallbackContext(
             callID: payload.callID,
             chatKey: chatKey,
-            emitSignaling: onEmitSignalingData
+            emitSignaling: onEmitSignalingData,
+            engine: self
         )
         let unmanagedCtx = Unmanaged.passRetained(ctx)
         let rawCtx = unmanagedCtx.toOpaque()
@@ -400,10 +482,14 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         activeChatKey = chatKey
         ntgInstance = handle
         callbackContext = unmanagedCtx
+        activeIsVideo = payload.isVideo
+        loggedFirstVideoFrame = false
+        lastVideoFrameNanos = 0
         lock.unlock()
 
         _ = api.onSignalingDataCallback(handle, ntgSignalingTrampoline, rawCtx)
         _ = api.onConnectionChangeCallback(handle, ntgConnectionChangeTrampoline, rawCtx)
+        _ = api.onFramesCallback(handle, ntgFramesTrampoline, rawCtx)
 
         let createRes = api.createP2PCall(handle, chatKey)
         if createRes != 0 {
@@ -421,7 +507,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
             return
         }
 
-        configureAudioStreams(api: api, handle: handle, chatKey: chatKey)
+        configureMediaStreams(api: api, handle: handle, chatKey: chatKey, isVideo: payload.isVideo)
 
         let serverCount = payload.connections.count
         let serversRaw = serverCount > 0
@@ -606,6 +692,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     #if os(macOS)
     private func performStop() {
         stopCaptureAudioPipeline()
+        stopPlaybackAudioPipeline()
 
         lock.lock()
         let handle = ntgInstance
@@ -617,9 +704,16 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         callbackContext = nil
         isMutedState = false
         jokeVoiceEnabled = false
+        activeIsVideo = false
+        cachedCameraMetadata = ""
+        loggedFirstVideoFrame = false
+        lastVideoFrameNanos = 0
         lock.unlock()
 
         if let handle, let api = NTGCallsDynamicAPI.shared {
+            _ = api.onFramesCallback(handle, nil, nil)
+            _ = api.onSignalingDataCallback(handle, nil, nil)
+            _ = api.onConnectionChangeCallback(handle, nil, nil)
             _ = api.stop(handle, chatKey)
             api.instanceDestroy(handle)
         }
@@ -634,14 +728,37 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         channelCount: UInt8,
         input: String
     ) {
+        lock.lock()
+        let wantsVideo = activeIsVideo
+        let camMeta = cachedCameraMetadata
+        lock.unlock()
+
         let inputCStr = strdup(input)
         let micAudioRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.audioDescSize, alignment: 8)
         let capMediaRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.mediaDescSize, alignment: 8)
         micAudioRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.audioDescSize)
         capMediaRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.mediaDescSize)
+
+        var camInputCStr: UnsafeMutablePointer<CChar>?
+        var camVideoRaw: UnsafeMutableRawPointer?
+        if wantsVideo && !camMeta.isEmpty {
+            camInputCStr = strdup(camMeta)
+            let vid = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.videoDescSize, alignment: 8)
+            vid.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.videoDescSize)
+            vid.storeBytes(of: Int32(4), toByteOffset: NTGABI.videoDescMediaSourceOffset, as: Int32.self) // NTG_MEDIA_SOURCE_DEVICE
+            vid.storeBytes(of: Int16(640), toByteOffset: NTGABI.videoDescWidthOffset, as: Int16.self)
+            vid.storeBytes(of: Int16(480), toByteOffset: NTGABI.videoDescHeightOffset, as: Int16.self)
+            vid.storeBytes(of: UInt8(30), toByteOffset: NTGABI.videoDescFPSOffset, as: UInt8.self)
+            vid.storeBytes(of: camInputCStr, toByteOffset: NTGABI.videoDescInputOffset, as: UnsafeMutablePointer<CChar>?.self)
+            vid.storeBytes(of: false, toByteOffset: NTGABI.videoDescKeepOpenOffset, as: Bool.self)
+            camVideoRaw = vid
+        }
+
         defer {
             free(inputCStr)
             micAudioRaw.deallocate()
+            if let camInputCStr { free(camInputCStr) }
+            camVideoRaw?.deallocate()
             capMediaRaw.deallocate()
         }
 
@@ -651,10 +768,13 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         micAudioRaw.storeBytes(of: inputCStr, toByteOffset: NTGABI.audioDescInputOffset, as: UnsafeMutablePointer<CChar>?.self)
         micAudioRaw.storeBytes(of: false, toByteOffset: NTGABI.audioDescKeepOpenOffset, as: Bool.self)
         capMediaRaw.storeBytes(of: micAudioRaw, toByteOffset: NTGABI.mediaDescMicrophoneOffset, as: UnsafeMutableRawPointer?.self)
+        if let camVideoRaw {
+            capMediaRaw.storeBytes(of: camVideoRaw, toByteOffset: NTGABI.mediaDescCameraOffset, as: UnsafeMutableRawPointer?.self)
+        }
 
         let capRes = api.setStreamSources(handle, chatKey, 0, UnsafeRawPointer(capMediaRaw))
         if capRes != 0 {
-            voipLogger.warning("ntg_set_stream_sources(capture=\(mediaSource, privacy: .public)) failed: \(api.errorDescription(code: capRes), privacy: .public)")
+            voipLogger.warning("ntg_set_stream_sources(capture=\(mediaSource, privacy: .public), video=\(camVideoRaw != nil, privacy: .public)) failed: \(api.errorDescription(code: capRes), privacy: .public)")
         }
     }
 
@@ -822,7 +942,177 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         jokeBufferLock.unlock()
     }
 
-    private func configureAudioStreams(api: NTGCallsDynamicAPI, handle: OpaquePointer, chatKey: Int64) {
+    fileprivate func enqueuePlaybackPCM(_ dataPtr: UnsafePointer<UInt8>, byteCount: Int) {
+        let sampleCount = byteCount / 2
+        guard sampleCount > 0 else { return }
+
+        playbackLock.lock()
+        guard let node = playbackPlayerNode,
+              let format = playbackFloatFormat,
+              pendingPlaybackBuffers < 30 else {
+            playbackLock.unlock()
+            return
+        }
+        guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sampleCount)),
+              let dst = pcmBuffer.floatChannelData?[0] else {
+            playbackLock.unlock()
+            return
+        }
+        pcmBuffer.frameLength = AVAudioFrameCount(sampleCount)
+        let int16Ptr = UnsafeRawPointer(dataPtr).bindMemory(to: Int16.self, capacity: sampleCount)
+        for i in 0..<sampleCount {
+            dst[i] = Float(int16Ptr[i]) / 32768.0
+        }
+        let shouldLogFirstAudio = !loggedFirstAudioFrame
+        if shouldLogFirstAudio {
+            loggedFirstAudioFrame = true
+        }
+        pendingPlaybackBuffers += 1
+        playbackLock.unlock()
+
+        if shouldLogFirstAudio {
+            voipLogger.info("Received first remote audio frame (\(sampleCount, privacy: .public) samples)")
+        }
+
+        node.scheduleBuffer(pcmBuffer) { [weak self] in
+            guard let self else { return }
+            self.playbackLock.lock()
+            if self.pendingPlaybackBuffers > 0 {
+                self.pendingPlaybackBuffers -= 1
+            }
+            self.playbackLock.unlock()
+        }
+    }
+
+    fileprivate func handleRemoteVideoFrame(_ dataPtr: UnsafePointer<UInt8>, byteCount: Int, width: Int, height: Int) {
+        let chromaW = (width + 1) / 2
+        let chromaH = (height + 1) / 2
+        let ySize = width * height
+        let chromaSize = chromaW * chromaH
+        guard width > 0, height > 0, byteCount >= ySize + 2 * chromaSize else { return }
+
+        let now = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        if lastVideoFrameNanos != 0 && now &- lastVideoFrameNanos < 33_000_000 {
+            lock.unlock()
+            return
+        }
+        lastVideoFrameNanos = now
+        let shouldLogFirstVideo = !loggedFirstVideoFrame
+        if shouldLogFirstVideo {
+            loggedFirstVideoFrame = true
+        }
+        let callback = onRemoteVideoFrame
+        lock.unlock()
+
+        if shouldLogFirstVideo {
+            voipLogger.info("Received first remote video frame (\(width, privacy: .public)x\(height, privacy: .public), bytes=\(byteCount, privacy: .public))")
+        }
+        guard let callback else { return }
+
+        let yPlane = dataPtr
+        let uPlane = dataPtr.advanced(by: ySize)
+        let vPlane = uPlane.advanced(by: chromaSize)
+
+        var bgra = Data(count: width * height * 4)
+        bgra.withUnsafeMutableBytes { rawOut in
+            guard let out = rawOut.bindMemory(to: UInt8.self).baseAddress else { return }
+            for row in 0..<height {
+                let yRowOffset = row * width
+                let uvRowOffset = (row >> 1) * chromaW
+                let outRowOffset = row * width * 4
+                for col in 0..<width {
+                    let yVal = Int32(yPlane[yRowOffset + col])
+                    let uvIdx = uvRowOffset + (col >> 1)
+                    let uVal = Int32(uPlane[uvIdx]) - 128
+                    let vVal = Int32(vPlane[uvIdx]) - 128
+
+                    let c = yVal - 16
+                    var r = (298 * c + 409 * vVal + 128) >> 8
+                    var g = (298 * c - 100 * uVal - 208 * vVal + 128) >> 8
+                    var b = (298 * c + 516 * uVal + 128) >> 8
+
+                    if r < 0 { r = 0 } else if r > 255 { r = 255 }
+                    if g < 0 { g = 0 } else if g > 255 { g = 255 }
+                    if b < 0 { b = 0 } else if b > 255 { b = 255 }
+
+                    let px = outRowOffset + col * 4
+                    out[px] = UInt8(b)
+                    out[px + 1] = UInt8(g)
+                    out[px + 2] = UInt8(r)
+                    out[px + 3] = 255
+                }
+            }
+        }
+
+        let bitmapInfo = CGBitmapInfo(
+            rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        )
+        guard let provider = CGDataProvider(data: bgra as CFData),
+              let image = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: bitmapInfo,
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+              ) else {
+            return
+        }
+        callback(image)
+    }
+
+    private func startPlaybackAudioPipeline() {
+        stopPlaybackAudioPipeline()
+
+        guard let floatFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
+            voipLogger.warning("Failed to create 48kHz playback AVAudioFormat")
+            return
+        }
+        let engine = AVAudioEngine()
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: floatFormat)
+
+        do {
+            engine.prepare()
+            try engine.start()
+            node.play()
+            playbackLock.lock()
+            playbackAudioEngine = engine
+            playbackPlayerNode = node
+            playbackFloatFormat = floatFormat
+            pendingPlaybackBuffers = 0
+            loggedFirstAudioFrame = false
+            playbackLock.unlock()
+            voipLogger.info("Started external CoreAudio speaker playback pipeline (48kHz mono)")
+        } catch {
+            engine.stop()
+            voipLogger.error("Failed to start CoreAudio playback AVAudioEngine: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func stopPlaybackAudioPipeline() {
+        playbackLock.lock()
+        let engine = playbackAudioEngine
+        let node = playbackPlayerNode
+        playbackAudioEngine = nil
+        playbackPlayerNode = nil
+        playbackFloatFormat = nil
+        pendingPlaybackBuffers = 0
+        loggedFirstAudioFrame = false
+        playbackLock.unlock()
+
+        node?.stop()
+        engine?.stop()
+    }
+
+    private func configureMediaStreams(api: NTGCallsDynamicAPI, handle: OpaquePointer, chatKey: Int64, isVideo: Bool) {
         let devicesRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.mediaDevicesSize, alignment: 8)
         devicesRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.mediaDevicesSize)
         let devRes = api.getMediaDevices(devicesRaw)
@@ -835,43 +1125,64 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
 
         let micPtr = devicesRaw.load(fromByteOffset: NTGABI.mediaDevicesMicOffset, as: UnsafeRawPointer?.self)
         let micLen = devicesRaw.load(fromByteOffset: NTGABI.mediaDevicesMicLenOffset, as: Int.self)
-        let spkPtr = devicesRaw.load(fromByteOffset: NTGABI.mediaDevicesSpkOffset, as: UnsafeRawPointer?.self)
-        let spkLen = devicesRaw.load(fromByteOffset: NTGABI.mediaDevicesSpkLenOffset, as: Int.self)
+        let camPtr = devicesRaw.load(fromByteOffset: NTGABI.mediaDevicesCamOffset, as: UnsafeRawPointer?.self)
+        let camLen = devicesRaw.load(fromByteOffset: NTGABI.mediaDevicesCamLenOffset, as: Int.self)
 
         let defaultMicUID = defaultAudioDeviceUID(isInput: true)
-        let defaultSpkUID = defaultAudioDeviceUID(isInput: false)
+        let defaultCamUID = isVideo ? AVCaptureDevice.default(for: .video)?.uniqueID : nil
 
         let micMetadata = pickDeviceMetadata(ptr: micPtr, count: micLen, preferredUID: defaultMicUID) ?? ""
-        let spkMetadata = pickDeviceMetadata(ptr: spkPtr, count: spkLen, preferredUID: defaultSpkUID) ?? ""
+        let camMetadata = isVideo ? (pickDeviceMetadata(ptr: camPtr, count: camLen, preferredUID: defaultCamUID) ?? "") : ""
 
-        // Configure speaker playback first
-        let spkInputCStr = strdup(spkMetadata)
+        // Start local CoreAudio playback pipeline and route peer audio via external frames callback
+        // (avoids WebRTC ADM 'Unable to set playout device.' failures on macOS).
+        startPlaybackAudioPipeline()
+
+        let spkInputCStr = strdup("")
+        let playCamInputCStr = strdup("")
         let spkAudioRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.audioDescSize, alignment: 8)
+        let playCamVideoRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.videoDescSize, alignment: 8)
         let playMediaRaw = UnsafeMutableRawPointer.allocate(byteCount: NTGABI.mediaDescSize, alignment: 8)
         spkAudioRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.audioDescSize)
+        playCamVideoRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.videoDescSize)
         playMediaRaw.initializeMemory(as: UInt8.self, repeating: 0, count: NTGABI.mediaDescSize)
         defer {
             free(spkInputCStr)
+            free(playCamInputCStr)
             spkAudioRaw.deallocate()
+            playCamVideoRaw.deallocate()
             playMediaRaw.deallocate()
         }
 
-        spkAudioRaw.storeBytes(of: Int32(4), toByteOffset: NTGABI.audioDescMediaSourceOffset, as: Int32.self)
+        spkAudioRaw.storeBytes(of: Int32(6), toByteOffset: NTGABI.audioDescMediaSourceOffset, as: Int32.self) // NTG_MEDIA_SOURCE_EXTERNAL
         spkAudioRaw.storeBytes(of: UInt32(48_000), toByteOffset: NTGABI.audioDescSampleRateOffset, as: UInt32.self)
-        spkAudioRaw.storeBytes(of: UInt8(2), toByteOffset: NTGABI.audioDescChannelCountOffset, as: UInt8.self)
+        spkAudioRaw.storeBytes(of: UInt8(1), toByteOffset: NTGABI.audioDescChannelCountOffset, as: UInt8.self)
         spkAudioRaw.storeBytes(of: spkInputCStr, toByteOffset: NTGABI.audioDescInputOffset, as: UnsafeMutablePointer<CChar>?.self)
         spkAudioRaw.storeBytes(of: false, toByteOffset: NTGABI.audioDescKeepOpenOffset, as: Bool.self)
+
+        playCamVideoRaw.storeBytes(of: Int32(6), toByteOffset: NTGABI.videoDescMediaSourceOffset, as: Int32.self) // NTG_MEDIA_SOURCE_EXTERNAL
+        playCamVideoRaw.storeBytes(of: Int16(640), toByteOffset: NTGABI.videoDescWidthOffset, as: Int16.self)
+        playCamVideoRaw.storeBytes(of: Int16(480), toByteOffset: NTGABI.videoDescHeightOffset, as: Int16.self)
+        playCamVideoRaw.storeBytes(of: UInt8(30), toByteOffset: NTGABI.videoDescFPSOffset, as: UInt8.self)
+        playCamVideoRaw.storeBytes(of: playCamInputCStr, toByteOffset: NTGABI.videoDescInputOffset, as: UnsafeMutablePointer<CChar>?.self)
+        playCamVideoRaw.storeBytes(of: false, toByteOffset: NTGABI.videoDescKeepOpenOffset, as: Bool.self)
+
+        playMediaRaw.storeBytes(of: spkAudioRaw, toByteOffset: NTGABI.mediaDescMicrophoneOffset, as: UnsafeMutableRawPointer?.self)
         playMediaRaw.storeBytes(of: spkAudioRaw, toByteOffset: NTGABI.mediaDescSpeakerOffset, as: UnsafeMutableRawPointer?.self)
+        playMediaRaw.storeBytes(of: playCamVideoRaw, toByteOffset: NTGABI.mediaDescCameraOffset, as: UnsafeMutableRawPointer?.self)
 
         let playRes = api.setStreamSources(handle, chatKey, 1, UnsafeRawPointer(playMediaRaw))
         if playRes != 0 {
-            voipLogger.warning("ntg_set_stream_sources(playback) failed: \(api.errorDescription(code: playRes), privacy: .public)")
+            voipLogger.warning("ntg_set_stream_sources(playback=external) failed: \(api.errorDescription(code: playRes), privacy: .public)")
         }
 
         lock.lock()
         cachedMicMetadata = micMetadata
+        cachedCameraMetadata = camMetadata
         let shouldStartJoke = jokeVoiceEnabled
         lock.unlock()
+
+        voipLogger.info("Configured Telegram media streams: mic=\(!micMetadata.isEmpty, privacy: .public), video=\(isVideo, privacy: .public), cam=\(!camMetadata.isEmpty, privacy: .public)")
 
         // Use native WebRTC CoreAudio mic for normal calls; switch to pitched external pacer only in Joke mode
         if !shouldStartJoke || !startCaptureAudioPipeline(api: api, handle: handle, chatKey: chatKey) {
