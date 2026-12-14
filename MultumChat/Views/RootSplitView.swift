@@ -12,25 +12,32 @@ struct RootSplitView: View {
             ChatSidebarView()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
         } detail: {
-            if let conversation = appState.selectedConversation {
-                ChatDetailView(conversation: conversation)
-            } else if appState.accounts.isEmpty {
-                ContentUnavailableView {
-                    Label("No Accounts Connected", systemImage: "person.crop.circle.badge.plus")
-                } description: {
-                    Text("Add your Email, Telegram, WhatsApp, Teams, Zoom, LinkedIn, Facebook, or Google Chat accounts to get started.")
-                } actions: {
-                    Button("Add First Account") {
-                        appState.isSettingsPresented = true
+            Group {
+                if let conversation = appState.selectedConversation {
+                    ChatDetailView(conversation: conversation)
+                } else if appState.accounts.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Accounts Connected", systemImage: "person.crop.circle.badge.plus")
+                    } description: {
+                        Text("Add your Email, Telegram, WhatsApp, Teams, Zoom, LinkedIn, Facebook, or Google Chat accounts to get started.")
+                    } actions: {
+                        Button("Add First Account") {
+                            appState.isSettingsPresented = true
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
-                    .buttonStyle(.borderedProminent)
+                } else {
+                    ContentUnavailableView(
+                        "Select chat on left panel",
+                        systemImage: "bubble.left.and.bubble.right.fill"
+                    )
                 }
-            } else {
-                ContentUnavailableView(
-                    "Select chat on left panel",
-                    systemImage: "bubble.left.and.bubble.right.fill"
-                )
             }
+            .navigationTitle("")
+            #if os(macOS)
+            .ignoresSafeArea(.container, edges: .top)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            #endif
         }
         .sheet(isPresented: $state.isSettingsPresented) {
             SettingsView()

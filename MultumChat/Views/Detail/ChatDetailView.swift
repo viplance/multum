@@ -107,29 +107,11 @@ struct ChatDetailView: View {
     }
 
     private var headerBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                headerIdentity
-                    .fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 12)
-                headerActions(compact: false)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                headerIdentity
-                HStack(spacing: 8) {
-                    headerActions(compact: false)
-                    Spacer(minLength: 0)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                headerIdentity
-                HStack(spacing: 8) {
-                    headerActions(compact: true)
-                    Spacer(minLength: 0)
-                }
-            }
+        HStack(spacing: 12) {
+            headerIdentity
+            Spacer(minLength: 8)
+            headerActions
+                .layoutPriority(1)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -156,62 +138,68 @@ struct ChatDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func headerActions(compact: Bool) -> some View {
-        HStack(spacing: 8) {
+    private var headerActions: some View {
+        HStack(spacing: 6) {
             if descriptor?.capabilities.contains(.audioCalls) == true {
                 Button {
                     Task { await appState.startCall(mediaKind: .audio) }
                 } label: {
-                    Label("Audio", systemImage: "phone.fill")
+                    Image(systemName: "phone.fill")
+                        .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize()
-                .help("Start audio call")
+                .accessibilityLabel("Audio call")
+                .hoverTooltip("Start audio call")
             }
 
             if descriptor?.capabilities.contains(.videoCalls) == true {
                 Button {
                     Task { await appState.startCall(mediaKind: .video) }
                 } label: {
-                    Label("Video", systemImage: "video.fill")
+                    Image(systemName: "video.fill")
+                        .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize()
-                .help("Start video call")
+                .accessibilityLabel("Video call")
+                .hoverTooltip("Start video call")
             }
 
             Button {
                 Task { await appState.setConversationArchived(conversation, archived: !conversation.isArchived) }
             } label: {
-                Label(
-                    conversation.isArchived ? "Unarchive" : "Move to Archive",
-                    systemImage: conversation.isArchived ? "tray.and.arrow.up" : "archivebox"
-                )
+                Image(systemName: conversation.isArchived ? "tray.and.arrow.up" : "archivebox")
+                    .frame(width: 16, height: 16)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .fixedSize()
+            .accessibilityLabel(conversation.isArchived ? "Unarchive" : "Move to Archive")
             .hoverTooltip(conversation.isArchived ? "Unarchive chat" : "Move to Archive")
 
             Button {
                 Task { await appState.summarizeSelectedConversation() }
             } label: {
-                if appState.isSummarizing {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Label("AI Summary", systemImage: "apple.intelligence")
+                Group {
+                    if appState.isSummarizing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "apple.intelligence")
+                    }
                 }
+                .frame(width: 16, height: 16)
             }
             .buttonStyle(.borderedProminent)
             .tint(.purple)
             .controlSize(.small)
             .fixedSize()
-            .help("Summarize conversation with Apple On-Device Intelligence")
+            .accessibilityLabel("AI Summary")
+            .hoverTooltip("Summarize conversation with Apple On-Device Intelligence")
         }
-        .modifier(HeaderActionLabelStyleModifier(compact: compact))
+        .labelStyle(.iconOnly)
     }
 
     private func aiSummaryBanner(_ summary: IntelligenceSummary) -> some View {
@@ -972,15 +960,3 @@ private struct ComposerPasteModifier: ViewModifier {
     }
 }
 
-private struct HeaderActionLabelStyleModifier: ViewModifier {
-    let compact: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if compact {
-            content.labelStyle(.iconOnly)
-        } else {
-            content.labelStyle(.titleAndIcon)
-        }
-    }
-}

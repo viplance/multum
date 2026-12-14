@@ -4,6 +4,8 @@ import MultumCore
 struct ChatSidebarView: View {
     @Environment(AppState.self) private var appState
     @State private var showingArchivedChats = false
+    @State private var isSearchExpanded = false
+    @FocusState private var isSearchFocused: Bool
 
     private var connectedDescriptors: [ProviderDescriptor] {
         let connectedIDs = Set(appState.accounts.map(\.providerID))
@@ -14,39 +16,96 @@ struct ChatSidebarView: View {
         @Bindable var state = appState
 
         VStack(spacing: 0) {
-            // Provider filter strip
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    FilterChip(
-                        title: "All",
-                        isSelected: appState.selectedProviderFilter == nil && !appState.showOnlyUnread
-                    ) {
-                        appState.selectedProviderFilter = nil
-                        appState.showOnlyUnread = false
-                    }
-                    .hoverTooltip("All chats")
+            // Provider filter strip or full-width expandable search bar
+            if isSearchExpanded {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
 
-                    FilterChip(
-                        title: "Unread",
-                        isSelected: appState.showOnlyUnread
-                    ) {
-                        appState.showOnlyUnread.toggle()
-                    }
-                    .hoverTooltip("Unread chats")
-
-                    ForEach(connectedDescriptors) { desc in
-                        FilterChip(
-                            title: desc.shortName,
-                            colorHex: desc.brandColorHex,
-                            isSelected: appState.selectedProviderFilter == desc.id
-                        ) {
-                            appState.selectedProviderFilter = (appState.selectedProviderFilter == desc.id) ? nil : desc.id
+                    TextField("Search chats & emails", text: $state.searchText)
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
+                        .focused($isSearchFocused)
+                        #if os(macOS)
+                        .onExitCommand {
+                            collapseSearch()
                         }
-                        .hoverTooltip(desc.displayName)
+                        #endif
+
+                    Button {
+                        collapseSearch()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
+                    .buttonStyle(.plain)
+                    .hoverTooltip("Close search")
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.secondary.opacity(0.14))
+                )
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 7)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                isSearchExpanded = true
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                isSearchFocused = true
+                            }
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(appState.searchText.isEmpty ? Color.primary : Color.white)
+                                .frame(width: 26, height: 24)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(appState.searchText.isEmpty ? Color.secondary.opacity(0.14) : Color.accentColor)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .hoverTooltip("Search chats & emails")
+
+                        FilterChip(
+                            title: "All",
+                            isSelected: appState.selectedProviderFilter == nil && !appState.showOnlyUnread
+                        ) {
+                            appState.selectedProviderFilter = nil
+                            appState.showOnlyUnread = false
+                        }
+                        .hoverTooltip("All chats")
+
+                        FilterChip(
+                            title: "Unread",
+                            isSelected: appState.showOnlyUnread
+                        ) {
+                            appState.showOnlyUnread.toggle()
+                        }
+                        .hoverTooltip("Unread chats")
+
+                        ForEach(connectedDescriptors) { desc in
+                            FilterChip(
+                                title: desc.shortName,
+                                colorHex: desc.brandColorHex,
+                                isSelected: appState.selectedProviderFilter == desc.id
+                            ) {
+                                appState.selectedProviderFilter = (appState.selectedProviderFilter == desc.id) ? nil : desc.id
+                            }
+                            .hoverTooltip(desc.displayName)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
             }
 
             Divider()
@@ -148,10 +207,17 @@ struct ChatSidebarView: View {
                 }
             }
         }
-        .navigationTitle("Multum Chat")
-        .searchable(text: $state.searchText, prompt: "Search chats & emails")
+        .navigationTitle("")
         .toolbar {
             syncToolbarContent
+        }
+    }
+
+    private func collapseSearch() {
+        appState.searchText = ""
+        isSearchFocused = false
+        withAnimation(.easeInOut(duration: 0.16)) {
+            isSearchExpanded = false
         }
     }
 
