@@ -130,6 +130,7 @@ public final class WebSessionBridge {
     public func syncConversations(
         account: Account,
         descriptor: ProviderDescriptor,
+        cookies: [String: String] = [:],
         completion: @escaping @MainActor (WebSyncResult) -> Void
     ) {
         guard let loginURL = descriptor.webLoginURL else {
@@ -140,7 +141,7 @@ public final class WebSessionBridge {
             completion(WebSyncResult(conversations: [], statusNote: "\(descriptor.displayName) web sync is not configured."))
             return
         }
-        let webView = ensureWebView(for: account, url: loginURL)
+        let webView = ensureWebView(for: account, url: loginURL, cookies: cookies)
         syncGenericWebConversations(spec: spec, webView: webView, account: account, completion: completion)
     }
 
@@ -217,7 +218,7 @@ public final class WebSessionBridge {
 
     // MARK: - WebView Lifecycle
 
-    private func ensureWebView(for account: Account, url: URL) -> WKWebView {
+    private func ensureWebView(for account: Account, url: URL, cookies: [String: String] = [:]) -> WKWebView {
         if let existing = webViews[account.id] {
             if existing.superview !== hostContainerView {
                 existing.removeFromSuperview()
@@ -238,7 +239,29 @@ public final class WebSessionBridge {
         webView.customUserAgent = bridgeSafariUserAgent
         webViews[account.id] = webView
         hostContainerView.addSubview(webView)
-        load(url: url, in: webView)
+        if !cookies.isEmpty, account.providerID == .googleChat {
+            let cookieStore = config.websiteDataStore.httpCookieStore
+            let httpCookies: [HTTPCookie] = cookies.compactMap { name, value in
+                guard !name.isEmpty, !value.isEmpty else { return nil }
+                return HTTPCookie(properties: [
+                    .domain: ".google.com",
+                    .path: "/",
+                    .name: name,
+                    .value: value,
+                    .secure: "TRUE"
+                ])
+            }
+            Task { @MainActor [weak self, weak webView] in
+                for cookie in httpCookies {
+                    await cookieStore.setCookie(cookie)
+                }
+                if let self, let webView {
+                    self.load(url: url, in: webView)
+                }
+            }
+        } else {
+            load(url: url, in: webView)
+        }
         return webView
     }
 
@@ -296,8 +319,33 @@ public final class WebSessionBridge {
                 }
                 if Date() >= deadline {
                     t.invalidate()
-                    webBridgeLogger.warning("waitForChatList timed out for account \(accountID.uuidString, privacy: .public)")
-                    finish(.timeout)
+                    let currentURL = webView.url?.absoluteString ?? "nil"
+                    let diagJS = """
+                    (() => {
+                        const frames = Array.from(document.querySelectorAll('iframe')).map(f => {
+                            let sameOrigin = false;
+                            let counts = '';
+                            try {
+                                const cd = f.contentDocument || f.contentWindow?.document;
+                                if (cd) {
+                                    sameOrigin = true;
+                                    counts = 'g=' + cd.querySelectorAll('[data-group-id]').length + ',t=' + cd.querySelectorAll('[role="treeitem"]').length + ',l=' + cd.querySelectorAll('[role="listitem"]').length;
+                                }
+                            } catch (e) { counts = 'err'; }
+                            return (f.src || f.id || 'no-src').slice(0, 80) + '(' + (sameOrigin ? counts : 'x-origin') + ')';
+                        });
+                        const mainCounts = 'g=' + document.querySelectorAll('[data-group-id]').length + ',t=' + document.querySelectorAll('[role="treeitem"]').length + ',l=' + document.querySelectorAll('[role="listitem"]').length;
+                        const txt = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 160);
+                        return JSON.stringify({ title: document.title || '', mainCounts, iframes: frames.length, frames, body: txt });
+                    })();
+                    """
+                    webView.evaluateJavaScript(diagJS) { diagResult, diagErr in
+                        let diagStr = (diagResult as? String) ?? diagErr?.localizedDescription ?? "none"
+                        webBridgeLogger.warning("waitForChatList timed out for account \(accountID.uuidString, privacy: .public) url=\(currentURL, privacy: .public) diag=\(diagStr, privacy: .public)")
+                        DispatchQueue.main.async {
+                            finish(.timeout)
+                        }
+                    }
                     return
                 }
                 guard !inFlight else { return }
@@ -855,6 +903,26 @@ public final class WebSessionBridge {
                 : (rawSender.isEmpty ? conversation.title : rawSender)
             let rawStatus = ((dict["deliveryStatus"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let deliveryStatus = MessageDeliveryStatus(rawValue: rawStatus) ?? (isOutgoing ? .sent : .read)
+            let rawReplySender = ((dict["replyToSender"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawReplyPreview = ((dict["replyToPreview"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawReactions = (dict["reactions"] as? [[String: Any]]) ?? []
+            var reactions: [MessageReaction] = []
+            for reactionDict in rawReactions {
+                let emoji = ((reactionDict["emoji"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !emoji.isEmpty else { continue }
+                let count = max(1, min(20, (reactionDict["count"] as? Int) ?? 1))
+                let isFromMe = (reactionDict["isFromMe"] as? Bool) ?? false
+                for idx in 0..<count {
+                    let mine = idx == 0 && isFromMe
+                    reactions.append(MessageReaction(
+                        emoji: emoji,
+                        senderID: mine ? "me" : "reaction-\(emoji)-\(idx)",
+                        senderName: mine ? "You" : "Reaction",
+                        isFromMe: mine,
+                        timestamp: resolvedTimestamps[offset]
+                    ))
+                }
+            }
 
             return Message(
                 conversationID: conversation.id,
@@ -867,7 +935,10 @@ public final class WebSessionBridge {
                 timestamp: resolvedTimestamps[offset],
                 isOutgoing: isOutgoing,
                 deliveryStatus: deliveryStatus,
-                attachments: attachments
+                replyToSenderName: rawReplySender.isEmpty ? nil : rawReplySender,
+                replyToPreview: rawReplyPreview.isEmpty ? nil : rawReplyPreview,
+                attachments: attachments,
+                reactions: reactions
             )
         }
     }
@@ -908,6 +979,21 @@ public final class WebSessionBridge {
         default: return nil
         }
     }
+
+    private static let jsCollectDocsHelper = """
+    const collectDocs = (rootDoc = document, out = []) => {
+        if (!rootDoc || out.includes(rootDoc)) return out;
+        out.push(rootDoc);
+        const frames = Array.from(rootDoc.querySelectorAll('iframe'));
+        for (const f of frames) {
+            try {
+                const cdoc = f.contentDocument || f.contentWindow?.document;
+                if (cdoc) collectDocs(cdoc, out);
+            } catch (e) {}
+        }
+        return out;
+    };
+    """
 
     private static let jsTextHelper = """
     const elText = (el) => ((el?.innerText || el?.textContent || '').trim());
@@ -1421,11 +1507,15 @@ public final class WebSessionBridge {
         probeJS: """
         (() => {
             \(jsTextHelper)
+            \(jsCollectDocsHelper)
             const host = (window.location.hostname || '').toLowerCase();
-            if (host.includes('accounts.google.com') || document.querySelector('input[type="email"], input[type="password"]')) {
+            if (host.includes('accounts.google.com')
+                || host.includes('workspace.google.com')
+                || document.querySelector('input[type="email"], input[type="password"]')) {
                 return 'needs_login';
             }
-            const rows = Array.from(document.querySelectorAll('[data-group-id], [role="treeitem"], [aria-label*="Direct messages" i] [role="listitem"], [aria-label*="Spaces" i] [role="listitem"]'));
+            const docs = collectDocs();
+            const rows = docs.flatMap(d => Array.from(d.querySelectorAll('[data-group-id], [role="treeitem"], [aria-label*="Direct messages" i] [role="listitem"], [aria-label*="Spaces" i] [role="listitem"]')));
             if (rows.some(r => elText(r).length > 0)) {
                 return 'ready';
             }
@@ -1435,6 +1525,7 @@ public final class WebSessionBridge {
         extractConversationsJS: """
         (() => {
             \(jsTextHelper)
+            \(jsCollectDocsHelper)
             const parseAbsTs = (el) => {
                 const tsNode = el.matches?.('[data-absolute-timestamp]') ? el : el.querySelector?.('[data-absolute-timestamp]');
                 const raw = (tsNode?.getAttribute('data-absolute-timestamp') || '').trim();
@@ -1460,19 +1551,21 @@ public final class WebSessionBridge {
                     .replace(/=(s|w)\\d+(-h\\d+)?[^"'&\\s]*/i, '=s160-c')
                     .replace(/([?&]sz=)\\d+/i, '$1160');
             };
-            const rows = Array.from(document.querySelectorAll('[data-group-id], [aria-label*="Direct messages" i] [role="listitem"], [aria-label*="Spaces" i] [role="listitem"], [role="treeitem"]'));
+            const docs = collectDocs();
+            const rows = docs.flatMap(d => Array.from(d.querySelectorAll('[data-group-id]')));
             const items = [];
             const seen = new Set();
+            const uiNoiseRegex = /^(active|away|do not disturb|dnd|busy|offline|available|unread followed thread|unread|open in a pop-up|meeting conversation|conversation|direct message|space|muted|pinned|options|,?\\s*has unread mention,?)$/i;
             for (const row of rows) {
                 const id = (row.getAttribute('data-group-id') || '').trim();
-                const lines = elText(row).split('\\n').map(s => s.trim()).filter(Boolean);
-                const title = (lines[0] || row.getAttribute('aria-label') || '').trim();
+                const cleanLines = elText(row).split('\\n').map(s => s.trim()).filter(Boolean).filter(l => !uiNoiseRegex.test(l));
+                const title = (cleanLines[0] || row.getAttribute('aria-label') || '').trim();
                 if (!title) continue;
                 const key = id || title.toLowerCase();
                 if (seen.has(key)) continue;
                 seen.add(key);
-                const preview = lines[1] || '';
-                const timeText = parseAbsTs(row) || extractRowTime(row, lines);
+                const preview = cleanLines[1] || '';
+                const timeText = parseAbsTs(row) || extractRowTime(row, cleanLines);
                 const isGroup = id.startsWith('space/') || Boolean(row.closest('[aria-label*="Spaces" i]'));
                 const avatarUrl = pickHiResAvatar(row);
                 items.push({ id, title, preview, unread: 0, isGroup, timeText, avatarUrl });
@@ -1481,10 +1574,16 @@ public final class WebSessionBridge {
             return JSON.stringify(items);
         })();
         """,
-        hasMessagesJS: "Boolean(document.querySelector('[data-message-id], [data-topic-id] [role=\"listitem\"], [role=\"list\"] [role=\"listitem\"]'))",
+        hasMessagesJS: """
+        (() => {
+            \(jsCollectDocsHelper)
+            return collectDocs().some(d => Boolean(d.querySelector('[data-message-id], [data-topic-id] [role="listitem"], [role="main"] [role="listitem"]')));
+        })();
+        """,
         extractMessagesJS: """
         (() => {
             \(jsTextHelper)
+            \(jsCollectDocsHelper)
             \(jsImageToDataURLHelper)
             const fileExtRegex = /\\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|csv|txt|rtf|pages|numbers|key|mp3|ogg|wav|mp4|mov)\\b/i;
             const parseMsgTime = (node) => {
@@ -1506,26 +1605,109 @@ public final class WebSessionBridge {
                 if (txt && /\\d{1,2}:\\d{2}/.test(txt)) return txt;
                 return '';
             };
-            let nodes = Array.from(document.querySelectorAll('[data-message-id]'));
+            const docs = collectDocs();
+            let nodes = docs.flatMap(d => Array.from(d.querySelectorAll('div[jsname="Ne3sFf"][data-id], [data-message-multiplat-item-id]')));
             if (nodes.length === 0) {
-                nodes = Array.from(document.querySelectorAll('[data-topic-id] [role="listitem"], [role="main"] [role="listitem"]'));
+                nodes = docs.flatMap(d => Array.from(d.querySelectorAll('[data-topic-id]')));
             }
             nodes = nodes.slice(-100);
+            const bareTsRegex = /^,?(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\\s+)?\\d{1,2}:\\d{2}(?:\\s?[AP]M)?,?$/i;
+            const chromeRegex = /^(,|edited|reply|add reaction|more options|forward|pin|delete|quoted|sent by)$/i;
             const items = [];
+            let lastSender = '';
+            let lastTopic = null;
             for (const node of nodes) {
-                const remoteID = (node.getAttribute('data-message-id') || node.id || '').trim();
-                const senderEl = node.querySelector('[data-member-id], [data-sender-name], [data-name], [role="heading"]')
-                    || node.closest('[data-topic-id]')?.querySelector('[data-member-id], [data-sender-name], [role="heading"]');
-                const sender = elText(senderEl);
-                const bodyEl = node.querySelector('[data-message-text], div[jsname][dir="auto"], div[jsname][dir="ltr"]');
-                let body = elText(bodyEl);
-                if (!body) {
-                    const lines = elText(node).split('\\n').map(s => s.trim()).filter(Boolean)
-                        .filter(l => l !== sender && !/^\\d{1,2}:\\d{2}(\\s?[AP]M)?$/i.test(l));
-                    body = lines.join('\\n').trim();
+                const remoteID = (
+                    node.getAttribute('data-id')
+                    || node.querySelector('[data-message-id]')?.getAttribute('data-message-id')
+                    || node.getAttribute('data-topic-id')
+                    || node.id
+                    || ''
+                ).trim();
+                const topic = node.closest('[data-topic-id]') || node;
+                if (topic !== lastTopic) {
+                    lastSender = '';
+                    lastTopic = topic;
+                }
+                const senderEl = node.querySelector('[data-message-id][role="heading"], [data-member-id][data-name], [data-sender-name], [role="heading"]')
+                    || topic?.querySelector('[data-message-id][role="heading"], [data-member-id][data-name], [data-sender-name], [role="heading"]');
+                const senderText = elText(senderEl);
+                const senderDataName = (senderEl?.getAttribute('data-name') || '').trim();
+                const isOutgoing = (senderText.toLowerCase() === 'you')
+                    || Boolean(node.closest('[data-is-me="true"], [data-self-authored="true"]'));
+                let sender = isOutgoing ? 'You' : (senderText || senderDataName || lastSender);
+                if (sender && sender !== 'You') {
+                    lastSender = sender;
+                }
+
+                const cleanNoise = (raw) => {
+                    const t = (raw || '').replace(/\\u202f|\\u00a0/g, ' ').trim();
+                    if (!t) return '';
+                    if (t === sender || t === senderText || t === senderDataName) return '';
+                    if (bareTsRegex.test(t) || chromeRegex.test(t) || /^end quote/i.test(t) || /^\\d{1,2}$/.test(t)) return '';
+                    return t;
+                };
+
+                let replyToSender = '';
+                let replyToPreview = '';
+                let body = '';
+                const rawLines = elText(node).split('\\n')
+                    .map(s => s.replace(/\\u202f|\\u00a0/g, ' ').trim())
+                    .filter(Boolean);
+                let endQuoteIdx = -1;
+                for (let i = rawLines.length - 1; i >= 0; i--) {
+                    if (/^end quote/i.test(rawLines[i])) {
+                        endQuoteIdx = i;
+                        break;
+                    }
+                }
+                if (endQuoteIdx >= 0) {
+                    const sentByIdx = rawLines.slice(0, endQuoteIdx).findIndex(l => /^sent by$/i.test(l));
+                    const quotedIdx = rawLines.slice(0, endQuoteIdx).findIndex(l => /^quoted$/i.test(l));
+                    const startIdx = sentByIdx >= 0 ? sentByIdx + 1 : (quotedIdx >= 0 ? quotedIdx + 1 : -1);
+                    if (startIdx >= 0 && startIdx < endQuoteIdx) {
+                        const quoteLines = rawLines.slice(startIdx, endQuoteIdx)
+                            .filter(l => !/^(quoted|sent by|,)$/i.test(l) && !bareTsRegex.test(l) && !/^end quote/i.test(l));
+                        if (quoteLines.length >= 2) {
+                            replyToSender = quoteLines[0];
+                            replyToPreview = quoteLines.slice(1).join('\\n').trim();
+                        } else if (quoteLines.length === 1) {
+                            replyToSender = '';
+                            replyToPreview = quoteLines[0];
+                        }
+                    }
+                    const afterLines = rawLines.slice(endQuoteIdx + 1)
+                        .map(cleanNoise)
+                        .filter(Boolean);
+                    body = Array.from(new Set(afterLines)).join('\\n').trim();
+                }
+
+                if (!body && endQuoteIdx < 0) {
+                    const explicitParts = Array.from(node.querySelectorAll('[data-message-text], [jsname="bgckF"]'))
+                        .map(elText)
+                        .map(cleanNoise)
+                        .filter(Boolean);
+                    body = Array.from(new Set(explicitParts)).join('\\n').trim();
+                }
+                if (!body && endQuoteIdx < 0) {
+                    const candidateEls = Array.from(node.querySelectorAll('[dir="auto"], [dir="ltr"]'));
+                    const bodyParts = [];
+                    for (const el of candidateEls) {
+                        if (senderEl && (el === senderEl || senderEl.contains(el) || el.contains(senderEl))) continue;
+                        if (el.closest('time, [data-absolute-timestamp], button, [role="button"]')) continue;
+                        const t = cleanNoise(elText(el));
+                        if (!t) continue;
+                        if (!bodyParts.includes(t)) bodyParts.push(t);
+                    }
+                    body = bodyParts.join('\\n').trim();
+                }
+                if (!body && endQuoteIdx < 0) {
+                    const lines = rawLines
+                        .map(cleanNoise)
+                        .filter(Boolean);
+                    body = Array.from(new Set(lines)).join('\\n').trim();
                 }
                 const timeText = parseMsgTime(node);
-                const isOutgoing = Boolean(node.closest('[data-is-me="true"], [data-self-authored="true"]'));
 
                 const attachments = [];
                 const seenFiles = new Set();
@@ -1548,33 +1730,129 @@ public final class WebSessionBridge {
                         break;
                     }
                 }
-                if (!body && attachments.length === 0) continue;
-                items.push({ remoteID, isOutgoing, deliveryStatus: isOutgoing ? 'sent' : 'read', sender, body, timeText, attachments });
+                const reactions = [];
+                const seenReactions = new Set();
+                const emojiRegex = /([\\p{Extended_Pictographic}\\u2764\\u2665](?:\\uFE0F|\\u200D[\\p{Extended_Pictographic}\\u2764\\u2665])*)/u;
+                for (const rel of Array.from(node.querySelectorAll('button, [role="button"], [data-emoji]'))) {
+                    const aria = (rel.getAttribute('aria-label') || '').trim();
+                    const hasDataEmoji = rel.hasAttribute('data-emoji') || Boolean(rel.querySelector('[data-emoji]'));
+                    const isReactedAria = /reacted|reaction by/i.test(aria);
+                    if (!hasDataEmoji && !isReactedAria && /^(add reaction|reply|forward|more|edit|delete|pin|quote|copy|link)/i.test(aria)) {
+                        continue;
+                    }
+                    const rawEmojiCandidates = [
+                        rel.getAttribute('data-emoji') || '',
+                        rel.querySelector('[data-emoji]')?.getAttribute('data-emoji') || '',
+                        rel.querySelector('img[alt]')?.getAttribute('alt') || '',
+                        elText(rel)
+                    ];
+                    let emoji = '';
+                    for (const cand of rawEmojiCandidates) {
+                        const m = (cand || '').match(emojiRegex);
+                        if (m && m[1]) {
+                            emoji = m[1];
+                            break;
+                        }
+                    }
+                    if (!emoji || seenReactions.has(emoji)) continue;
+                    seenReactions.add(emoji);
+                    const countMatch = (elText(rel) + ' ' + aria).match(/\\b(\\d{1,3})\\b/);
+                    const count = countMatch ? Math.max(1, Math.min(20, Number(countMatch[1]))) : 1;
+                    const isFromMe = rel.getAttribute('aria-pressed') === 'true' || /\\byou\\b|remove/i.test(aria);
+                    reactions.push({ emoji, count, isFromMe });
+                }
+
+                if (!body && !replyToPreview && attachments.length === 0) continue;
+                items.push({ remoteID, isOutgoing, deliveryStatus: isOutgoing ? 'sent' : 'read', sender, body, replyToSender, replyToPreview, timeText, attachments, reactions });
             }
             return JSON.stringify(items);
         })();
         """,
         scrollOlderJS: """
         (() => {
-            \(jsScrollUpHelper)
-            return scrollContainerUp(document.querySelector('[role="main"], c-wiz'));
+            \(jsCollectDocsHelper)
+            const docs = collectDocs();
+            for (const d of docs) {
+                const msg = d.querySelector('[data-message-id], [data-topic-id] [role="listitem"]');
+                let el = msg ? msg.parentElement : d.querySelector('[role="main"], c-wiz');
+                while (el && el !== d.documentElement) {
+                    const st = d.defaultView?.getComputedStyle(el);
+                    if (st && (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 20) {
+                        el.scrollTop = Math.min(200, Math.floor(el.scrollHeight * 0.25));
+                        setTimeout(() => {
+                            el.scrollTop = 0;
+                            el.dispatchEvent(new Event('scroll', { bubbles: true }));
+                        }, 100);
+                        return true;
+                    }
+                    el = el.parentElement;
+                }
+            }
+            return false;
         })();
         """,
         openChatJS: { remoteID, title in
-            makeGenericOpenChatJS(
-                rowSelector: "[data-group-id], [aria-label*=\"Direct messages\" i] [role=\"listitem\"], [aria-label*=\"Spaces\" i] [role=\"listitem\"], [role=\"treeitem\"]",
-                idExpr: "row.getAttribute('data-group-id') || ''",
-                titleExpr: "elText(row).split('\\n')[0] || row.getAttribute('aria-label') || ''",
-                remoteID: remoteID,
-                title: title
-            )
+            let escapedID = jsStringLiteral(remoteID)
+            let escapedTitle = jsStringLiteral(title)
+            return """
+            (() => {
+                \(jsTextHelper)
+                \(jsFireClickHelper)
+                \(jsCollectDocsHelper)
+                const targetId = \(escapedID);
+                const targetTitle = \(escapedTitle).trim();
+                const normTitle = targetTitle.toLowerCase();
+                const rows = collectDocs().flatMap(d => Array.from(d.querySelectorAll('[data-group-id], [aria-label*="Direct messages" i] [role="listitem"], [aria-label*="Spaces" i] [role="listitem"], [role="treeitem"]')));
+                let matched = null;
+                if (targetId) {
+                    matched = rows.find(row => {
+                        const id = (row.getAttribute('data-group-id') || '').trim();
+                        return id === targetId || id.includes(targetId);
+                    });
+                }
+                if (!matched) {
+                    matched = rows.find(row => {
+                        const t = (elText(row).split('\\n')[0] || row.getAttribute('aria-label') || '').trim();
+                        return t === targetTitle || t.toLowerCase() === normTitle || t.toLowerCase().includes(normTitle);
+                    });
+                }
+                if (!matched) return false;
+                fireClick(matched);
+                return true;
+            })();
+            """
         },
         sendMessageJS: { body in
             let escaped = jsStringLiteral(body)
             return """
             (() => {
-                \(jsInsertAndSendHelper)
-                return insertTextAndSend(\(escaped), 'div[contenteditable="true"][aria-label*="Message" i], div[contenteditable="true"][aria-label*="Send a message" i], div[role="textbox"][contenteditable="true"], div[contenteditable="true"]', 'button[aria-label*="Send" i], button[data-tooltip*="Send" i]');
+                \(jsCollectDocsHelper)
+                const bodyText = \(escaped);
+                const docs = collectDocs();
+                let targetDoc = null;
+                let box = null;
+                for (const d of docs) {
+                    const cand = d.querySelector('div[contenteditable="true"][aria-label*="Message" i], div[contenteditable="true"][aria-label*="Send a message" i], div[role="textbox"][contenteditable="true"], div[contenteditable="true"]');
+                    if (cand && cand.getBoundingClientRect().height > 0) {
+                        targetDoc = d;
+                        box = cand;
+                        break;
+                    }
+                }
+                if (!box || !targetDoc) return false;
+                box.focus();
+                targetDoc.execCommand('selectAll', false, null);
+                targetDoc.execCommand('insertText', false, bodyText);
+                box.dispatchEvent(new Event('input', { bubbles: true }));
+                setTimeout(() => {
+                    const btn = targetDoc.querySelector('button[aria-label*="Send" i], button[data-tooltip*="Send" i], [role="button"][aria-label*="Send" i]');
+                    if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+                        btn.click();
+                    } else {
+                        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                    }
+                }, 120);
+                return true;
             })();
             """
         }

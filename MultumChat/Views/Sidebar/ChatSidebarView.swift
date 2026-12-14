@@ -199,6 +199,8 @@ struct ChatSidebarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 110, alignment: .leading)
                 }
                 .hoverTooltip(tooltip)
             }
@@ -207,6 +209,7 @@ struct ChatSidebarView: View {
                 Image(systemName: "apple.intelligence")
                     .foregroundStyle(.purple)
                     .font(.caption)
+                    .fixedSize()
                     .hoverTooltip(appState.engineStatusText)
             }
 
@@ -220,6 +223,7 @@ struct ChatSidebarView: View {
                 }
             }
             .buttonStyle(.borderless)
+            .fixedSize()
             .hoverTooltip("Sync all live accounts")
 
             Button {
@@ -228,6 +232,7 @@ struct ChatSidebarView: View {
                 Image(systemName: "gearshape.fill")
             }
             .buttonStyle(.borderless)
+            .fixedSize()
             .hoverTooltip("Accounts & Settings")
         }
     }

@@ -286,9 +286,19 @@ public final class AppState {
                         guard !fetched.isEmpty else { return }
                         Task {
                             try? await store.upsertMessages(fetched)
+                            let persisted = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
+                            if let lastMsg = persisted.last {
+                                var updatedConv = conv
+                                updatedConv.lastMessageAt = lastMsg.timestamp
+                                if !lastMsg.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    updatedConv.lastMessagePreview = lastMsg.body
+                                }
+                                try? await store.upsertConversation(updatedConv)
+                            }
+                            await self.reloadAll()
                             if self.selectedConversationID == id {
-                                self.messages = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
-                                self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
+                                self.messages = persisted
+                                self.smartReplies = await self.intelligenceEngine.quickReplies(for: persisted)
                             }
                         }
                     }
@@ -1270,8 +1280,8 @@ public final class AppState {
 
     private func shouldUseWebBridge(for account: Account, descriptor: ProviderDescriptor) -> Bool {
         guard descriptor.webLoginURL != nil else { return false }
-        let token = keychain.load(for: account.id)
-            .secrets["accessToken", default: ""]
+        let creds = keychain.load(for: account.id)
+        let token = creds.secrets["accessToken", default: ""]
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return token.isEmpty
     }
@@ -1310,9 +1320,13 @@ public final class AppState {
     public func syncWebAccount(id: UUID) {
         guard let acc = account(for: id),
               !acc.isDemo,
-              let desc = registry.descriptor(for: acc.providerID),
-              shouldUseWebBridge(for: acc, descriptor: desc) else { return }
-        syncWebAccount(acc, descriptor: desc)
+              let desc = registry.descriptor(for: acc.providerID) else { return }
+        if shouldUseWebBridge(for: acc, descriptor: desc) {
+            syncWebAccount(acc, descriptor: desc)
+        } else if let provider = registry.provider(for: acc.providerID) {
+            let creds = keychain.load(for: acc.id)
+            syncProviderAccount(acc, provider: provider, descriptor: desc, credentials: creds)
+        }
     }
 
     public func updateAccount(
@@ -1416,19 +1430,33 @@ public final class AppState {
     private func syncWebAccount(_ account: Account, descriptor: ProviderDescriptor) {
         guard let store else { return }
         beginAccountSync(accountID: account.id, providerID: descriptor.id, label: descriptor.displayName)
+        let savedCookies = keychain.load(for: account.id).cookies
 
-        webBridge.syncConversations(account: account, descriptor: descriptor) { [weak self] result in
+        webBridge.syncConversations(account: account, descriptor: descriptor, cookies: savedCookies) { [weak self] result in
             guard let self else { return }
             self.endAccountSync(accountID: account.id)
             if let note = result.statusNote {
                 self.lastSyncBanner = note
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(6))
+                    if self?.lastSyncBanner == note {
+                        self?.lastSyncBanner = nil
+                    }
+                }
             }
             guard !result.conversations.isEmpty else { return }
 
             self.lastSyncBanner = nil
             Task {
                 for conv in result.conversations {
-                    try? await store.upsertConversation(conv)
+                    var toSave = conv
+                    if toSave.lastMessagePreview.isEmpty,
+                       let existing = self.conversations.first(where: { $0.accountID == conv.accountID && $0.remoteID == conv.remoteID }),
+                       !existing.lastMessagePreview.isEmpty {
+                        toSave.lastMessageAt = existing.lastMessageAt
+                        toSave.lastMessagePreview = existing.lastMessagePreview
+                    }
+                    try? await store.upsertConversation(toSave)
                 }
                 await self.reloadAll()
 

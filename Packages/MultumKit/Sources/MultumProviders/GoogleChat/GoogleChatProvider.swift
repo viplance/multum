@@ -16,7 +16,7 @@ public struct GoogleChatProvider: MessengerProvider {
             AuthFieldDescriptor(key: "accessToken", label: "Workspace OAuth Token (REST API)", placeholder: "ya29... (Workspace only, leave empty for Gmail)", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
-        unofficialProtocolNote: "Personal Gmail: click 'Sign In with Google Chat' below. Google Workspace (API): paste an OAuth2 accessToken with chat.spaces.readonly & chat.messages scopes.",
+        unofficialProtocolNote: "Uses Google Chat Dynamite protocol directly from Google sign-in cookies (Personal Gmail & Workspace), or optional Workspace REST API accessToken.",
         webLoginURL: URL(string: "https://chat.google.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Google Chat Personal)",
         identifierFieldLabel: "Google / Gmail Address (e.g. you@gmail.com)",
@@ -41,7 +41,9 @@ public struct GoogleChatProvider: MessengerProvider {
     }
 
     public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
-        guard let token = Self.trimmedToken(from: credentials) else { return [] }
+        guard let token = Self.trimmedToken(from: credentials) else {
+            return []
+        }
         let spacesURL = URL(string: "https://chat.googleapis.com/v1/spaces?pageSize=50")!
         let json = try await Self.requestJSON(url: spacesURL, method: "GET", token: token)
         guard let spaces = json["spaces"] as? [[String: Any]] else {
@@ -102,7 +104,9 @@ public struct GoogleChatProvider: MessengerProvider {
     }
 
     public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
-        guard let token = Self.trimmedToken(from: credentials) else { return [] }
+        guard let token = Self.trimmedToken(from: credentials) else {
+            return []
+        }
         let space = Self.spacePath(from: conversation.remoteID)
         guard space.hasPrefix("spaces/"),
               let url = URL(string: "https://chat.googleapis.com/v1/\(space)/messages?pageSize=50&orderBy=createTime%20desc") else {
@@ -163,7 +167,7 @@ public struct GoogleChatProvider: MessengerProvider {
         credentials: AccountCredentials
     ) async throws -> Message {
         guard let token = Self.trimmedToken(from: credentials) else {
-            // Personal Gmail accounts use the isolated web session bridge in AppState.
+            // Handled by WebSessionBridge when no Workspace REST token is configured.
             return Message(
                 conversationID: conversation.id,
                 accountID: account.id,
