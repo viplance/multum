@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 import PDFKit
 import MultumCore
@@ -11,6 +12,18 @@ struct AttachmentPreviewItem: Identifiable {
     let id: UUID
     let attachment: MessageAttachment
     let fileURL: URL
+
+    static func isVideoAttachment(_ attachment: MessageAttachment, url: URL) -> Bool {
+        if attachment.mimeType.hasPrefix("video/") { return true }
+        let ext = url.pathExtension.lowercased()
+        return ["mp4", "mov", "m4v", "webm", "avi", "mkv"].contains(ext)
+    }
+
+    static func isImageAttachment(_ attachment: MessageAttachment, url: URL) -> Bool {
+        if attachment.mimeType.hasPrefix("image/") { return true }
+        let ext = url.pathExtension.lowercased()
+        return ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "tiff", "bmp"].contains(ext)
+    }
 }
 
 #if os(macOS)
@@ -61,15 +74,29 @@ final class AttachmentPreviewWindowController {
     private var window: NSWindow?
 
     func show(item: AttachmentPreviewItem) {
-        let rootView = AttachmentPreviewSheet(item: item) { [weak self] in
-            self?.close()
-        }
+        show(items: [item], initialIndex: 0)
+    }
+
+    func show(items: [AttachmentPreviewItem], initialIndex: Int = 0) {
+        guard !items.isEmpty else { return }
+        let clamped = min(max(0, initialIndex), items.count - 1)
+        let activeItem = items[clamped]
+        let rootView = AttachmentPreviewSheet(
+            items: items,
+            initialIndex: clamped,
+            onTitleChange: { [weak self] newTitle in
+                self?.window?.title = newTitle
+            },
+            onClose: { [weak self] in
+                self?.close()
+            }
+        )
         let host = NSHostingController(rootView: rootView)
 
         if let existing = window {
             let wasVisible = existing.isVisible
             let savedFrame = existing.frame
-            existing.title = item.attachment.filename
+            existing.title = activeItem.attachment.filename
             existing.contentViewController = host
             if wasVisible {
                 existing.setFrame(savedFrame, display: true)
@@ -87,7 +114,7 @@ final class AttachmentPreviewWindowController {
             backing: .buffered,
             defer: false
         )
-        win.title = item.attachment.filename
+        win.title = activeItem.attachment.filename
         win.minSize = NSSize(width: 520, height: 420)
         win.isReleasedWhenClosed = false
         win.contentViewController = host
@@ -260,29 +287,67 @@ private struct PDFKitRepresentedView: UIViewRepresentable {
 #endif
 
 struct AttachmentPreviewSheet: View {
-    let item: AttachmentPreviewItem
+    let items: [AttachmentPreviewItem]
+    var onTitleChange: ((String) -> Void)? = nil
     var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @State private var currentIndex: Int
     @State private var currentPageIndex = 0
     @State private var totalPages = 0
     @State private var zoomScale: CGFloat = 1.0
     @State private var gestureMagnification: CGFloat = 1.0
     @State private var panOffset: CGSize = .zero
     @State private var lastPanOffset: CGSize = .zero
+    @State private var videoPlayer: AVPlayer?
+
+    init(item: AttachmentPreviewItem, onClose: (() -> Void)? = nil) {
+        self.init(items: [item], initialIndex: 0, onClose: onClose)
+    }
+
+    init(
+        items: [AttachmentPreviewItem],
+        initialIndex: Int = 0,
+        onTitleChange: ((String) -> Void)? = nil,
+        onClose: (() -> Void)? = nil
+    ) {
+        self.items = items
+        self.onTitleChange = onTitleChange
+        self.onClose = onClose
+        let clamped = items.isEmpty ? 0 : min(max(0, initialIndex), items.count - 1)
+        self._currentIndex = State(initialValue: clamped)
+    }
+
+    private var item: AttachmentPreviewItem {
+        items[min(max(0, currentIndex), max(0, items.count - 1))]
+    }
 
     private var effectiveZoom: CGFloat {
         min(6.0, max(1.0, zoomScale * gestureMagnification))
     }
 
     private var isImage: Bool {
-        if item.attachment.mimeType.hasPrefix("image/") { return true }
-        let ext = item.fileURL.pathExtension.lowercased()
-        return ["jpg", "jpeg", "png", "webp", "heic", "gif"].contains(ext)
+        AttachmentPreviewItem.isImageAttachment(item.attachment, url: item.fileURL)
+    }
+
+    private var isVideo: Bool {
+        AttachmentPreviewItem.isVideoAttachment(item.attachment, url: item.fileURL)
     }
 
     private var isPDF: Bool {
         item.attachment.mimeType.localizedCaseInsensitiveContains("pdf")
             || item.fileURL.pathExtension.lowercased() == "pdf"
+    }
+
+    private var hasGallerySiblings: Bool {
+        items.count > 1
+    }
+
+    private var canGoPrevious: Bool {
+        currentIndex > 0
+    }
+
+    private var canGoNext: Bool {
+        currentIndex < items.count - 1
     }
 
     private var formattedSize: String {
@@ -300,8 +365,29 @@ struct AttachmentPreviewSheet: View {
         VStack(spacing: 0) {
             headerBar
             Divider()
-            previewBody
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZStack {
+                previewBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if hasGallerySiblings {
+                    galleryNavigationOverlay
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        guard hasGallerySiblings, effectiveZoom <= 1.01 else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard abs(dx) > abs(dy) else { return }
+                        if dx < -50 {
+                            goNext()
+                        } else if dx > 50 {
+                            goPrevious()
+                        }
+                    }
+            )
             if isPDF && totalPages > 1 {
                 Divider()
                 pdfPageBar
@@ -310,14 +396,47 @@ struct AttachmentPreviewSheet: View {
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 420)
         #endif
-        .onChange(of: item.id) { _, _ in
+        .onAppear {
+            syncVideoPlayer()
+        }
+        .onDisappear {
+            videoPlayer?.pause()
+            videoPlayer = nil
+        }
+        .onChange(of: currentIndex) { _, _ in
             currentPageIndex = 0
             totalPages = 0
             resetZoom()
+            syncVideoPlayer()
+            onTitleChange?(item.attachment.filename)
+        }
+    }
+
+    private func goPrevious() {
+        guard canGoPrevious else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            currentIndex -= 1
+        }
+    }
+
+    private func goNext() {
+        guard canGoNext else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            currentIndex += 1
+        }
+    }
+
+    private func syncVideoPlayer() {
+        videoPlayer?.pause()
+        if isVideo {
+            videoPlayer = AVPlayer(url: item.fileURL)
+        } else {
+            videoPlayer = nil
         }
     }
 
     private func closePreview() {
+        videoPlayer?.pause()
         if let onClose {
             onClose()
         } else {
@@ -351,10 +470,17 @@ struct AttachmentPreviewSheet: View {
                 Text(item.attachment.filename)
                     .font(.headline)
                     .lineLimit(1)
-                if !formattedSize.isEmpty {
-                    Text(formattedSize)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if hasGallerySiblings {
+                        Text("\(currentIndex + 1) / \(items.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    if !formattedSize.isEmpty {
+                        Text(formattedSize)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -438,6 +564,41 @@ struct AttachmentPreviewSheet: View {
         .background(.bar)
     }
 
+    private var galleryNavigationOverlay: some View {
+        HStack {
+            Button {
+                goPrevious()
+            } label: {
+                Image(systemName: "chevron.left.circle.fill")
+                    .font(.system(size: 30))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.45))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canGoPrevious)
+            .opacity(canGoPrevious ? 0.9 : 0.25)
+            .keyboardShortcut(.leftArrow, modifiers: [])
+            .hoverTooltip("Previous media (←)")
+
+            Spacer()
+
+            Button {
+                goNext()
+            } label: {
+                Image(systemName: "chevron.right.circle.fill")
+                    .font(.system(size: 30))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.45))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canGoNext)
+            .opacity(canGoNext ? 0.9 : 0.25)
+            .keyboardShortcut(.rightArrow, modifiers: [])
+            .hoverTooltip("Next media (→)")
+        }
+        .padding(.horizontal, 14)
+    }
+
     private var pdfPageBar: some View {
         HStack(spacing: 14) {
             Button {
@@ -448,7 +609,6 @@ struct AttachmentPreviewSheet: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(currentPageIndex <= 0)
-            .keyboardShortcut(.leftArrow, modifiers: [])
 
             Text("Page \(currentPageIndex + 1) of \(totalPages)")
                 .font(.caption.monospacedDigit())
@@ -462,7 +622,6 @@ struct AttachmentPreviewSheet: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(currentPageIndex >= totalPages - 1)
-            .keyboardShortcut(.rightArrow, modifiers: [])
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -472,7 +631,18 @@ struct AttachmentPreviewSheet: View {
 
     @ViewBuilder
     private var previewBody: some View {
-        if isImage, let img = loadPlatformImage(url: item.fileURL) {
+        if isVideo {
+            ZStack {
+                Color.black
+                if let videoPlayer {
+                    VideoPlayer(player: videoPlayer)
+                        .id(item.id)
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if isImage, let img = loadPlatformImage(url: item.fileURL) {
             ZStack {
                 Color.black.opacity(0.04)
                 img

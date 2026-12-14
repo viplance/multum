@@ -84,7 +84,8 @@ struct ChatDetailView: View {
             composerArea
         }
         .sheet(item: $previewItem) { item in
-            AttachmentPreviewSheet(item: item)
+            let gallery = mediaGalleryItems(including: item)
+            AttachmentPreviewSheet(items: gallery.items, initialIndex: gallery.initialIndex)
         }
         .onAppear {
             focusComposer()
@@ -596,9 +597,38 @@ struct ChatDetailView: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.10)))
     }
 
+    private func mediaGalleryItems(including tapped: AttachmentPreviewItem) -> (items: [AttachmentPreviewItem], initialIndex: Int) {
+        var collected: [AttachmentPreviewItem] = []
+        var seenIDs = Set<UUID>()
+        for msg in appState.messages {
+            for att in msg.attachments {
+                guard !seenIDs.contains(att.id),
+                      let localPath = att.localPath,
+                      !localPath.isEmpty,
+                      FileManager.default.fileExists(atPath: localPath) else { continue }
+                let fileURL = URL(fileURLWithPath: localPath)
+                let isMedia = AttachmentPreviewItem.isImageAttachment(att, url: fileURL)
+                    || AttachmentPreviewItem.isVideoAttachment(att, url: fileURL)
+                guard isMedia else { continue }
+                seenIDs.insert(att.id)
+                collected.append(AttachmentPreviewItem(id: att.id, attachment: att, fileURL: fileURL))
+            }
+        }
+        if let existingIdx = collected.firstIndex(where: { $0.id == tapped.id || $0.fileURL == tapped.fileURL }) {
+            return (collected, existingIdx)
+        }
+        if AttachmentPreviewItem.isImageAttachment(tapped.attachment, url: tapped.fileURL)
+            || AttachmentPreviewItem.isVideoAttachment(tapped.attachment, url: tapped.fileURL) {
+            collected.append(tapped)
+            return (collected, collected.count - 1)
+        }
+        return ([tapped], 0)
+    }
+
     private func openAttachmentPreview(_ item: AttachmentPreviewItem) {
+        let gallery = mediaGalleryItems(including: item)
         #if os(macOS)
-        AttachmentPreviewWindowController.shared.show(item: item)
+        AttachmentPreviewWindowController.shared.show(items: gallery.items, initialIndex: gallery.initialIndex)
         #else
         previewItem = item
         #endif
