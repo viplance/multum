@@ -159,52 +159,63 @@ struct ChatSidebarView: View {
     private var syncToolbarContent: some ToolbarContent {
         #if os(macOS)
         if #available(macOS 26.0, *) {
+            if !appState.visibleSyncingNotices.isEmpty {
+                ToolbarItem(placement: .automatic) {
+                    syncActivityBadge
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             ToolbarItem(placement: .automatic) {
-                syncToolbarIndicator
+                actionToolbarButtons
             }
             .sharedBackgroundVisibility(.hidden)
         } else {
+            if !appState.visibleSyncingNotices.isEmpty {
+                ToolbarItem(placement: .automatic) {
+                    syncActivityBadge
+                }
+            }
             ToolbarItem(placement: .automatic) {
-                syncToolbarIndicator
+                actionToolbarButtons
             }
         }
         #else
         if #available(iOS 26.0, *) {
+            if !appState.visibleSyncingNotices.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    syncActivityBadge
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             ToolbarItem(placement: .topBarTrailing) {
-                syncToolbarIndicator
+                actionToolbarButtons
             }
             .sharedBackgroundVisibility(.hidden)
         } else {
+            if !appState.visibleSyncingNotices.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    syncActivityBadge
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
-                syncToolbarIndicator
+                actionToolbarButtons
             }
         }
         #endif
     }
 
-    @ViewBuilder
-    private var syncToolbarIndicator: some View {
+    private var syncActivityBadge: some View {
+        let tooltip = appState.visibleSyncingNotices
+            .map(\.detail)
+            .joined(separator: "\n")
+        return ProgressView()
+            .controlSize(.mini)
+            .frame(width: 16, height: 16)
+            .hoverTooltip(tooltip)
+    }
+
+    private var actionToolbarButtons: some View {
         HStack(spacing: 8) {
-            let notices = appState.visibleSyncingNotices
-            if !notices.isEmpty {
-                let label = notices.count == 1
-                    ? "Syncing \(notices[0].accountName)…"
-                    : "Syncing \(notices.count) accounts…"
-                let tooltip = notices.map(\.detail).joined(separator: "\n")
-
-                HStack(spacing: 5) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 110, alignment: .leading)
-                }
-                .hoverTooltip(tooltip)
-            }
-
             if !appState.engineStatusText.isEmpty {
                 Image(systemName: "apple.intelligence")
                     .foregroundStyle(.purple)
@@ -216,11 +227,14 @@ struct ChatSidebarView: View {
             Button {
                 Task { await appState.syncNow() }
             } label: {
-                if appState.isSyncing {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.triangle.2.circlepath")
+                Group {
+                    if appState.isSyncing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
                 }
+                .frame(width: 18, height: 18)
             }
             .buttonStyle(.borderless)
             .fixedSize()
@@ -230,11 +244,13 @@ struct ChatSidebarView: View {
                 appState.isSettingsPresented = true
             } label: {
                 Image(systemName: "gearshape.fill")
+                    .frame(width: 18, height: 18)
             }
             .buttonStyle(.borderless)
             .fixedSize()
             .hoverTooltip("Accounts & Settings")
         }
+        .fixedSize()
     }
 
     @ViewBuilder
