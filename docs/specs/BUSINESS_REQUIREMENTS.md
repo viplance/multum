@@ -80,7 +80,8 @@ Multum Chat consolidates personal and work communications across major messaging
   - Selecting a chat automatically focuses the message input field.
   - Supports pasting clipboard images directly via `Cmd+V` (macOS) / Paste (iOS) into pending attachments.
 - **Optimistic Local Send & Retry**:
-  - Across **all** messengers, sending text messages or attachments inserts the outgoing message locally immediately (`deliveryStatus = .sending`), transitions to `.sent` upon provider completion, or displays `.failed` with a **Retry** action if delivery fails.
+  - Across **all** messengers, sending text messages or attachments inserts the outgoing message locally immediately (`deliveryStatus = .sending`), transitions to `.sent` upon provider completion, or displays `.failed` with a **Retry** action if delivery fails. Server confirmation must preserve the original local message UUID and replace any concurrent server echo atomically so the message does not disappear or recreate its bubble.
+- **Optimistic reactions**: Update the visible reaction before disk or network work. Serialize rapid changes for each message, preserve them across stale sync snapshots, and roll back only the current user’s reaction to the last confirmed value on failure while showing an error banner. Unsupported actions and missing credentials must return errors rather than report success.
 - **Real-Time & Scroll-Aware Read State**:
   - Incoming messages in an open chat are marked read and synced upstream (`markConversationRead`) only when actually visible in the scroll viewport (if the user is scrolled up reading history, unread count is preserved until scrolled to the bottom).
   - Telegram supports real-time bidirectional read state updates from other logged-in devices (`OnInboxRead` / `OnOutboxRead`).

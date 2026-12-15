@@ -213,12 +213,7 @@ public enum TeamsChatServiceClient: Sendable {
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         let arrivalMillis = (json["OriginalArrivalTime"] as? Double)
             ?? (json["arrivalTime"] as? Double)
-        let remoteID: String
-        if let arrivalMillis {
-            remoteID = String(Int64(arrivalMillis))
-        } else {
-            remoteID = (json["id"] as? String) ?? clientID
-        }
+        let remoteID = try sentMessageID(json, arrivalMillis: arrivalMillis)
         let timestamp = arrivalMillis.map { Date(timeIntervalSince1970: $0 / 1000.0) } ?? Date()
 
         return Message(
@@ -238,19 +233,28 @@ public enum TeamsChatServiceClient: Sendable {
         )
     }
 
+    static func sentMessageID(_ json: [String: Any], arrivalMillis: Double?) throws -> String {
+        if let id = json["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return id }
+        if let id = json["id"] as? NSNumber { return id.stringValue }
+        if let arrivalMillis { return String(Int64(arrivalMillis)) }
+        throw ProviderError.protocolError("Teams did not return a message identifier. Refresh the chat before retrying.")
+    }
+
     public static func toggleReaction(
         emoji: String,
         on message: Message,
         in conversation: Conversation,
         credentials: AccountCredentials
     ) async throws {
-        guard let token = skypeToken(from: credentials) else { return }
+        guard let token = skypeToken(from: credentials) else {
+            throw ProviderError.missingCredentials("Microsoft Teams session token is missing.")
+        }
         let base = baseURL(from: credentials)
         let convID = encodePathSegment(normalizeConversationID(conversation.remoteID))
         let msgID = encodePathSegment(message.remoteID)
         guard !convID.isEmpty, !msgID.isEmpty,
               let url = URL(string: "\(base)/users/ME/conversations/\(convID)/messages/\(msgID)/properties?name=emotions") else {
-            return
+            throw ProviderError.protocolError("Invalid Teams message or conversation identifier.")
         }
 
         if emoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

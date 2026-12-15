@@ -106,21 +106,29 @@ public struct TeamsProvider: MessengerProvider {
                 credentials: credentials
             )
         }
-        if let token = credentials.secrets["accessToken"], !token.isEmpty, !account.isDemo {
+        var remoteID = "teams-demo-\(UUID().uuidString)"
+        if !account.isDemo {
+            guard let token = credentials.secrets["accessToken"], !token.isEmpty else {
+                throw ProviderError.missingCredentials("Microsoft Teams session is missing. Reconnect the account in Settings.")
+            }
             var req = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/chats/\(conversation.remoteID)/messages")!)
             req.httpMethod = "POST"
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let payload: [String: Any] = ["body": ["content": body]]
-            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-            _ = try await URLSession.shared.data(for: req)
+            req.httpBody = try JSONSerialization.data(withJSONObject: ["body": ["content": body]])
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+                throw ProviderError.networkFailure("Microsoft Teams rejected the message.")
+            }
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            remoteID = try TeamsChatServiceClient.sentMessageID(json, arrivalMillis: nil)
         }
 
         return Message(
             conversationID: conversation.id,
             accountID: account.id,
             providerID: .teams,
-            remoteID: "teams-\(UUID().uuidString)",
+            remoteID: remoteID,
             senderID: account.accountIdentifier,
             senderName: "You",
             body: body,
@@ -149,7 +157,10 @@ public struct TeamsProvider: MessengerProvider {
         emoji: String,
         credentials: AccountCredentials
     ) async throws {
-        guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
+        guard !account.isDemo else { return }
+        guard TeamsChatServiceClient.hasNativeToken(credentials) else {
+            throw ProviderError.missingCredentials("Microsoft Teams session token is missing. Reconnect the account in Settings.")
+        }
         try await TeamsChatServiceClient.toggleReaction(
             emoji: emoji,
             on: message,

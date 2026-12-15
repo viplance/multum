@@ -110,7 +110,21 @@ public final class AppState {
     public private(set) var conversations: [Conversation] = []
     private var conversationSelectionGeneration = UUID()
     public var selectedConversationID: UUID?
-    public private(set) var messages: [Message] = []
+    private var storedMessages: [Message] = []
+    private var optimisticReactions: [UUID: MessageReaction] = [:]
+    @ObservationIgnored private var reactionTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var reactionOperations: [UUID: UUID] = [:]
+    @ObservationIgnored private var confirmedOwnReactions: [UUID: MessageReaction] = [:]
+    public private(set) var messages: [Message] {
+        get {
+            guard !optimisticReactions.isEmpty else { return storedMessages }
+            return storedMessages.map { message in
+                guard let reaction = optimisticReactions[message.id] else { return message }
+                return message.updatingReactions(message.reactions.filter { !$0.isFromMe } + (reaction.emoji.isEmpty ? [] : [reaction]))
+            }
+        }
+        set { storedMessages = newValue }
+    }
     public private(set) var ftsMatchIDs: Set<UUID>?
 
     public var searchText: String = "" {
@@ -1110,10 +1124,13 @@ public final class AppState {
 
     private func finalizeOutgoingMessage(_ updated: Message, oldRemoteID: String, in conv: Conversation) async {
         guard let store else { return }
-        if oldRemoteID != updated.remoteID {
-            _ = try? await store.deleteMessage(accountID: updated.accountID, remoteID: oldRemoteID)
+        do {
+            try await store.confirmOutgoingMessage(updated, oldRemoteID: oldRemoteID)
+        } catch {
+            lastSyncBanner = "Could not save sent message: \(error.localizedDescription)"
+            return
         }
-        try? await store.upsertMessages([updated])
+        if let index = messages.firstIndex(where: { $0.id == updated.id }) { messages[index] = updated }
         if selectedConversationID == conv.id {
             self.messages = (try? await store.fetchMessages(conversationID: conv.id, limit: 500)) ?? self.messages
         }
@@ -2215,53 +2232,58 @@ public final class AppState {
 
     public func toggleReaction(emoji: String, on message: Message) async {
         guard let store,
-              let conv = selectedConversation ?? conversations.first(where: { $0.id == message.conversationID }),
+              let conv = (selectedConversation?.id == message.conversationID ? selectedConversation : nil)
+                ?? conversations.first(where: { $0.id == message.conversationID }),
               let acc = account(for: message.accountID) else { return }
-
-        let alreadyReacted = message.reactions.contains { $0.isFromMe && $0.emoji == emoji }
-        let effectiveEmoji = alreadyReacted ? "" : emoji
-        let reaction = MessageReaction(
-            emoji: effectiveEmoji,
-            senderID: acc.accountIdentifier.isEmpty ? "me" : acc.accountIdentifier,
-            senderName: "You",
-            isFromMe: true,
-            timestamp: Date()
-        )
-
-        do {
-            _ = try await store.applyReaction(
-                accountID: message.accountID,
-                targetMessageRemoteID: message.remoteID,
-                reaction: reaction
-            )
-            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
-                var updated = messages[idx].reactions.filter { !$0.isFromMe }
-                if !effectiveEmoji.isEmpty {
-                    updated.append(reaction)
+        let current = messages.first(where: { $0.id == message.id }) ?? message
+        let own = current.reactions.first(where: \.isFromMe)
+        let reaction = MessageReaction(emoji: own?.emoji == emoji ? "" : emoji,
+                                       senderID: acc.accountIdentifier.isEmpty ? "me" : acc.accountIdentifier,
+                                       senderName: "You", isFromMe: true, timestamp: Date())
+        let previousTask = reactionTasks[message.id]
+        if previousTask == nil { confirmedOwnReactions[message.id] = own }
+        let operationID = UUID()
+        reactionOperations[message.id] = operationID
+        // This happens before the first suspension, including any SQLite work.
+        optimisticReactions[message.id] = reaction
+        let task = Task { @MainActor in
+            await previousTask?.value
+            let baseline = confirmedOwnReactions[message.id]
+                ?? MessageReaction(emoji: "", senderID: reaction.senderID, senderName: "You", isFromMe: true, timestamp: Date())
+            do {
+                try await store.beginReaction(accountID: message.accountID, remoteID: message.remoteID,
+                                              reaction: reaction, operationID: operationID)
+                // Removal providers need the last confirmed reaction, not a stale menu snapshot.
+                let requestMessage = current.updatingReactions(current.reactions.filter { !$0.isFromMe } + (baseline.emoji.isEmpty ? [] : [baseline]))
+                if !acc.isDemo, acc.providerID == .whatsapp || acc.providerID == .telegram {
+                    try await nativeProtocols.sendReaction(account: acc, conversation: conv, message: requestMessage, emoji: reaction.emoji)
+                } else if !acc.isDemo {
+                    guard let provider = registry.provider(for: acc.providerID) else { throw ProviderError.unsupportedCapability("Reactions are unavailable for this account.") }
+                    try await provider.toggleReaction(account: acc, conversation: conv, message: requestMessage,
+                                                      emoji: reaction.emoji, credentials: keychain.load(for: acc.id))
                 }
-                messages[idx] = messages[idx].updatingReactions(updated)
+                try await store.finishReaction(accountID: message.accountID, remoteID: message.remoteID, operationID: operationID)
+                confirmedOwnReactions[message.id] = reaction.emoji.isEmpty ? nil : reaction
+            } catch {
+                try? await store.finishReaction(accountID: message.accountID, remoteID: message.remoteID,
+                                                operationID: operationID, rollback: baseline)
+                lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Reaction failed: \(error.localizedDescription)"
             }
-
-            if !acc.isDemo, acc.providerID == .whatsapp || acc.providerID == .telegram {
-                try await nativeProtocols.sendReaction(
-                    account: acc,
-                    conversation: conv,
-                    message: message,
-                    emoji: effectiveEmoji
-                )
-            } else if !acc.isDemo, let provider = registry.provider(for: acc.providerID) {
-                let creds = keychain.load(for: acc.id)
-                try await provider.toggleReaction(
-                    account: acc,
-                    conversation: conv,
-                    message: message,
-                    emoji: effectiveEmoji,
-                    credentials: creds
-                )
+            guard reactionOperations[message.id] == operationID else { return }
+            // Persisted state contains either the accepted reaction or the rollback.
+            if selectedConversationID == conv.id,
+               let loaded = try? await store.fetchMessages(conversationID: conv.id, limit: 500),
+               reactionOperations[message.id] == operationID {
+                messages = loaded
             }
-        } catch {
-            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Reaction failed: \(error.localizedDescription)"
+            guard reactionOperations[message.id] == operationID else { return }
+            optimisticReactions.removeValue(forKey: message.id)
+            reactionTasks.removeValue(forKey: message.id)
+            reactionOperations.removeValue(forKey: message.id)
+            confirmedOwnReactions.removeValue(forKey: message.id)
         }
+        reactionTasks[message.id] = task
+        await task.value
     }
 
     public func setConversationArchived(_ conversation: Conversation, archived: Bool) async {

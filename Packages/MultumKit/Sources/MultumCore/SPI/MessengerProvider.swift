@@ -126,7 +126,9 @@ public extension MessengerProvider {
         message: Message,
         emoji: String,
         credentials: AccountCredentials
-    ) async throws {}
+    ) async throws {
+        throw ProviderError.unsupportedCapability("Reactions are not supported by this provider.")
+    }
 
     func sendAttachment(
         account: Account,

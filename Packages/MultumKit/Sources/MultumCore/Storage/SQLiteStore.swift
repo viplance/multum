@@ -37,6 +37,45 @@ public actor SQLiteStore {
     private var db: OpaquePointer? { handleBox.pointer }
     public let path: String
 
+    private struct PendingReaction {
+        let operationID: UUID
+        let reaction: MessageReaction
+        var confirmed: Bool = false
+        var deadline: Date = Date().addingTimeInterval(120)
+    }
+    private var pendingReactions: [String: PendingReaction] = [:]
+
+    private func reactionKey(_ accountID: UUID, _ remoteID: String) -> String { "\(accountID):\(remoteID)" }
+
+    private func reactionsForSnapshot(_ incoming: [MessageReaction], accountID: UUID, remoteID: String, allowConfirmation: Bool = true) -> [MessageReaction] {
+        let key = reactionKey(accountID, remoteID)
+        guard let pending = pendingReactions[key] else { return incoming }
+        let own = incoming.first(where: \.isFromMe)?.emoji ?? ""
+        if pending.confirmed && (pending.deadline < Date() || (allowConfirmation && own == pending.reaction.emoji)) {
+            pendingReactions.removeValue(forKey: key)
+            return incoming
+        }
+        return incoming.filter { !$0.isFromMe } + (pending.reaction.emoji.isEmpty ? [] : [pending.reaction])
+    }
+
+    public func beginReaction(accountID: UUID, remoteID: String, reaction: MessageReaction, operationID: UUID) throws {
+        try applyReaction(accountID: accountID, targetMessageRemoteID: remoteID, reaction: reaction, preservePending: false)
+        pendingReactions[reactionKey(accountID, remoteID)] = PendingReaction(operationID: operationID, reaction: reaction)
+    }
+
+    public func finishReaction(accountID: UUID, remoteID: String, operationID: UUID, rollback: MessageReaction? = nil) throws {
+        let key = reactionKey(accountID, remoteID)
+        guard var pending = pendingReactions[key], pending.operationID == operationID else { return }
+        if let rollback {
+            try applyReaction(accountID: accountID, targetMessageRemoteID: remoteID, reaction: rollback, preservePending: false)
+            pendingReactions.removeValue(forKey: key)
+        } else {
+            pending.confirmed = true
+            pending.deadline = Date().addingTimeInterval(120)
+            pendingReactions[key] = pending
+        }
+    }
+
     public init(path: String = ":memory:") throws {
         self.path = path
         if path != ":memory:" {
@@ -517,6 +556,10 @@ public actor SQLiteStore {
     // MARK: - Messages & FTS5
 
     public func upsertMessages(_ messages: [Message]) throws {
+        try upsertMessages(messages, manageTransaction: true)
+    }
+
+    private func upsertMessages(_ messages: [Message], manageTransaction: Bool) throws {
         guard !messages.isEmpty else { return }
         let msgSQL = """
         INSERT INTO messages (
@@ -546,7 +589,7 @@ public actor SQLiteStore {
         let ftsInsertSQL = "INSERT INTO messages_fts (message_id, conversation_id, sender_name, subject, body) VALUES (?, ?, ?, ?, ?);"
 
         let encoder = JSONEncoder()
-        try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        if manageTransaction { try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;") }
         do {
             let msgStmt = try prepare(msgSQL)
             defer { sqlite3_finalize(msgStmt) }
@@ -594,7 +637,8 @@ public actor SQLiteStore {
 
                 let refsJSON = String(data: (try? encoder.encode(m.referencesHeader)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
                 let attJSON = String(data: (try? encoder.encode(attachments)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
-                let reactJSON = String(data: (try? encoder.encode(m.reactions)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+                let reactions = reactionsForSnapshot(m.reactions, accountID: m.accountID, remoteID: m.remoteID)
+                let reactJSON = String(data: (try? encoder.encode(reactions)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
 
                 sqlite3_bind_text(msgStmt, 1, m.id.uuidString, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(msgStmt, 2, m.conversationID.uuidString, -1, SQLITE_TRANSIENT)
@@ -638,6 +682,36 @@ public actor SQLiteStore {
                 sqlite3_bind_text(ftsInsStmt, 5, m.body, -1, SQLITE_TRANSIENT)
                 _ = sqlite3_step(ftsInsStmt)
             }
+            if manageTransaction { try Self.executeRaw(db: db, sql: "COMMIT;") }
+        } catch {
+            if manageTransaction { try? Self.executeRaw(db: db, sql: "ROLLBACK;") }
+            throw error
+        }
+    }
+
+    /// Keeps the local row identity even when a server echo arrived before send completed.
+    public func confirmOutgoingMessage(_ message: Message, oldRemoteID: String) throws {
+        try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            if oldRemoteID != message.remoteID {
+                let duplicates = try prepare("SELECT id FROM messages WHERE account_id = ? AND remote_id = ? AND id != ?;")
+                defer { sqlite3_finalize(duplicates) }
+                sqlite3_bind_text(duplicates, 1, message.accountID.uuidString, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(duplicates, 2, message.remoteID, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(duplicates, 3, message.id.uuidString, -1, SQLITE_TRANSIENT)
+                var ids: [UUID] = []
+                while sqlite3_step(duplicates) == SQLITE_ROW {
+                    if let id = colText(duplicates, 0).flatMap(UUID.init(uuidString:)) { ids.append(id) }
+                }
+                for id in ids { try deleteMessage(id: id) }
+                let update = try prepare("UPDATE messages SET remote_id = ? WHERE id = ? AND account_id = ?;")
+                defer { sqlite3_finalize(update) }
+                sqlite3_bind_text(update, 1, message.remoteID, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(update, 2, message.id.uuidString, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(update, 3, message.accountID.uuidString, -1, SQLITE_TRANSIENT)
+                guard sqlite3_step(update) == SQLITE_DONE else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+            }
+            try upsertMessages([message], manageTransaction: false)
             try Self.executeRaw(db: db, sql: "COMMIT;")
         } catch {
             try? Self.executeRaw(db: db, sql: "ROLLBACK;")
@@ -671,7 +745,7 @@ public actor SQLiteStore {
 
     /// Applies or removes a reaction on a persisted message and returns its conversationID if found.
     @discardableResult
-    public func applyReaction(accountID: UUID, targetMessageRemoteID: String, reaction: MessageReaction) throws -> UUID? {
+    public func applyReaction(accountID: UUID, targetMessageRemoteID: String, reaction: MessageReaction, preservePending: Bool = true) throws -> UUID? {
         let selectSQL = "SELECT id, conversation_id, reactions_json FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;"
         let selStmt = try prepare(selectSQL)
         defer { sqlite3_finalize(selStmt) }
@@ -694,6 +768,9 @@ public actor SQLiteStore {
             reactions.append(reaction)
         }
 
+        if preservePending {
+            reactions = reactionsForSnapshot(reactions, accountID: accountID, remoteID: targetMessageRemoteID, allowConfirmation: reaction.isFromMe)
+        }
         let updatedJSON = String(data: (try? JSONEncoder().encode(reactions)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
         let updateSQL = "UPDATE messages SET reactions_json = ? WHERE id = ?;"
         let updStmt = try prepare(updateSQL)
@@ -721,7 +798,7 @@ public actor SQLiteStore {
             return nil
         }
 
-        let cleaned = reactions.filter { !$0.emoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let cleaned = reactionsForSnapshot(reactions.filter { !$0.emoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, accountID: accountID, remoteID: targetMessageRemoteID)
         let updatedJSON = String(data: (try? JSONEncoder().encode(cleaned)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
         let updateSQL = "UPDATE messages SET reactions_json = ? WHERE id = ?;"
         let updStmt = try prepare(updateSQL)
