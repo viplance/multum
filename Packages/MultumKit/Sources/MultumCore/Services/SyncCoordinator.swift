@@ -73,9 +73,17 @@ public actor SyncCoordinator {
                 for conv in conversations {
                     try await store.upsertConversation(conv)
                     convCount += 1
-                    let existing = try await store.fetchMessages(conversationID: conv.id)
+                }
+                let persistedRows = try await store.fetchConversations(accountID: account.id)
+                let persistedByRemoteID = Dictionary(
+                    persistedRows.map { ($0.remoteID, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                for conv in conversations.prefix(15) {
+                    let persisted = persistedByRemoteID[conv.remoteID] ?? conv
+                    let existing = try await store.fetchMessages(conversationID: persisted.id)
                     let existingRemoteIDs = Set(existing.map(\.remoteID))
-                    let fetched = try await provider.syncMessages(account: account, conversation: conv, credentials: credentials)
+                    let fetched = try await provider.syncMessages(account: account, conversation: persisted, credentials: credentials)
                     if !fetched.isEmpty {
                         try await store.upsertMessages(fetched)
                     }
@@ -83,7 +91,7 @@ public actor SyncCoordinator {
                         msgCount += 1
                         await notifications.notifyIfAllowed(
                             account: account,
-                            conversation: conv,
+                            conversation: persisted,
                             message: msg,
                             providerName: provider.descriptor.displayName
                         )

@@ -539,7 +539,7 @@ public actor SQLiteStore {
             reply_to_preview = COALESCE(excluded.reply_to_preview, messages.reply_to_preview),
             thread_id = excluded.thread_id,
             attachments_json = excluded.attachments_json,
-            reactions_json = CASE WHEN excluded.reactions_json != '[]' THEN excluded.reactions_json ELSE messages.reactions_json END,
+            reactions_json = CASE WHEN excluded.provider_id = 'teams' OR excluded.reactions_json != '[]' THEN excluded.reactions_json ELSE messages.reactions_json END,
             is_pinned = CASE WHEN excluded.provider_id = 'telegram' THEN excluded.is_pinned ELSE MAX(messages.is_pinned, excluded.is_pinned) END;
         """
         let ftsDeleteSQL = "DELETE FROM messages_fts WHERE message_id = ?;"

@@ -161,6 +161,7 @@ public final class AppState {
     private var pendingNativePersistence: Task<Void, Never>?
     private var reloadDebounceTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private var activeTeamsPollTask: Task<Void, Never>?
     private var bufferedConversationsByAccount: [UUID: [NativeConversationUpdate]] = [:]
     private var bufferedMessagesByAccount: [UUID: [(ProviderID, [NativeMessagePayload])]] = [:]
     private var pendingLatestHistorySyncUntil: [String: Date] = [:]
@@ -214,18 +215,48 @@ public final class AppState {
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
                 syncWebAccounts()
+                startActiveTeamsChatPolling()
             }
 
             await syncCoordinator?.startPeriodicSync { [weak self] summary in
                 Task { @MainActor in
                     guard let self else { return }
-                    if summary.newMessages > 0 {
+                    if summary.newMessages > 0 || summary.updatedConversations > 0 {
                         await self.reloadAll()
                     }
                 }
             }
         } catch {
             lastSyncBanner = "Storage error: \(error.localizedDescription)"
+        }
+    }
+
+    private func startActiveTeamsChatPolling() {
+        activeTeamsPollTask?.cancel()
+        activeTeamsPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, let self else { break }
+                guard let conv = self.selectedConversation,
+                      conv.providerID == .teams,
+                      let acc = self.account(for: conv.accountID),
+                      !acc.isDemo,
+                      let provider = self.registry.provider(for: .teams),
+                      let store = self.store else {
+                    continue
+                }
+                let creds = self.keychain.load(for: acc.id)
+                guard let fetched = try? await provider.syncMessages(account: acc, conversation: conv, credentials: creds),
+                      !fetched.isEmpty else {
+                    continue
+                }
+                try? await store.upsertMessages(fetched)
+                if self.selectedConversationID == conv.id,
+                   let latest = try? await store.fetchMessages(conversationID: conv.id, limit: 500),
+                   latest != self.messages {
+                    self.messages = latest
+                }
+            }
         }
     }
 
