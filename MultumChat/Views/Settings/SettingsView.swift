@@ -112,7 +112,9 @@ struct SettingsView: View {
                     Label("Add Messenger or Email Account", systemImage: "plus.circle.fill")
                         .font(.headline)
                 }
+                .listRowSeparator(.hidden)
             }
+            .listSectionSeparator(.hidden)
 
             Section("Configured Accounts (\(appState.accounts.count))") {
                 if appState.accounts.isEmpty {
@@ -218,17 +220,26 @@ struct SettingsView: View {
                     Text("Preload videos smaller than")
                     Spacer()
                     TextField(
-                        "MB",
-                        value: Binding(
-                            get: { videoPrefetchMaxMB },
-                            set: { videoPrefetchMaxMB = min(max(0, $0), 500) }
-                        ),
-                        format: .number
+                        "",
+                        text: Binding(
+                            get: { String(videoPrefetchMaxMB) },
+                            set: { newValue in
+                                let digits = newValue.filter { $0.isASCII && $0.isNumber }
+                                if digits.isEmpty {
+                                    videoPrefetchMaxMB = 0
+                                } else if let parsed = Int(digits) {
+                                    videoPrefetchMaxMB = min(max(0, parsed), 500)
+                                }
+                            }
+                        )
                     )
+                    .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 56)
                     #if os(macOS)
                     .textFieldStyle(.roundedBorder)
+                    #else
+                    .keyboardType(.numberPad)
                     #endif
                     Text(videoPrefetchMaxMB == 0 ? "Off" : "MB")
                         .foregroundStyle(.secondary)
