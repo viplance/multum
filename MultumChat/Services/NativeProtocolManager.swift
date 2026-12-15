@@ -442,6 +442,48 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func pinMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        pinned: Bool
+    ) async throws {
+        guard !message.remoteID.isEmpty, !message.remoteID.hasPrefix("local-") else { return }
+
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let targetID = message.remoteID
+            let targetSenderID = message.senderID
+            let targetIsFromMe = message.isOutgoing
+            try await Task.detached(priority: .userInitiated) {
+                try session.pinMessage(
+                    chatRemoteID: chatRemoteID,
+                    targetMessageID: targetID,
+                    targetSenderID: targetSenderID,
+                    targetIsFromMe: targetIsFromMe,
+                    pinned: pinned
+                )
+            }.value
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let targetID = message.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.pinMessage(chatRemoteID: chatRemoteID, messageRemoteID: targetID, pinned: pinned)
+            }.value
+
+        default:
+            break
+        }
+    }
+
     public func markConversationRead(
         account: Account,
         conversation: Conversation,

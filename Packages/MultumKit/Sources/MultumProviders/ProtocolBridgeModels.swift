@@ -106,9 +106,10 @@ public struct NativeMessagePayload: Decodable, Sendable {
     public let replyToPreview: String
     public let attachments: [NativeMessageAttachmentPayload]
     public let reactions: [NativeReactionPayload]
+    public let isPinned: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case remoteID, conversationRemoteID, senderID, senderName, body, timestamp, isOutgoing, deliveryStatus, replyToMessageID, replyToSenderName, replyToPreview, attachments, reactions
+        case remoteID, conversationRemoteID, senderID, senderName, body, timestamp, isOutgoing, deliveryStatus, replyToMessageID, replyToSenderName, replyToPreview, attachments, reactions, isPinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -126,6 +127,7 @@ public struct NativeMessagePayload: Decodable, Sendable {
         self.replyToPreview = try c.decodeIfPresent(String.self, forKey: .replyToPreview) ?? ""
         self.attachments = try c.decodeIfPresent([NativeMessageAttachmentPayload].self, forKey: .attachments) ?? []
         self.reactions = try c.decodeIfPresent([NativeReactionPayload].self, forKey: .reactions) ?? []
+        self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
 }
 
@@ -263,7 +265,8 @@ enum NativePayloadDecoder {
                 replyToSenderName: dto.replyToSenderName.isEmpty ? nil : dto.replyToSenderName,
                 replyToPreview: dto.replyToPreview.isEmpty ? nil : dto.replyToPreview,
                 attachments: atts,
-                reactions: reactions
+                reactions: reactions,
+                isPinned: dto.isPinned
             )
         }
     }

@@ -110,6 +110,11 @@ struct ChatDetailView: View {
                 Divider()
             }
 
+            if !isEmailConversation, let pinnedMsg = appState.messages.last(where: \.isPinned) {
+                pinnedMessageBanner(pinnedMsg)
+                Divider()
+            }
+
             if isEmailConversation {
                 EmailThreadView(
                     messages: appState.messages,
@@ -347,6 +352,50 @@ struct ChatDetailView: View {
         .background(.bar)
     }
 
+    private func pinnedMessageBanner(_ pinnedMsg: Message) -> some View {
+        let snippet: String = {
+            let trimmed = pinnedMsg.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return TGSStickerDecoder.humanReadablePreview(trimmed)
+            }
+            if let att = pinnedMsg.attachments.first {
+                return TGSStickerDecoder.attachmentPreviewLabel(filename: att.filename, mimeType: att.mimeType)
+            }
+            return "Pinned message"
+        }()
+
+        return HStack(spacing: 10) {
+            Image(systemName: "pin.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(pinnedMsg.senderName)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                Text(snippet)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button {
+                Task { await appState.togglePinMessage(pinnedMsg) }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .hoverTooltip("Unpin message")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
     private func aiSummaryBanner(_ summary: IntelligenceSummary) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -457,6 +506,9 @@ struct ChatDetailView: View {
                                         pendingForwardPayload = ForwardDragPayload(messageIDs: [msg.id], attachments: [])
                                     }
                                 },
+                                onTogglePin: {
+                                    Task { await appState.togglePinMessage(msg) }
+                                },
                                 onToggleSelectAttachment: { att in
                                     let ref = ForwardAttachmentRef(messageID: msg.id, attachmentID: att.id)
                                     if selectedAttachments.contains(ref) {
@@ -506,7 +558,12 @@ struct ChatDetailView: View {
             }
             .id(conversation.id)
             .onAppear {
-                loadedStreamConversationID = appState.messages.isEmpty ? nil : conversation.id
+                if appState.messages.last?.id != nil {
+                    loadedStreamConversationID = conversation.id
+                    scheduleInitialBottomScroll(proxy: proxy)
+                } else {
+                    loadedStreamConversationID = nil
+                }
             }
             .onChange(of: conversation.id) { _, _ in
                 loadedStreamConversationID = nil
@@ -515,10 +572,24 @@ struct ChatDetailView: View {
                 guard lastID != nil else { return }
                 let isIncrementalUpdate = loadedStreamConversationID == conversation.id && oldID != nil
                 loadedStreamConversationID = conversation.id
-                if isIncrementalUpdate && (appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true) {
-                    scrollToBottom(proxy: proxy, animated: true)
+                if isIncrementalUpdate {
+                    if appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true {
+                        scrollToBottom(proxy: proxy, animated: true)
+                    }
+                } else {
+                    scheduleInitialBottomScroll(proxy: proxy)
                 }
             }
+        }
+    }
+
+    private func scheduleInitialBottomScroll(proxy: ScrollViewProxy) {
+        let targetConversationID = conversation.id
+        scrollToBottom(proxy: proxy, animated: false)
+        Task { @MainActor in
+            await Task.yield()
+            guard conversation.id == targetConversationID, !appState.messages.isEmpty else { return }
+            scrollToBottom(proxy: proxy, animated: false)
         }
     }
 

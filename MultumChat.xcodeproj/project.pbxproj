@@ -29,6 +29,7 @@
 		564F30688B0EF0F34F0500C5 /* HoverTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E852F43A75C271DA6949516 /* HoverTooltip.swift */; };
 		5B8B7ADA3736BCE636D4C5AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 15C608FA180C1DA8A653C7CA /* Assets.xcassets */; };
 		5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776214F3ED963B57AA121159 /* RootSplitView.swift */; };
+		5E2E327BDC839A468DCE559F /* ReactionContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = F266A13D318C6122D2F9FD82 /* ReactionContextMenu.swift */; };
 		5FF2BD1686B21534B6AAB60D /* AttachmentPreviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426E984473B95004B771D27D /* AttachmentPreviewSheet.swift */; };
 		6160C67E8CCEF6D3FADF48BC /* ForwardPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4D8DA553A33818894D5009 /* ForwardPickerSheet.swift */; };
 		6B25B6E8DF0BD39AF6322DF7 /* AddAccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */; };
@@ -61,6 +62,7 @@
 		F3A43B2495F4D839E1E2E46B /* CallOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7651D4C193FA1394920FF392 /* CallOverlayView.swift */; };
 		FD810A8BBBC5C00989B6219B /* VoiceTranscriptionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B5214A064044B1DB6D88E4E /* VoiceTranscriptionService.swift */; };
 		FDEA9EED069F6B6229A1EC8E /* ChatRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */; };
+		FFFC961719EB5ED2ABCAF1BE /* ReactionContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = F266A13D318C6122D2F9FD82 /* ReactionContextMenu.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -91,6 +93,7 @@
 		C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddAccountSheet.swift; sourceTree = "<group>"; };
 		DE4113F543649CA585C831B8 /* MessageBubbleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageBubbleView.swift; sourceTree = "<group>"; };
 		EE9D1FEF0C7D00933F7FE0C5 /* WebSessionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSessionBridge.swift; sourceTree = "<group>"; };
+		F266A13D318C6122D2F9FD82 /* ReactionContextMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReactionContextMenu.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -170,6 +173,7 @@
 				0B802C93D707DC65F2636DD3 /* EmailThreadView.swift */,
 				AA4D8DA553A33818894D5009 /* ForwardPickerSheet.swift */,
 				DE4113F543649CA585C831B8 /* MessageBubbleView.swift */,
+				F266A13D318C6122D2F9FD82 /* ReactionContextMenu.swift */,
 			);
 			path = Detail;
 			sourceTree = "<group>";
@@ -373,6 +377,7 @@
 				DAA7ADD37DAB2931D70D743D /* MultumChatApp.swift in Sources */,
 				8C6FED29E0B5591E83C443DA /* NativeProtocolAuthSheet.swift in Sources */,
 				8D165D643192C9652A8CDCBE /* NativeProtocolManager.swift in Sources */,
+				5E2E327BDC839A468DCE559F /* ReactionContextMenu.swift in Sources */,
 				0852A25C3CC2C26244A0C2C0 /* RootSplitView.swift in Sources */,
 				B92DB8D6EE423558988174AD /* SettingsView.swift in Sources */,
 				0FC8E53EA0723DC74F409FFF /* VoiceMessagePlayer.swift in Sources */,
@@ -402,6 +407,7 @@
 				D2D777434B18C6B7400A491D /* MultumChatApp.swift in Sources */,
 				51AACB86DEBF3F4AE59C0A2B /* NativeProtocolAuthSheet.swift in Sources */,
 				7ADF3FE4E462AE1335C7F125 /* NativeProtocolManager.swift in Sources */,
+				FFFC961719EB5ED2ABCAF1BE /* ReactionContextMenu.swift in Sources */,
 				5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */,
 				0FE58CC374EC2CF01D7DF6AC /* SettingsView.swift in Sources */,
 				1AAA6DD20E4DC8A91A4CFC0D /* VoiceMessagePlayer.swift in Sources */,

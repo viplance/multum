@@ -119,6 +119,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
     public let threadID: String?
     public let attachments: [MessageAttachment]
     public let reactions: [MessageReaction]
+    public let isPinned: Bool
 
     public init(
         id: UUID = UUID(),
@@ -142,7 +143,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         referencesHeader: [String] = [],
         threadID: String? = nil,
         attachments: [MessageAttachment] = [],
-        reactions: [MessageReaction] = []
+        reactions: [MessageReaction] = [],
+        isPinned: Bool = false
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -166,6 +168,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         self.threadID = threadID
         self.attachments = attachments
         self.reactions = reactions
+        self.isPinned = isPinned
     }
 
     /// Returns a copy with updated reactions while keeping all other fields unchanged.
@@ -192,7 +195,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             referencesHeader: referencesHeader,
             threadID: threadID,
             attachments: attachments,
-            reactions: newReactions
+            reactions: newReactions,
+            isPinned: isPinned
         )
     }
 
@@ -220,7 +224,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             referencesHeader: referencesHeader,
             threadID: threadID,
             attachments: newAttachments,
-            reactions: reactions
+            reactions: reactions,
+            isPinned: isPinned
         )
     }
 
@@ -248,7 +253,37 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             referencesHeader: referencesHeader,
             threadID: threadID,
             attachments: attachments,
-            reactions: reactions
+            reactions: reactions,
+            isPinned: isPinned
+        )
+    }
+
+    /// Returns a copy with an updated pinned state while keeping all other fields unchanged.
+    public func updatingPinned(_ newPinned: Bool) -> Message {
+        Message(
+            id: id,
+            conversationID: conversationID,
+            accountID: accountID,
+            providerID: providerID,
+            remoteID: remoteID,
+            senderID: senderID,
+            senderName: senderName,
+            senderAddress: senderAddress,
+            body: body,
+            subject: subject,
+            timestamp: timestamp,
+            isOutgoing: isOutgoing,
+            deliveryStatus: deliveryStatus,
+            replyToMessageID: replyToMessageID,
+            replyToSenderName: replyToSenderName,
+            replyToPreview: replyToPreview,
+            emailMessageID: emailMessageID,
+            inReplyToHeader: inReplyToHeader,
+            referencesHeader: referencesHeader,
+            threadID: threadID,
+            attachments: attachments,
+            reactions: reactions,
+            isPinned: newPinned
         )
     }
 }

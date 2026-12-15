@@ -80,6 +80,13 @@ public protocol MessengerProvider: Sendable {
         messages: [Message],
         credentials: AccountCredentials
     ) async throws
+    func pinMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        pinned: Bool,
+        credentials: AccountCredentials
+    ) async throws
     func disconnect(account: Account) async
 }
 
@@ -95,6 +102,14 @@ public extension MessengerProvider {
         account: Account,
         conversation: Conversation,
         messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {}
+
+    func pinMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        pinned: Bool,
         credentials: AccountCredentials
     ) async throws {}
 

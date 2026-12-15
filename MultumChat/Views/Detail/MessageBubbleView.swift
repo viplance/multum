@@ -27,12 +27,12 @@ struct MessageBubbleView: View {
     var selectedAttachmentIDs: Set<UUID> = []
     var onToggleSelectMessage: (() -> Void)? = nil
     var onForwardMessage: (() -> Void)? = nil
+    var onTogglePin: (() -> Void)? = nil
     var onToggleSelectAttachment: ((MessageAttachment) -> Void)? = nil
     var onForwardAttachment: ((MessageAttachment) -> Void)? = nil
     var dragPayloadString: (() -> String)? = nil
     var attachmentDragPayloadString: ((MessageAttachment) -> String)? = nil
     @State private var reactionUsageVersion = 0
-    @State private var isReactionGridPresented = false
 
     @MainActor
     private static var reactionImageCache: [String: Image] = [:]
@@ -236,7 +236,11 @@ struct MessageBubbleView: View {
                                 onToggleSelect: { onToggleSelectAttachment?(attachment) },
                                 onForward: { onForwardAttachment?(attachment) },
                                 dragPayloadString: attachmentDragPayloadString.map { fn in { fn(attachment) } },
-                                messageContextMenu: { AnyView(messageContextMenuItems) }
+                                reactionContextMenu: { AnyView(reactionContextMenuRow) },
+                                messageContextMenu: { AnyView(messageActionMenuItems(includeForwardAndSelect: false)) },
+                                onReact: onReact,
+                                onReactionUsed: { reactionUsageVersion += 1 },
+                                messageActionSpecs: { messageActionMenuSpecs(includeForwardAndSelect: false) }
                             )
                         }
                     }
@@ -248,6 +252,11 @@ struct MessageBubbleView: View {
                     }
 
                     HStack(spacing: 4) {
+                        if message.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle((message.isOutgoing || isStickerOnlyMessage) ? .white.opacity(0.85) : .orange)
+                        }
                         Text(MessageTimestampFormatter.format(message.timestamp))
                             .font(.caption2)
                             .foregroundStyle((message.isOutgoing || isStickerOnlyMessage) ? .white.opacity(isStickerOnlyMessage ? 0.92 : 0.75) : .secondary)
@@ -279,29 +288,6 @@ struct MessageBubbleView: View {
                         .strokeBorder(isMessageSelected ? Color.accentColor : Color.clear, lineWidth: 2)
                 )
                 .modifier(OptionalDraggableModifier(payloadProvider: dragPayloadString))
-                .popover(isPresented: $isReactionGridPresented) {
-                    let _ = reactionUsageVersion
-                    let allEmojis = ReactionUsageStore.shared.orderedAllReactions()
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.fixed(36), spacing: 6), count: 5),
-                        spacing: 6
-                    ) {
-                        ForEach(allEmojis, id: \.self) { emoji in
-                            Button {
-                                ReactionUsageStore.shared.recordUsage(of: emoji)
-                                reactionUsageVersion += 1
-                                onReact?(emoji)
-                                isReactionGridPresented = false
-                            } label: {
-                                Text(emoji)
-                                    .font(.title2)
-                                    .frame(width: 34, height: 34)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(12)
-                }
 
                 if message.isOutgoing && message.deliveryStatus == .failed {
                     HStack(spacing: 6) {
@@ -364,9 +350,18 @@ struct MessageBubbleView: View {
             if !message.isOutgoing { Spacer(minLength: 48) }
         }
         .contentShape(Rectangle())
-        .contextMenu {
-            messageContextMenuItems
-        }
+        .nativeReactionContextMenu(
+            priority: 0,
+            onReact: onReact,
+            onReactionUsed: { reactionUsageVersion += 1 },
+            macItems: { messageActionMenuSpecs() },
+            fallbackMenu: {
+                AnyView(Group {
+                    reactionContextMenuRow
+                    messageActionMenuItems()
+                })
+            }
+        )
         .onTapGesture {
             if isSelectionMode {
                 onToggleSelectMessage?()
@@ -375,10 +370,15 @@ struct MessageBubbleView: View {
     }
 
     @ViewBuilder
-    private var messageContextMenuItems: some View {
+    private var reactionContextMenuRow: some View {
         if let onReact {
             let _ = reactionUsageVersion
             let topEmojis = ReactionUsageStore.shared.topReactions(limit: 6)
+            let topSet = Set(topEmojis)
+            let moreEmojis = ReactionUsageStore.shared.orderedAllReactions().filter { !topSet.contains($0) }
+            let emojiRows = stride(from: 0, to: moreEmojis.count, by: 5).map {
+                Array(moreEmojis[$0..<min($0 + 5, moreEmojis.count)])
+            }
             ControlGroup {
                 ForEach(topEmojis, id: \.self) { emoji in
                     Button {
@@ -390,16 +390,33 @@ struct MessageBubbleView: View {
                     }
                     .accessibilityLabel(emoji)
                 }
-                Button {
-                    isReactionGridPresented = true
+                Menu {
+                    ForEach(Array(emojiRows.enumerated()), id: \.offset) { _, row in
+                        ControlGroup {
+                            ForEach(row, id: \.self) { emoji in
+                                Button {
+                                    ReactionUsageStore.shared.recordUsage(of: emoji)
+                                    reactionUsageVersion += 1
+                                    onReact(emoji)
+                                } label: {
+                                    Self.reactionEmojiImage(emoji)
+                                }
+                                .accessibilityLabel(emoji)
+                            }
+                        }
+                        .controlGroupStyle(.palette)
+                    }
                 } label: {
                     Image(systemName: "chevron.down")
                 }
-                .accessibilityLabel("More Reactions")
             }
             .controlGroupStyle(.palette)
             Divider()
         }
+    }
+
+    @ViewBuilder
+    private func messageActionMenuItems(includeForwardAndSelect: Bool = true) -> some View {
         let trimmedBody = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedBody.isEmpty {
             Button("Copy Text", systemImage: "doc.on.doc") {
@@ -411,12 +428,12 @@ struct MessageBubbleView: View {
                 #endif
             }
         }
-        if let onForwardMessage {
-            Button("Forward...", systemImage: "arrowshape.turn.up.right") {
+        if includeForwardAndSelect, let onForwardMessage {
+            Button("Forward", systemImage: "arrowshape.turn.up.right") {
                 onForwardMessage()
             }
         }
-        if let onToggleSelectMessage {
+        if includeForwardAndSelect, let onToggleSelectMessage {
             Button(
                 isMessageSelected ? "Deselect" : "Select",
                 systemImage: isMessageSelected ? "checkmark.circle.fill" : "checkmark.circle"
@@ -432,12 +449,71 @@ struct MessageBubbleView: View {
         Button("Reply", systemImage: "arrowshape.turn.up.left") {
             onReply()
         }
+        if let onTogglePin {
+            Button(
+                message.isPinned ? "Unpin Message" : "Pin Message",
+                systemImage: message.isPinned ? "pin.slash" : "pin"
+            ) {
+                onTogglePin()
+            }
+        }
         if let onDelete {
             Divider()
             Button("Delete Message", systemImage: "trash", role: .destructive) {
                 onDelete()
             }
         }
+    }
+
+    private func messageActionMenuSpecs(includeForwardAndSelect: Bool = true) -> [ContextMenuItemSpec] {
+        var items: [ContextMenuItemSpec] = []
+        let trimmedBody = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedBody.isEmpty {
+            items.append(.action(title: "Copy Text", systemImage: "doc.on.doc") {
+                #if os(macOS)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(message.body, forType: .string)
+                #else
+                UIPasteboard.general.string = message.body
+                #endif
+            })
+        }
+        if includeForwardAndSelect, let onForwardMessage {
+            items.append(.action(title: "Forward", systemImage: "arrowshape.turn.up.right") {
+                onForwardMessage()
+            })
+        }
+        if includeForwardAndSelect, let onToggleSelectMessage {
+            items.append(.action(
+                title: isMessageSelected ? "Deselect" : "Select",
+                systemImage: isMessageSelected ? "checkmark.circle.fill" : "checkmark.circle"
+            ) {
+                onToggleSelectMessage()
+            })
+        }
+        if message.isOutgoing && message.deliveryStatus == .failed, let onRetry {
+            items.append(.action(title: "Retry", systemImage: "arrow.clockwise") {
+                onRetry()
+            })
+        }
+        items.append(.action(title: "Reply", systemImage: "arrowshape.turn.up.left") {
+            onReply()
+        })
+        if let onTogglePin {
+            items.append(.action(
+                title: message.isPinned ? "Unpin Message" : "Pin Message",
+                systemImage: message.isPinned ? "pin.slash" : "pin"
+            ) {
+                onTogglePin()
+            })
+        }
+        if let onDelete {
+            items.append(.divider)
+            items.append(.action(title: "Delete Message", systemImage: "trash", isDestructive: true) {
+                onDelete()
+            })
+        }
+        return items
     }
 }
 
@@ -499,7 +575,11 @@ struct AttachmentBubbleCard: View {
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
     var dragPayloadString: (() -> String)? = nil
+    var reactionContextMenu: (() -> AnyView)? = nil
     var messageContextMenu: (() -> AnyView)? = nil
+    var onReact: ((String) -> Void)? = nil
+    var onReactionUsed: (() -> Void)? = nil
+    var messageActionSpecs: (() -> [ContextMenuItemSpec])? = nil
 
     private var localURL: URL? {
         guard let path = attachment.localPath,
@@ -579,7 +659,11 @@ struct AttachmentBubbleCard: View {
                     onSave: onSave,
                     onToggleSelect: onToggleSelect,
                     onForward: onForward,
-                    messageContextMenu: messageContextMenu
+                    reactionContextMenu: reactionContextMenu,
+                    messageContextMenu: messageContextMenu,
+                    onReact: onReact,
+                    onReactionUsed: onReactionUsed,
+                    messageActionSpecs: messageActionSpecs
                 )
             } else if isImage {
                 imageAttachmentView
@@ -597,7 +681,11 @@ struct AttachmentBubbleCard: View {
                     onSave: onSave,
                     onToggleSelect: onToggleSelect,
                     onForward: onForward,
-                    messageContextMenu: messageContextMenu
+                    reactionContextMenu: reactionContextMenu,
+                    messageContextMenu: messageContextMenu,
+                    onReact: onReact,
+                    onReactionUsed: onReactionUsed,
+                    messageActionSpecs: messageActionSpecs
                 )
             } else if isAudio {
                 VoiceMessageAttachmentView(
@@ -611,7 +699,11 @@ struct AttachmentBubbleCard: View {
                     onSave: onSave,
                     onToggleSelect: onToggleSelect,
                     onForward: onForward,
-                    messageContextMenu: messageContextMenu
+                    reactionContextMenu: reactionContextMenu,
+                    messageContextMenu: messageContextMenu,
+                    onReact: onReact,
+                    onReactionUsed: onReactionUsed,
+                    messageActionSpecs: messageActionSpecs
                 )
             } else {
                 documentAttachmentView
@@ -649,9 +741,26 @@ struct AttachmentBubbleCard: View {
             }
             .buttonStyle(.plain)
             .help("View \(attachment.filename)")
-            .contextMenu {
-                attachmentContextMenu(url: localURL, primaryTitle: "View")
-            }
+            .nativeReactionContextMenu(
+                priority: 1,
+                onReact: onReact,
+                onReactionUsed: onReactionUsed,
+                macItems: {
+                    Self.attachmentContextMenuSpecs(
+                        url: localURL,
+                        primaryTitle: "View",
+                        isSelected: isSelected,
+                        onPreview: onPreview,
+                        onSave: onSave,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        messageActionSpecs: messageActionSpecs
+                    )
+                },
+                fallbackMenu: {
+                    AnyView(attachmentContextMenu(url: localURL, primaryTitle: "View"))
+                }
+            )
         } else {
             Button {
                 if hasRemotePayload && !isDownloading {
@@ -707,14 +816,28 @@ struct AttachmentBubbleCard: View {
             }
             .buttonStyle(.plain)
             .disabled(!hasRemotePayload || isDownloading)
-            .contextMenu {
-                Self.selectionContextMenuItems(
-                    isSelected: isSelected,
-                    onToggleSelect: onToggleSelect,
-                    onForward: onForward,
-                    messageContextMenu: messageContextMenu
-                )
-            }
+            .nativeReactionContextMenu(
+                priority: 1,
+                onReact: onReact,
+                onReactionUsed: onReactionUsed,
+                macItems: {
+                    Self.selectionContextMenuSpecs(
+                        isSelected: isSelected,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        messageActionSpecs: messageActionSpecs
+                    )
+                },
+                fallbackMenu: {
+                    AnyView(Self.selectionContextMenuItems(
+                        isSelected: isSelected,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        reactionContextMenu: reactionContextMenu,
+                        messageContextMenu: messageContextMenu
+                    ))
+                }
+            )
         }
     }
 
@@ -827,18 +950,47 @@ struct AttachmentBubbleCard: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isOutgoing ? Color.black.opacity(0.15) : Color.secondary.opacity(0.1))
         )
-        .contextMenu {
-            if let localURL {
-                attachmentContextMenu(url: localURL, primaryTitle: "View")
-            } else {
-                Self.selectionContextMenuItems(
-                    isSelected: isSelected,
-                    onToggleSelect: onToggleSelect,
-                    onForward: onForward,
-                    messageContextMenu: messageContextMenu
-                )
+        .nativeReactionContextMenu(
+            priority: 1,
+            onReact: onReact,
+            onReactionUsed: onReactionUsed,
+            macItems: {
+                if let localURL {
+                    return Self.attachmentContextMenuSpecs(
+                        url: localURL,
+                        primaryTitle: "View",
+                        isSelected: isSelected,
+                        onPreview: onPreview,
+                        onSave: onSave,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        messageActionSpecs: messageActionSpecs
+                    )
+                } else {
+                    return Self.selectionContextMenuSpecs(
+                        isSelected: isSelected,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        messageActionSpecs: messageActionSpecs
+                    )
+                }
+            },
+            fallbackMenu: {
+                AnyView(Group {
+                    if let localURL {
+                        attachmentContextMenu(url: localURL, primaryTitle: "View")
+                    } else {
+                        Self.selectionContextMenuItems(
+                            isSelected: isSelected,
+                            onToggleSelect: onToggleSelect,
+                            onForward: onForward,
+                            reactionContextMenu: reactionContextMenu,
+                            messageContextMenu: messageContextMenu
+                        )
+                    }
+                })
             }
-        }
+        )
     }
 
     @ViewBuilder
@@ -851,6 +1003,7 @@ struct AttachmentBubbleCard: View {
             onSave: onSave,
             onToggleSelect: onToggleSelect,
             onForward: onForward,
+            reactionContextMenu: reactionContextMenu,
             messageContextMenu: messageContextMenu
         )
     }
@@ -860,13 +1013,17 @@ struct AttachmentBubbleCard: View {
         isSelected: Bool,
         onToggleSelect: (() -> Void)?,
         onForward: (() -> Void)?,
+        reactionContextMenu: (() -> AnyView)? = nil,
         messageContextMenu: (() -> AnyView)? = nil
     ) -> some View {
+        if let reactionContextMenu {
+            reactionContextMenu()
+        }
         if let onForward {
             Button {
                 onForward()
             } label: {
-                Label("Forward File...", systemImage: "arrowshape.turn.up.right")
+                Label("Forward", systemImage: "arrowshape.turn.up.right")
             }
         }
         if let onToggleSelect {
@@ -874,7 +1031,7 @@ struct AttachmentBubbleCard: View {
                 onToggleSelect()
             } label: {
                 Label(
-                    isSelected ? "Deselect File" : "Select File",
+                    isSelected ? "Deselect" : "Select",
                     systemImage: isSelected ? "checkmark.circle.fill" : "checkmark.circle"
                 )
             }
@@ -894,8 +1051,13 @@ struct AttachmentBubbleCard: View {
         onSave: @escaping (URL) -> Void,
         onToggleSelect: (() -> Void)? = nil,
         onForward: (() -> Void)? = nil,
+        reactionContextMenu: (() -> AnyView)? = nil,
         messageContextMenu: (() -> AnyView)? = nil
     ) -> some View {
+        if let reactionContextMenu {
+            reactionContextMenu()
+        }
+
         Button {
             onPreview(url)
         } label: {
@@ -920,9 +1082,70 @@ struct AttachmentBubbleCard: View {
                 isSelected: isSelected,
                 onToggleSelect: onToggleSelect,
                 onForward: onForward,
+                reactionContextMenu: nil,
                 messageContextMenu: messageContextMenu
             )
         }
+    }
+
+    static func selectionContextMenuSpecs(
+        isSelected: Bool,
+        onToggleSelect: (() -> Void)?,
+        onForward: (() -> Void)?,
+        messageActionSpecs: (() -> [ContextMenuItemSpec])? = nil
+    ) -> [ContextMenuItemSpec] {
+        var specs: [ContextMenuItemSpec] = []
+        if let onForward {
+            specs.append(.action(title: "Forward", systemImage: "arrowshape.turn.up.right") {
+                onForward()
+            })
+        }
+        if let onToggleSelect {
+            specs.append(.action(
+                title: isSelected ? "Deselect" : "Select",
+                systemImage: isSelected ? "checkmark.circle.fill" : "checkmark.circle"
+            ) {
+                onToggleSelect()
+            })
+        }
+        if let messageActionSpecs {
+            let extra = messageActionSpecs()
+            if !extra.isEmpty {
+                specs.append(.divider)
+                specs.append(contentsOf: extra)
+            }
+        }
+        return specs
+    }
+
+    static func attachmentContextMenuSpecs(
+        url: URL,
+        primaryTitle: String,
+        isSelected: Bool = false,
+        onPreview: @escaping (URL) -> Void,
+        onSave: @escaping (URL) -> Void,
+        onToggleSelect: (() -> Void)? = nil,
+        onForward: (() -> Void)? = nil,
+        messageActionSpecs: (() -> [ContextMenuItemSpec])? = nil
+    ) -> [ContextMenuItemSpec] {
+        var specs: [ContextMenuItemSpec] = [
+            .action(title: primaryTitle, systemImage: "eye") {
+                onPreview(url)
+            },
+            .action(title: "Save", systemImage: "square.and.arrow.down") {
+                onSave(url)
+            }
+        ]
+        if onForward != nil || onToggleSelect != nil || messageActionSpecs != nil {
+            specs.append(.divider)
+            specs.append(contentsOf: selectionContextMenuSpecs(
+                isSelected: isSelected,
+                onToggleSelect: onToggleSelect,
+                onForward: onForward,
+                messageActionSpecs: messageActionSpecs
+            ))
+        }
+        return specs
     }
 
     private var iconName: String {
@@ -985,7 +1208,11 @@ private struct VideoMessageAttachmentView: View {
     let onSave: (URL) -> Void
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
+    var reactionContextMenu: (() -> AnyView)? = nil
     var messageContextMenu: (() -> AnyView)? = nil
+    var onReact: ((String) -> Void)? = nil
+    var onReactionUsed: (() -> Void)? = nil
+    var messageActionSpecs: (() -> [ContextMenuItemSpec])? = nil
 
     @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
     @State private var player: AVPlayer?
@@ -997,31 +1224,66 @@ private struct VideoMessageAttachmentView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let localURL {
                 downloadedPlayerView(url: localURL)
-                    .contextMenu {
-                        AttachmentBubbleCard.contextMenuItems(
-                            url: localURL,
-                            primaryTitle: "Open",
-                            isSelected: isSelected,
-                            onPreview: { previewURL in
-                                player?.pause()
-                                onPreview(previewURL)
-                            },
-                            onSave: onSave,
-                            onToggleSelect: onToggleSelect,
-                            onForward: onForward,
-                            messageContextMenu: messageContextMenu
-                        )
-                    }
+                    .nativeReactionContextMenu(
+                        priority: 1,
+                        onReact: onReact,
+                        onReactionUsed: onReactionUsed,
+                        macItems: {
+                            AttachmentBubbleCard.attachmentContextMenuSpecs(
+                                url: localURL,
+                                primaryTitle: "Open",
+                                isSelected: isSelected,
+                                onPreview: { previewURL in
+                                    player?.pause()
+                                    onPreview(previewURL)
+                                },
+                                onSave: onSave,
+                                onToggleSelect: onToggleSelect,
+                                onForward: onForward,
+                                messageActionSpecs: messageActionSpecs
+                            )
+                        },
+                        fallbackMenu: {
+                            AnyView(AttachmentBubbleCard.contextMenuItems(
+                                url: localURL,
+                                primaryTitle: "Open",
+                                isSelected: isSelected,
+                                onPreview: { previewURL in
+                                    player?.pause()
+                                    onPreview(previewURL)
+                                },
+                                onSave: onSave,
+                                onToggleSelect: onToggleSelect,
+                                onForward: onForward,
+                                reactionContextMenu: reactionContextMenu,
+                                messageContextMenu: messageContextMenu
+                            ))
+                        }
+                    )
             } else {
                 undownloadedCard
-                    .contextMenu {
-                        AttachmentBubbleCard.selectionContextMenuItems(
-                            isSelected: isSelected,
-                            onToggleSelect: onToggleSelect,
-                            onForward: onForward,
-                            messageContextMenu: messageContextMenu
-                        )
-                    }
+                    .nativeReactionContextMenu(
+                        priority: 1,
+                        onReact: onReact,
+                        onReactionUsed: onReactionUsed,
+                        macItems: {
+                            AttachmentBubbleCard.selectionContextMenuSpecs(
+                                isSelected: isSelected,
+                                onToggleSelect: onToggleSelect,
+                                onForward: onForward,
+                                messageActionSpecs: messageActionSpecs
+                            )
+                        },
+                        fallbackMenu: {
+                            AnyView(AttachmentBubbleCard.selectionContextMenuItems(
+                                isSelected: isSelected,
+                                onToggleSelect: onToggleSelect,
+                                onForward: onForward,
+                                reactionContextMenu: reactionContextMenu,
+                                messageContextMenu: messageContextMenu
+                            ))
+                        }
+                    )
             }
         }
         .onAppear {
@@ -1273,7 +1535,11 @@ private struct VoiceMessageAttachmentView: View {
     let onSave: (URL) -> Void
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
+    var reactionContextMenu: (() -> AnyView)? = nil
     var messageContextMenu: (() -> AnyView)? = nil
+    var onReact: ((String) -> Void)? = nil
+    var onReactionUsed: (() -> Void)? = nil
+    var messageActionSpecs: (() -> [ContextMenuItemSpec])? = nil
 
     @ObservedObject private var player = VoiceMessagePlayer.shared
     @ObservedObject private var transcriber = VoiceTranscriptionService.shared
@@ -1498,32 +1764,65 @@ private struct VoiceMessageAttachmentView: View {
                 await transcriber.transcribe(attachmentID: attachment.id, sourceURL: localURL)
             }
         }
-        .contextMenu {
-            if let localURL {
-                #if os(macOS)
-                Button("Save Audio...", systemImage: "square.and.arrow.down") {
-                    onSave(localURL)
+        .nativeReactionContextMenu(
+            priority: 1,
+            onReact: onReact,
+            onReactionUsed: onReactionUsed,
+            macItems: {
+                var specs: [ContextMenuItemSpec] = []
+                if let localURL {
+                    specs.append(.action(title: "Save Audio...", systemImage: "square.and.arrow.down") {
+                        onSave(localURL)
+                    })
+                } else if hasRemotePayload && !isDownloading {
+                    specs.append(.action(title: "Download Voice Message", systemImage: "arrow.down.circle") {
+                        onDownload()
+                    })
                 }
-                #else
-                ShareLink(item: localURL) {
-                    Label("Save Audio", systemImage: "square.and.arrow.up")
+                if onForward != nil || onToggleSelect != nil || messageActionSpecs != nil {
+                    specs.append(.divider)
+                    specs.append(contentsOf: AttachmentBubbleCard.selectionContextMenuSpecs(
+                        isSelected: isSelected,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        messageActionSpecs: messageActionSpecs
+                    ))
                 }
-                #endif
-            } else if hasRemotePayload && !isDownloading {
-                Button("Download Voice Message", systemImage: "arrow.down.circle") {
-                    onDownload()
-                }
+                return specs
+            },
+            fallbackMenu: {
+                AnyView(Group {
+                    if let reactionContextMenu {
+                        reactionContextMenu()
+                    }
+                    if let localURL {
+                        #if os(macOS)
+                        Button("Save Audio...", systemImage: "square.and.arrow.down") {
+                            onSave(localURL)
+                        }
+                        #else
+                        ShareLink(item: localURL) {
+                            Label("Save Audio", systemImage: "square.and.arrow.up")
+                        }
+                        #endif
+                    } else if hasRemotePayload && !isDownloading {
+                        Button("Download Voice Message", systemImage: "arrow.down.circle") {
+                            onDownload()
+                        }
+                    }
+                    if onForward != nil || onToggleSelect != nil || messageContextMenu != nil {
+                        Divider()
+                        AttachmentBubbleCard.selectionContextMenuItems(
+                            isSelected: isSelected,
+                            onToggleSelect: onToggleSelect,
+                            onForward: onForward,
+                            reactionContextMenu: nil,
+                            messageContextMenu: messageContextMenu
+                        )
+                    }
+                })
             }
-            if onForward != nil || onToggleSelect != nil || messageContextMenu != nil {
-                Divider()
-                AttachmentBubbleCard.selectionContextMenuItems(
-                    isSelected: isSelected,
-                    onToggleSelect: onToggleSelect,
-                    onForward: onForward,
-                    messageContextMenu: messageContextMenu
-                )
-            }
-        }
+        )
     }
 
     private var waveformView: some View {

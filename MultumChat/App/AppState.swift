@@ -2223,6 +2223,42 @@ public final class AppState {
         }
     }
 
+    public func togglePinMessage(_ message: Message) async {
+        guard let store,
+              let conv = (selectedConversation?.id == message.conversationID ? selectedConversation : nil)
+                ?? conversations.first(where: { $0.id == message.conversationID }),
+              let acc = account(for: conv.accountID) else { return }
+
+        let newPinned = !message.isPinned
+        do {
+            try await store.setMessagePinned(id: message.id, pinned: newPinned)
+            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
+                messages[idx] = messages[idx].updatingPinned(newPinned)
+            }
+            if !acc.isDemo {
+                if acc.providerID == .whatsapp || acc.providerID == .telegram {
+                    try await nativeProtocols.pinMessage(
+                        account: acc,
+                        conversation: conv,
+                        message: message,
+                        pinned: newPinned
+                    )
+                } else if let provider = registry.provider(for: acc.providerID) {
+                    let creds = keychain.load(for: acc.id)
+                    try await provider.pinMessage(
+                        account: acc,
+                        conversation: conv,
+                        message: message,
+                        pinned: newPinned,
+                        credentials: creds
+                    )
+                }
+            }
+        } catch {
+            lastSyncBanner = "Pin message failed: \(error.localizedDescription)"
+        }
+    }
+
     private func scheduleMediaPrefetch(for conversationID: UUID) {
         prefetchTask?.cancel()
         let recentMessages = Array(messages.suffix(25).reversed())

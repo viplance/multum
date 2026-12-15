@@ -95,7 +95,11 @@ struct AnimatedStickerAttachmentView: View {
     let onSave: (URL) -> Void
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
+    var reactionContextMenu: (() -> AnyView)? = nil
     var messageContextMenu: (() -> AnyView)? = nil
+    var onReact: ((String) -> Void)? = nil
+    var onReactionUsed: (() -> Void)? = nil
+    var messageActionSpecs: (() -> [ContextMenuItemSpec])? = nil
 
     var body: some View {
         if let localURL {
@@ -106,18 +110,36 @@ struct AnimatedStickerAttachmentView: View {
             }
             .buttonStyle(.plain)
             .help("View \(attachment.filename)")
-            .contextMenu {
-                AttachmentBubbleCard.contextMenuItems(
-                    url: localURL,
-                    primaryTitle: "View",
-                    isSelected: isSelected,
-                    onPreview: onPreview,
-                    onSave: onSave,
-                    onToggleSelect: onToggleSelect,
-                    onForward: onForward,
-                    messageContextMenu: messageContextMenu
-                )
-            }
+            .nativeReactionContextMenu(
+                priority: 1,
+                onReact: onReact,
+                onReactionUsed: onReactionUsed,
+                macItems: {
+                    AttachmentBubbleCard.attachmentContextMenuSpecs(
+                        url: localURL,
+                        primaryTitle: "View",
+                        isSelected: isSelected,
+                        onPreview: onPreview,
+                        onSave: onSave,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        messageActionSpecs: messageActionSpecs
+                    )
+                },
+                fallbackMenu: {
+                    AnyView(AttachmentBubbleCard.contextMenuItems(
+                        url: localURL,
+                        primaryTitle: "View",
+                        isSelected: isSelected,
+                        onPreview: onPreview,
+                        onSave: onSave,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        reactionContextMenu: reactionContextMenu,
+                        messageContextMenu: messageContextMenu
+                    ))
+                }
+            )
         } else {
             Button {
                 if hasRemotePayload && !isDownloading {
@@ -174,14 +196,28 @@ struct AnimatedStickerAttachmentView: View {
             }
             .buttonStyle(.plain)
             .disabled(!hasRemotePayload || isDownloading)
-            .contextMenu {
-                AttachmentBubbleCard.selectionContextMenuItems(
-                    isSelected: isSelected,
-                    onToggleSelect: onToggleSelect,
-                    onForward: onForward,
-                    messageContextMenu: messageContextMenu
-                )
-            }
+            .nativeReactionContextMenu(
+                priority: 1,
+                onReact: onReact,
+                onReactionUsed: onReactionUsed,
+                macItems: {
+                    AttachmentBubbleCard.selectionContextMenuSpecs(
+                        isSelected: isSelected,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        messageActionSpecs: messageActionSpecs
+                    )
+                },
+                fallbackMenu: {
+                    AnyView(AttachmentBubbleCard.selectionContextMenuItems(
+                        isSelected: isSelected,
+                        onToggleSelect: onToggleSelect,
+                        onForward: onForward,
+                        reactionContextMenu: reactionContextMenu,
+                        messageContextMenu: messageContextMenu
+                    ))
+                }
+            )
         }
     }
 }

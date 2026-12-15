@@ -84,4 +84,32 @@ struct SQLiteStoreTests {
         let remainingIDs = remaining.map(\.remoteID)
         #expect(remainingIDs == ["m0", "m1", "local-123"])
     }
+
+    @Test("Persists message pinned state via setMessagePinned")
+    func messagePinnedPersistence() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let acc = Account(providerID: .telegram, displayName: "TG", accountIdentifier: "@alex")
+        try await store.upsertAccount(acc)
+
+        let conv = Conversation(accountID: acc.id, providerID: .telegram, remoteID: "c1", title: "Alex")
+        try await store.upsertConversation(conv)
+
+        let msg = Message(conversationID: conv.id, accountID: acc.id, providerID: .telegram, remoteID: "m1", senderID: "1", senderName: "Alex", body: "Pin me")
+        try await store.upsertMessages([msg])
+
+        try await store.setMessagePinned(id: msg.id, pinned: true)
+        var fetched = try await store.fetchMessages(conversationID: conv.id)
+        #expect(fetched.first?.isPinned == true)
+
+        try await store.setMessagePinned(id: msg.id, pinned: false)
+        fetched = try await store.fetchMessages(conversationID: conv.id)
+        #expect(fetched.first?.isPinned == false)
+
+        // Verify Telegram upsert overwrites pinned state with server value (e.g. unpinned on another device)
+        try await store.setMessagePinned(id: msg.id, pinned: true)
+        let serverUnpinned = msg.updatingPinned(false)
+        try await store.upsertMessages([serverUnpinned])
+        fetched = try await store.fetchMessages(conversationID: conv.id)
+        #expect(fetched.first?.isPinned == false)
+    }
 }

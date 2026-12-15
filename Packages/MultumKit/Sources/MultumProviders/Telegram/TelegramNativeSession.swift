@@ -259,6 +259,14 @@ public final class TelegramNativeSession: @unchecked Sendable {
         try client.deleteMessages(chatRemoteID, messageIDsCSV: csv, revoke: revoke)
     }
 
+    public func pinMessage(chatRemoteID: String, messageRemoteID: String, pinned: Bool) throws {
+        let trimmedID = messageRemoteID.hasPrefix("tg-") ? String(messageRemoteID.dropFirst(3)) : messageRemoteID
+        guard let msgInt = Int(trimmedID), msgInt > 0 else {
+            throw ProviderError.networkFailure("Invalid Telegram message ID for pin.")
+        }
+        try client.pinMessage(chatRemoteID, messageID: msgInt, unpin: !pinned)
+    }
+
     public func startCall(chatRemoteID: String, isVideo: Bool) throws -> String {
         var callErr: NSError?
         let callID = client.startCall(chatRemoteID, isVideo: isVideo, error: &callErr)

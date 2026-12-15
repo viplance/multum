@@ -264,6 +264,22 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
         )
     }
 
+    public func pinMessage(
+        chatRemoteID: String,
+        targetMessageID: String,
+        targetSenderID: String,
+        targetIsFromMe: Bool,
+        pinned: Bool
+    ) throws {
+        try client.pinMessage(
+            chatRemoteID,
+            targetMessageID: targetMessageID,
+            targetSenderID: targetSenderID,
+            targetIsFromMe: targetIsFromMe,
+            pinned: pinned
+        )
+    }
+
     public func setArchived(chatRemoteID: String, archived: Bool) throws {
         try client.setArchived(chatRemoteID, archived: archived)
     }

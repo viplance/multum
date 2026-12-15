@@ -132,6 +132,7 @@ type messageDTO struct {
 	ReplyToMessageID     string          `json:"replyToMessageID"`
 	Attachments          []attachmentDTO `json:"attachments"`
 	Reactions            []reactionDTO   `json:"reactions"`
+	IsPinned             bool            `json:"isPinned"`
 }
 
 // TelegramClient wraps a single isolated native MTProto account session via gotd/td.
@@ -880,6 +881,38 @@ func (t *TelegramClient) DeleteMessages(chatRemoteID string, messageIDsCSV strin
 	_, err := t.client.API().MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
 		Revoke: revoke,
 		ID:     ids,
+	})
+	return err
+}
+
+// PinMessage pins or unpins a message in a Telegram chat via MTProto.
+func (t *TelegramClient) PinMessage(chatRemoteID string, messageID int, unpin bool) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	if messageID <= 0 {
+		return errors.New("invalid Telegram message ID for pin")
+	}
+
+	ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	_, err := t.client.API().MessagesUpdatePinnedMessage(ctx, &tg.MessagesUpdatePinnedMessageRequest{
+		Peer:      peer,
+		ID:        messageID,
+		Unpin:     unpin,
+		Silent:    false,
+		PmOneside: false,
 	})
 	return err
 }
@@ -1831,6 +1864,7 @@ func (t *TelegramClient) convertMessage(
 		ReplyToMessageID:     replyToID,
 		Attachments:          attachments,
 		Reactions:            reactions,
+		IsPinned:             msg.Pinned,
 	}, true
 }
 

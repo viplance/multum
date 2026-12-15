@@ -126,6 +126,7 @@ public actor SQLiteStore {
             thread_id TEXT,
             attachments_json TEXT NOT NULL,
             reactions_json TEXT NOT NULL DEFAULT '[]',
+            is_pinned INTEGER NOT NULL DEFAULT 0,
             UNIQUE(account_id, remote_id)
         );
 
@@ -165,6 +166,9 @@ public actor SQLiteStore {
         }
         if !columns.contains("delivery_status") {
             try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'sent';")
+        }
+        if !columns.contains("is_pinned") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;")
         }
 
         var convStmt: OpaquePointer?
@@ -505,8 +509,8 @@ public actor SQLiteStore {
             id, conversation_id, account_id, provider_id, remote_id,
             sender_id, sender_name, sender_address, body, subject,
             timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             body = excluded.body,
             subject = excluded.subject,
@@ -521,7 +525,8 @@ public actor SQLiteStore {
             reply_to_preview = COALESCE(excluded.reply_to_preview, messages.reply_to_preview),
             thread_id = excluded.thread_id,
             attachments_json = excluded.attachments_json,
-            reactions_json = CASE WHEN excluded.reactions_json != '[]' THEN excluded.reactions_json ELSE messages.reactions_json END;
+            reactions_json = CASE WHEN excluded.reactions_json != '[]' THEN excluded.reactions_json ELSE messages.reactions_json END,
+            is_pinned = CASE WHEN excluded.provider_id = 'telegram' THEN excluded.is_pinned ELSE MAX(messages.is_pinned, excluded.is_pinned) END;
         """
         let ftsDeleteSQL = "DELETE FROM messages_fts WHERE message_id = ?;"
         let ftsInsertSQL = "INSERT INTO messages_fts (message_id, conversation_id, sender_name, subject, body) VALUES (?, ?, ?, ?, ?);"
@@ -566,6 +571,7 @@ public actor SQLiteStore {
                 bindOptionalText(msgStmt, 20, m.threadID)
                 sqlite3_bind_text(msgStmt, 21, attJSON, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(msgStmt, 22, reactJSON, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int(msgStmt, 23, m.isPinned ? 1 : 0)
 
                 if sqlite3_step(msgStmt) != SQLITE_DONE {
                     throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -600,6 +606,17 @@ public actor SQLiteStore {
         let attJSON = String(data: (try? JSONEncoder().encode(attachments)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
         sqlite3_bind_text(stmt, 1, attJSON, -1, SQLITE_TRANSIENT)
         sqlite3_bind_text(stmt, 2, messageID.uuidString, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    public func setMessagePinned(id: UUID, pinned: Bool) throws {
+        let sql = "UPDATE messages SET is_pinned = ? WHERE id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, pinned ? 1 : 0)
+        sqlite3_bind_text(stmt, 2, id.uuidString, -1, SQLITE_TRANSIENT)
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
         }
@@ -873,7 +890,7 @@ public actor SQLiteStore {
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
                timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned
         FROM messages
         WHERE conversation_id = ?
         ORDER BY timestamp ASC
@@ -948,6 +965,7 @@ public actor SQLiteStore {
             let attachments = (try? decoder.decode([MessageAttachment].self, from: Data(attJSON.utf8))) ?? []
             let reactJSON = colText(stmt, 21) ?? "[]"
             let reactions = (try? decoder.decode([MessageReaction].self, from: Data(reactJSON.utf8))) ?? []
+            let isPinned = sqlite3_column_int(stmt, 22) != 0
 
             results.append(Message(
                 id: id,
@@ -971,7 +989,8 @@ public actor SQLiteStore {
                 referencesHeader: refs,
                 threadID: colText(stmt, 19),
                 attachments: attachments,
-                reactions: reactions
+                reactions: reactions,
+                isPinned: isPinned
             ))
         }
         return results

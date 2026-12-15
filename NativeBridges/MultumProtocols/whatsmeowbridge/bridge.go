@@ -549,6 +549,42 @@ func (w *WhatsMeowClient) RevokeMessage(chatRemoteID, targetMessageID, targetSen
 	return err
 }
 
+// PinMessage pins or unpins a message in a WhatsApp chat for all participants via PinInChatMessage.
+func (w *WhatsMeowClient) PinMessage(chatRemoteID, targetMessageID, targetSenderID string, targetIsFromMe bool, pinned bool) error {
+	if w.client == nil || w.client.Store.ID == nil {
+		return errors.New("WhatsApp client is not connected")
+	}
+	chatJID, err := types.ParseJID(chatRemoteID)
+	if err != nil {
+		return err
+	}
+	senderJID := types.EmptyJID
+	if !targetIsFromMe && strings.TrimSpace(targetSenderID) != "" {
+		if parsed, parseErr := types.ParseJID(targetSenderID); parseErr == nil {
+			senderJID = parsed
+		}
+	}
+	pinType := waE2E.PinInChatMessage_PIN_FOR_ALL
+	if !pinned {
+		pinType = waE2E.PinInChatMessage_UNPIN_FOR_ALL
+	}
+	key := w.client.BuildMessageKey(chatJID, senderJID, targetMessageID)
+	msg := &waE2E.Message{
+		PinInChatMessage: &waE2E.PinInChatMessage{
+			Key:               key,
+			Type:              pinType.Enum(),
+			SenderTimestampMS: proto.Int64(time.Now().UnixMilli()),
+		},
+		MessageContextInfo: &waE2E.MessageContextInfo{
+			MessageAddOnDurationInSecs: proto.Uint32(2592000),
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, err = w.client.SendMessage(ctx, chatJID, msg)
+	return err
+}
+
 // SetArchived archives or unarchives a WhatsApp chat via App State sync.
 func (w *WhatsMeowClient) SetArchived(chatRemoteID string, archived bool) error {
 	if w.client == nil || w.client.Store.ID == nil {
