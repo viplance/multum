@@ -1,28 +1,50 @@
 import SwiftUI
 import MultumCore
 
+private enum SettingsTab: String, CaseIterable, Identifiable {
+    case accounts = "Accounts"
+    case config = "Config"
+    case system = "System"
+
+    var id: String { rawValue }
+}
+
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     var showsDoneButton: Bool = true
+    @State private var selectedTab: SettingsTab = .accounts
     @State private var showingAddAccount = false
     @State private var editingAccount: Account?
     @State private var webAuthAccount: Account?
     @State private var nativeAuthAccount: Account?
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
+    @AppStorage("multum.videoPrefetchMaxMB") private var videoPrefetchMaxMB = 50
+    @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
 
     var body: some View {
         NavigationStack {
-            TabView {
-                accountsTab
-                    .tabItem {
-                        Label("Accounts", systemImage: "person.crop.circle.badge.plus")
+            VStack(spacing: 0) {
+                Picker("Settings Section", selection: $selectedTab) {
+                    ForEach(SettingsTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
                     }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
 
-                intelligenceAndPerformanceTab
-                    .tabItem {
-                        Label("Apple AI & Performance", systemImage: "cpu")
-                    }
+                Divider()
+
+                switch selectedTab {
+                case .accounts:
+                    accountsTab
+                case .config:
+                    configTab
+                case .system:
+                    intelligenceAndPerformanceTab
+                }
             }
             .navigationTitle("Multum Settings")
             .toolbar {
@@ -189,9 +211,46 @@ struct SettingsView: View {
         .padding(.vertical, 4)
     }
 
+    private var configTab: some View {
+        Form {
+            Section("Video") {
+                HStack {
+                    Text("Preload videos smaller than")
+                    Spacer()
+                    TextField(
+                        "MB",
+                        value: Binding(
+                            get: { videoPrefetchMaxMB },
+                            set: { videoPrefetchMaxMB = min(max(0, $0), 500) }
+                        ),
+                        format: .number
+                    )
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 56)
+                    #if os(macOS)
+                    .textFieldStyle(.roundedBorder)
+                    #endif
+                    Text(videoPrefetchMaxMB == 0 ? "Off" : "MB")
+                        .foregroundStyle(.secondary)
+                    Stepper("", value: $videoPrefetchMaxMB, in: 0...500, step: 5)
+                        .labelsHidden()
+                }
+                Text("Videos smaller than this size download automatically in chat. Set to 0 MB to disable.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Toggle("Auto-play videos", isOn: $autoPlayVideosEnabled)
+                Text("Automatically start playing downloaded videos inline (muted).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
     private var intelligenceAndPerformanceTab: some View {
         Form {
-            Section("Apple Silicon & On-Device AI") {
+            Section("On-Device AI") {
                 LabeledContent("AI Engine", value: appState.engineStatusText)
                 Toggle("Show Smart Reply Chips", isOn: $smartRepliesEnabled)
                 Text("All conversation summaries and quick-reply suggestions run 100% locally on your Apple device.")

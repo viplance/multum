@@ -1912,6 +1912,8 @@ public final class AppState {
         prefetchTask?.cancel()
         let recentMessages = Array(messages.suffix(25).reversed())
         var candidates: [(Message, MessageAttachment)] = []
+        let maxVideoMB = UserDefaults.standard.object(forKey: "multum.videoPrefetchMaxMB") as? Int ?? 50
+        let maxVideoBytes = Int64(max(0, maxVideoMB)) * 1_048_576
         for msg in recentMessages {
             for att in msg.attachments {
                 let hasFile = att.localPath.map { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) } ?? false
@@ -1921,7 +1923,11 @@ public final class AppState {
                 let isCompactPDF = att.mimeType.localizedCaseInsensitiveContains("pdf") && att.byteSize > 0 && att.byteSize <= 5_000_000
                 let isAnimatedSticker = TGSStickerDecoder.isAnimatedSticker(filename: att.filename, mimeType: att.mimeType)
                     && (att.byteSize == 0 || att.byteSize <= 2_000_000)
-                if isImage || isCompactPDF || isAnimatedSticker {
+                let isPrefetchableVideo = maxVideoBytes > 0
+                    && AttachmentBubbleCard.isVideoFile(att)
+                    && att.byteSize > 0
+                    && att.byteSize <= maxVideoBytes
+                if isImage || isCompactPDF || isAnimatedSticker || isPrefetchableVideo {
                     candidates.append((msg, att))
                     if candidates.count >= 8 { break }
                 }

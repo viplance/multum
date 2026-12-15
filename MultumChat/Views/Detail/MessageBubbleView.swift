@@ -742,6 +742,7 @@ private struct VideoMessageAttachmentView: View {
     let onPreview: (URL) -> Void
     let onSave: (URL) -> Void
 
+    @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
     @State private var player: AVPlayer?
     @State private var posterImage: Image?
     @State private var durationSeconds: Double?
@@ -766,10 +767,28 @@ private struct VideoMessageAttachmentView: View {
                 undownloadedCard
             }
         }
+        .onAppear {
+            if autoPlayVideosEnabled, let localURL, player == nil {
+                startPlayback(url: localURL, muted: true)
+            }
+        }
         .onChange(of: localURL) { _, newURL in
-            if shouldAutoPlayAfterDownload, let newURL {
-                shouldAutoPlayAfterDownload = false
-                startPlayback(url: newURL)
+            if let newURL {
+                if shouldAutoPlayAfterDownload {
+                    shouldAutoPlayAfterDownload = false
+                    startPlayback(url: newURL, muted: false)
+                } else if autoPlayVideosEnabled && player == nil {
+                    startPlayback(url: newURL, muted: true)
+                }
+            }
+        }
+        .onChange(of: autoPlayVideosEnabled) { _, enabled in
+            if enabled {
+                if let localURL, player == nil {
+                    startPlayback(url: localURL, muted: true)
+                }
+            } else {
+                player?.pause()
             }
         }
         .onDisappear {
@@ -778,8 +797,9 @@ private struct VideoMessageAttachmentView: View {
         }
     }
 
-    private func startPlayback(url: URL) {
+    private func startPlayback(url: URL, muted: Bool = false) {
         let avPlayer = AVPlayer(url: url)
+        avPlayer.isMuted = muted
         player = avPlayer
         avPlayer.play()
     }
