@@ -166,7 +166,11 @@ struct WebAuthSheet: View {
             let js = """
             (() => {
                 try {
-                    const rows = Array.from(document.querySelectorAll('a[href*="/t/"], [role="grid"] [role="row"]'));
+                    const path = (window.location.pathname || '').toLowerCase();
+                    if (path.includes('/login') || path.includes('/checkpoint') || document.querySelector('input[type="password"]')) {
+                        return 'waiting';
+                    }
+                    const rows = Array.from(document.querySelectorAll('a[href*="/t/"], a[href*="/messages/t/"], [role="grid"] [role="row"]'));
                     return rows.some(r => (r.innerText || r.textContent || '').trim().length > 0) ? 'ready' : 'loading';
                 } catch (e) {
                     return 'loading';
@@ -727,8 +731,24 @@ struct WebAuthSheet: View {
 }
 
 @MainActor
+private final class WebAuthUIDelegate: NSObject, WKUIDelegate {
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if navigationAction.targetFrame == nil {
+            webView.load(navigationAction.request)
+        }
+        return nil
+    }
+}
+
+@MainActor
 private final class WebViewHolder {
     weak var webView: WKWebView?
+    let uiDelegate = WebAuthUIDelegate()
 }
 
 @MainActor
@@ -740,6 +760,7 @@ private func makeConfiguredWebView(url: URL, dataStore: WKWebsiteDataStore, hold
 
     let webView = WKWebView(frame: .zero, configuration: config)
     webView.customUserAgent = desktopSafariUserAgent
+    webView.uiDelegate = holder.uiDelegate
     holder.webView = webView
 
     var request = URLRequest(url: url)

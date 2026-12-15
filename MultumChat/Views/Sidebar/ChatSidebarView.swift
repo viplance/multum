@@ -55,7 +55,7 @@ struct ChatSidebarView: View {
                 .padding(.vertical, 7)
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
                     HStack(spacing: 6) {
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) {
@@ -93,20 +93,26 @@ struct ChatSidebarView: View {
                             appState.showOnlyUnread.toggle()
                         }
                         .hoverTooltip("Unread chats")
-
-                        ForEach(connectedDescriptors) { desc in
-                            FilterChip(
-                                title: desc.shortName,
-                                colorHex: desc.brandColorHex,
-                                isSelected: appState.selectedProviderFilter == desc.id
-                            ) {
-                                appState.selectedProviderFilter = (appState.selectedProviderFilter == desc.id) ? nil : desc.id
-                            }
-                            .hoverTooltip(desc.displayName)
-                        }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.leading, 12)
                     .padding(.vertical, 8)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(connectedDescriptors) { desc in
+                                FilterChip(
+                                    title: desc.shortName,
+                                    colorHex: desc.brandColorHex,
+                                    isSelected: appState.selectedProviderFilter == desc.id
+                                ) {
+                                    appState.selectedProviderFilter = (appState.selectedProviderFilter == desc.id) ? nil : desc.id
+                                }
+                                .hoverTooltip(desc.displayName)
+                            }
+                        }
+                        .padding(.trailing, 12)
+                        .padding(.vertical, 8)
+                    }
                 }
             }
 

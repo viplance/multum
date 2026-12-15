@@ -104,25 +104,29 @@ struct SettingsView: View {
     }
 
     private var accountsTab: some View {
-        List {
-            Section {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
                 Button {
                     showingAddAccount = true
                 } label: {
                     Label("Add Messenger or Email Account", systemImage: "plus.circle.fill")
                         .font(.headline)
                 }
-                .listRowSeparator(.hidden)
+                .buttonStyle(.borderless)
+                Spacer()
             }
-            .listSectionSeparator(.hidden)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
 
-            Section("Configured Accounts (\(appState.accounts.count))") {
-                if appState.accounts.isEmpty {
-                    Text("No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(appState.accounts) { account in
-                        accountRow(account)
+            List {
+                Section("Configured Accounts (\(appState.accounts.count))") {
+                    if appState.accounts.isEmpty {
+                        Text("No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(appState.accounts) { account in
+                            accountRow(account)
+                        }
                     }
                 }
             }

@@ -15,6 +15,9 @@ struct RootSplitView: View {
             Group {
                 if let conversation = appState.selectedConversation {
                     ChatDetailView(conversation: conversation)
+                } else if !appState.hasCompletedInitialLoad {
+                    ProgressView("Loading chats...")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if appState.accounts.isEmpty {
                     ContentUnavailableView {
                         Label("No Accounts Connected", systemImage: "person.crop.circle.badge.plus")

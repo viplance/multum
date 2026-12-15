@@ -128,6 +128,7 @@ public final class AppState {
     public var isLoadingMessages: Bool = false
     public var isLoadingOlderMessages: Bool = false
     public var isLoadingSubchats: Bool = false
+    public private(set) var hasCompletedInitialLoad: Bool = false
     public private(set) var historyEndNoteByConversation: [UUID: String] = [:]
     public private(set) var downloadingAttachmentIDs: Set<UUID> = []
     public private(set) var attachmentErrorByID: [UUID: String] = [:]
@@ -211,6 +212,7 @@ public final class AppState {
             await notificationCoordinator.requestAuthorizationIfAvailable()
             engineStatusText = await intelligenceEngine.engineStatus
             await reloadAll()
+            hasCompletedInitialLoad = true
 
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
@@ -227,6 +229,7 @@ public final class AppState {
                 }
             }
         } catch {
+            hasCompletedInitialLoad = true
             lastSyncBanner = "Storage error: \(error.localizedDescription)"
         }
     }

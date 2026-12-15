@@ -16,7 +16,7 @@ public struct FacebookProvider: MessengerProvider {
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
         unofficialProtocolNote: "Uses an isolated local Messenger web session (no Meta Business app review required for personal accounts).",
-        webLoginURL: URL(string: "https://www.messenger.com/"),
+        webLoginURL: URL(string: "https://www.facebook.com/messages/"),
         accountLabelPlaceholder: "Account Label (e.g. Facebook Personal)",
         identifierFieldLabel: "Facebook Profile or Email (e.g. alex.rivera)",
         identifierRequired: false,
@@ -72,7 +72,7 @@ public struct FacebookProvider: MessengerProvider {
             peerName: conversation.title,
             mediaKind: mediaKind,
             state: .dialing,
-            externalLaunchURL: URL(string: "https://www.messenger.com/")
+            externalLaunchURL: URL(string: "https://www.facebook.com/messages/")
         )
     }
 
