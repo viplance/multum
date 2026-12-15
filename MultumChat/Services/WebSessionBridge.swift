@@ -3,6 +3,7 @@ import OSLog
 import SwiftUI
 import WebKit
 import MultumCore
+import MultumProviders
 #if os(macOS)
 import AppKit
 #else
@@ -149,15 +150,35 @@ public final class WebSessionBridge {
         account: Account,
         conversation: Conversation,
         descriptor: ProviderDescriptor,
-        completion: @escaping @MainActor ([Message]) -> Void
+        completion: @escaping @MainActor (WebMessagesResult) -> Void
     ) {
         guard let loginURL = descriptor.webLoginURL,
               let spec = Self.domSpec(for: descriptor.id) else {
-            completion([])
+            completion(WebMessagesResult(messages: []))
             return
         }
         let webView = ensureWebView(for: account, url: loginURL)
-        syncGenericWebMessages(spec: spec, webView: webView, account: account, conversation: conversation, completion: completion)
+        syncGenericWebMessages(spec: spec, webView: webView, account: account, conversation: conversation) { messages in
+            self.completeMessages(WebMessagesResult(messages: messages), spec: spec, webView: webView, completion: completion)
+        }
+    }
+
+    private func completeMessages(
+        _ result: WebMessagesResult,
+        spec: WebProviderDOMSpec,
+        webView: WKWebView,
+        completion: @escaping @MainActor (WebMessagesResult) -> Void
+    ) {
+        guard let statusJS = spec.messageStatusJS else {
+            completion(result)
+            return
+        }
+        webView.evaluateJavaScript(statusJS) { status, _ in
+            let note = (status as? String).flatMap { $0.isEmpty ? nil : $0 } ?? result.note
+            DispatchQueue.main.async {
+                completion(WebMessagesResult(messages: result.messages, reachedBeginning: note == nil && result.reachedBeginning, note: note))
+            }
+        }
     }
 
     public func loadOlderMessages(
@@ -172,7 +193,9 @@ public final class WebSessionBridge {
             return
         }
         let webView = ensureWebView(for: account, url: loginURL)
-        loadOlderGenericWebMessages(spec: spec, webView: webView, account: account, conversation: conversation, completion: completion)
+        loadOlderGenericWebMessages(spec: spec, webView: webView, account: account, conversation: conversation) { result in
+            self.completeMessages(result, spec: spec, webView: webView, completion: completion)
+        }
     }
 
     public func sendMessage(
@@ -462,6 +485,8 @@ public final class WebSessionBridge {
         let scrollOlderJS: String
         let openChatJS: (_ remoteID: String, _ title: String) -> String
         let sendMessageJS: (_ body: String) -> String
+        var messageLoadTimeout: Double = 5
+        var messageStatusJS: String? = nil
     }
 
     private func syncGenericWebConversations(
@@ -617,7 +642,7 @@ public final class WebSessionBridge {
                     webView: webView,
                     conditionJS: spec.hasMessagesJS,
                     fallbackJS: nil,
-                    timeoutSeconds: 5.0,
+                    timeoutSeconds: spec.messageLoadTimeout,
                     completion: completion
                 )
             }
@@ -1237,13 +1262,8 @@ public final class WebSessionBridge {
             return JSON.stringify(items);
         })();
         """,
-        hasMessagesJS: "Boolean(document.querySelector('[role=\"main\"] [role=\"row\"], [role=\"main\"] [data-scope=\"messages_table\"] [dir=\"auto\"]'))",
-        extractMessagesJS: makeGenericExtractMessagesJS(
-            rowSelector: "[role=\"main\"] [role=\"row\"], [role=\"main\"] [data-testid=\"message-container\"]",
-            senderSelector: "h4, h5, [data-scope=\"messages_table\"] span[dir=\"auto\"]:first-child",
-            bodySelector: "[dir=\"auto\"]",
-            outgoingCheck: "Boolean(node.querySelector('[aria-label*=\"You sent\" i], [class*=\"outgoing\" i]'))"
-        ),
+        hasMessagesJS: FacebookWebScripts.hasMessagesJS,
+        extractMessagesJS: FacebookWebScripts.extractMessagesJS,
         scrollOlderJS: """
         (() => {
             \(jsScrollUpHelper)
@@ -1267,7 +1287,9 @@ public final class WebSessionBridge {
                 return insertTextAndSend(\(escaped), '[role="main"] [contenteditable="true"], [aria-label="Message"][contenteditable="true"]', '[aria-label*="Press Enter to send" i], [aria-label="Send"]');
             })();
             """
-        }
+        },
+        messageLoadTimeout: 20,
+        messageStatusJS: FacebookWebScripts.messageStatusJS
     )
 
     private static let linkedinSpec = WebProviderDOMSpec(

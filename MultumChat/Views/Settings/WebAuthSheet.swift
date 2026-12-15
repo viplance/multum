@@ -86,6 +86,9 @@ struct WebAuthSheet: View {
                 statusText = "Waiting for sign-in..."
             case .loadingSession:
                 statusText = "Loading chats..."
+            case .manualCompletion:
+                statusText = "Restore encrypted messages if prompted, then click Done."
+                return
             case .authenticated:
                 statusText = "Signed in!"
                 try? await Task.sleep(for: .milliseconds(450))
@@ -99,6 +102,7 @@ struct WebAuthSheet: View {
         case waiting
         case loadingSession
         case authenticated
+        case manualCompletion
     }
 
     @MainActor
@@ -177,7 +181,8 @@ struct WebAuthSheet: View {
                 }
             })();
             """
-            return await probeState(js: js, in: webView)
+            let state = await probeState(js: js, in: webView)
+            return state == .authenticated ? .manualCompletion : state
 
         case .linkedin:
             let cookies = await fetchAllCookies()

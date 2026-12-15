@@ -418,15 +418,17 @@ public final class AppState {
                     }
                 } else if shouldUseWebBridge(for: acc, descriptor: desc) {
                     isLoadingMessages = true
-                    webBridge.syncMessages(account: acc, conversation: conv, descriptor: desc) { [weak self] fetched in
+                    webBridge.syncMessages(account: acc, conversation: conv, descriptor: desc) { [weak self] result in
                         guard let self else { return }
+                        let fetched = result.messages
                         if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
                             self.isLoadingMessages = false
+                            if let note = result.note { self.lastSyncBanner = note }
                         }
                         guard !fetched.isEmpty else { return }
                         Task {
                             try? await store.upsertMessages(fetched)
-                            if let minTs = fetched.map(\.timestamp).min(),
+                            if result.note == nil, let minTs = fetched.map(\.timestamp).min(),
                                let maxTs = fetched.map(\.timestamp).max() {
                                 _ = try? await store.reconcileMessagesInRange(
                                     conversationID: conv.id,

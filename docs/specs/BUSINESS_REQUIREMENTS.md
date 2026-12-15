@@ -71,6 +71,7 @@ Multum Chat consolidates personal and work communications across major messaging
 ### FR-7: Multi-Account Management & Editing
 - In **Settings -> Accounts**:
   - Users can add new accounts by choosing any registered messenger from a dynamic list, edit existing accounts (display name, credentials/tokens, re-link session), or delete accounts.
+  - For personal Facebook Messenger accounts, the web sign-in window remains open until the user explicitly selects **Done**, allowing them to restore encrypted history in Facebook's own interface. If history is locked, Multum displays a restore instruction and does not save `Message not restored` placeholders as messages.
   - Users can add **multiple accounts of the same messenger type** (e.g., 2+ WhatsApp accounts, 3+ Email accounts, 2+ Telegram accounts).
   - Each account row has an independent **Notifications Toggle (`Toggle`)** directly in the accounts list; when disabled, `NotificationCoordinator` suppresses system notifications for that account while continuing background sync.
 
