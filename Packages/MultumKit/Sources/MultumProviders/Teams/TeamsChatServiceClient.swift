@@ -1031,8 +1031,8 @@ public enum TeamsChatServiceClient: Sendable {
                     continue
                 }
                 if (200..<300).contains(http.statusCode), !data.isEmpty {
+                    let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
                     if requireImageContent {
-                        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
                         let looksLikeImage = contentType.hasPrefix("image/")
                             || data.starts(with: [0xFF, 0xD8, 0xFF])
                             || data.starts(with: [0x89, 0x50, 0x4E, 0x47])
@@ -1042,6 +1042,9 @@ public enum TeamsChatServiceClient: Sendable {
                             statuses.append("\(tag)=\(http.statusCode)(nonImage:\(contentType))")
                             continue
                         }
+                    } else if contentType.contains("text/html") {
+                        statuses.append("\(tag)=\(http.statusCode)(html-redirect)")
+                        continue
                     }
                     return data
                 }

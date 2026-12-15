@@ -1246,6 +1246,7 @@ public final class WebSessionBridge {
                 const href = anchor?.getAttribute('href') || '';
                 const m = href.match(/\\/t\\/([^/?#]+)/);
                 const id = m ? m[1] : '';
+                if (!id) continue;
                 const lines = elText(row).split('\\n').map(s => s.trim()).filter(Boolean);
                 const title = (elText(row.querySelector('span[dir="auto"]')) || lines[0] || '').trim();
                 if (!title) continue;
@@ -1271,13 +1272,36 @@ public final class WebSessionBridge {
         })();
         """,
         openChatJS: { remoteID, title in
-            makeGenericOpenChatJS(
-                rowSelector: "a[href*=\"/t/\"], [role=\"grid\"] [role=\"row\"]",
-                idExpr: "(row.matches('a[href*=\"/t/\"]') ? row.getAttribute('href') : row.querySelector('a[href*=\"/t/\"]')?.getAttribute('href')) || ''",
-                titleExpr: "elText(row.querySelector('span[dir=\"auto\"]')) || elText(row).split('\\n')[0] || ''",
-                remoteID: remoteID,
-                title: title
-            )
+            let threadID = remoteID.hasPrefix("fb:") ? String(remoteID.dropFirst(3)) : remoteID
+            let escapedID = jsStringLiteral(threadID)
+            let escapedTitle = jsStringLiteral(title)
+            return """
+            (() => {
+                \(jsTextHelper)
+                \(jsFireClickHelper)
+                const targetId = \(escapedID).trim();
+                const normTitle = \(escapedTitle).trim().toLowerCase();
+                const rows = Array.from(document.querySelectorAll('a[href*="/t/"], [role="grid"] [role="row"]'));
+                let matched = null;
+                if (targetId && !targetId.includes(' ')) {
+                    matched = rows.find(row => {
+                        const anchor = row.matches('a[href*="/t/"]') ? row : row.querySelector('a[href*="/t/"]');
+                        const href = anchor?.getAttribute('href') || '';
+                        return href.includes('/t/' + targetId);
+                    });
+                }
+                if (!matched && normTitle) {
+                    matched = rows.find(row => {
+                        const t = (elText(row.querySelector('span[dir="auto"]')) || elText(row).split('\\n')[0] || '').trim().toLowerCase();
+                        return t === normTitle || t.includes(normTitle);
+                    });
+                }
+                if (!matched) return false;
+                const clickTarget = matched.matches('a[href*="/t/"]') ? matched : (matched.querySelector('a[href*="/t/"]') || matched);
+                fireClick(clickTarget);
+                return true;
+            })();
+            """
         },
         sendMessageJS: { body in
             let escaped = jsStringLiteral(body)

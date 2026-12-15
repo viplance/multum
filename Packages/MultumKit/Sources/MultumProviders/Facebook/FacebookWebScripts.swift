@@ -21,7 +21,7 @@ public enum FacebookWebScripts {
     public static let messageStatusJS = """
     (() => {
         \(restoreHelper)
-        const locked = Array.from(document.querySelectorAll('[role="main"] [data-message-id]'))
+        const locked = Array.from(document.querySelectorAll('[role="main"] [data-message-id], [role="main"] [role="row"]'))
             .some(node => isUnrestored(node.innerText || node.textContent || ''));
         return locked ? 'Restore encrypted Messenger messages in Settings → Facebook → globe, then click Done and sync again.' : '';
     })();
