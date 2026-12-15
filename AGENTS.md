@@ -12,7 +12,8 @@ This file is the canonical entry point for any AI coding agent or developer work
    - All account state, conversations, messages, and FTS5 search indexes live locally in SQLite (`SQLiteStore`, WAL mode).
    - Secrets (passwords, cookies, OAuth tokens) live strictly in Apple Keychain (`KeychainStore`) isolated per `Account.id`.
    - Email uses direct local TLS `NWConnection` IMAP4rev1 + SMTP (`MultumProviders/Email`).
-   - Web-protocol messengers (WhatsApp, Telegram Web, Facebook Messenger, LinkedIn, Google Chat personal) use per-account isolated `WKWebsiteDataStore.nonPersistent()` sessions and direct client transport—no Multum backend server.
+   - Facebook Messenger uses the embedded `messengerbridge` (`messagix` + `whatsmeow`) direct client; its WebView is for sign-in only. The encrypted-device database runs in memory and snapshots into per-account Keychain, along with Secure Storage history keys and the optional recovery PIN.
+   - Web-protocol messengers (WhatsApp, Telegram Web, LinkedIn, Google Chat personal) use per-account isolated `WKWebsiteDataStore.nonPersistent()` sessions and direct client transport—no Multum backend server.
 2. **Modular Plugin Architecture (`MultumCore` SPI)**:
    - `ProviderID` is an open `RawRepresentable` struct, **never** a closed `enum`.
    - Adding a new messenger (e.g., **Slack**) requires adding **one folder** under `Packages/MultumKit/Sources/MultumProviders/<Name>/` and registering it in `ProviderBootstrap.swift`. Zero changes to `MultumCore` models, `SQLiteStore`, or SwiftUI views.

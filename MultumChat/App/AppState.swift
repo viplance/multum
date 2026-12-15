@@ -1839,6 +1839,7 @@ public final class AppState {
     }
 
     private func shouldUseWebBridge(for account: Account, descriptor: ProviderDescriptor) -> Bool {
+        if registry.provider(for: account.providerID) is any LocalClientProvider { return false }
         guard descriptor.webLoginURL != nil else { return false }
         let creds = keychain.load(for: account.id)
         if account.providerID == .teams && TeamsChatServiceClient.hasNativeToken(creds) {
@@ -1865,6 +1866,11 @@ public final class AppState {
                     try await store.upsertConversation(conv)
                 }
                 await self.reloadAll()
+                if let selected = self.selectedConversation, selected.accountID == account.id {
+                    let messages = try await provider.syncMessages(account: account, conversation: selected, credentials: credentials)
+                    if !messages.isEmpty { try await store.upsertMessages(messages) }
+                    await self.reloadAll()
+                }
             } catch {
                 self.lastSyncBanner = "\(descriptor.displayName) sync error: \(error.localizedDescription)"
             }
@@ -2156,7 +2162,9 @@ public final class AppState {
 
         do {
             let localPath: String
-            if !acc.isDemo,
+            if !acc.isDemo, let downloader = registry.provider(for: acc.providerID) as? any NativeAttachmentDownloading {
+                localPath = try await downloader.downloadAttachment(account: acc, attachment: attachment, credentials: keychain.load(for: acc.id))
+            } else if !acc.isDemo,
                message.providerID == .teams,
                payload.hasPrefix("https://") {
                 let creds = keychain.load(for: acc.id)

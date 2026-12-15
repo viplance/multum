@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, readdirSync, renameSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { capture, root } from './common.mjs';
@@ -12,20 +12,21 @@ const outDir = join(root, 'Packages/MultumKit/Binaries');
 mkdirSync(outDir, { recursive: true });
 
 const xcframeworkPath = join(outDir, 'MultumProtocols.xcframework');
-if (existsSync(xcframeworkPath)) {
-  rmSync(xcframeworkPath, { recursive: true, force: true });
-}
+const stagingPath = join(outDir, ".staging", "MultumProtocols.xcframework");
+mkdirSync(join(outDir, ".staging"), { recursive: true });
+rmSync(stagingPath, { recursive: true, force: true });
 
-console.log('Building MultumProtocols.xcframework (WhatsApp + Telegram) via gomobile...');
+console.log('Building MultumProtocols.xcframework (WhatsApp + Telegram + Messenger) via gomobile...');
 await new Promise((resolve, reject) => {
   const child = spawn(
     'gomobile',
     [
       'bind',
       '-target=ios,iossimulator,macos',
-      '-o', xcframeworkPath,
+      '-o', stagingPath,
       './whatsmeowbridge',
-      './telegrambridge'
+      './telegrambridge',
+      './messengerbridge'
     ],
     {
       cwd: bridgeDir,
@@ -41,5 +42,7 @@ await new Promise((resolve, reject) => {
   child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`gomobile exited with ${code}`))));
 });
 
+if (existsSync(xcframeworkPath)) rmSync(xcframeworkPath, { recursive: true, force: true });
+renameSync(stagingPath, xcframeworkPath);
 const slices = readdirSync(xcframeworkPath);
 console.log('MultumProtocols.xcframework slices:', slices.join(', '));

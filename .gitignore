@@ -10,3 +10,5 @@ MultumChat.xcodeproj/xcuserdata/
 *.dmg
 *.pkg
 node_modules/
+
+Packages/MultumKit/Binaries/.staging/

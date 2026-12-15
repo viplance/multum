@@ -87,7 +87,7 @@ struct WebAuthSheet: View {
             case .loadingSession:
                 statusText = "Loading chats..."
             case .manualCompletion:
-                statusText = "Restore encrypted messages if prompted, then click Done."
+                statusText = "Signed in. Click Done to connect Messenger."
                 return
             case .authenticated:
                 statusText = "Signed in!"

@@ -9,7 +9,7 @@
   - **Email** (direct local IMAP4rev1 + SMTP over TLS via `Network.framework`, grouped by sender with RFC 5322 reply-thread linking)
   - **Telegram** (native MTProto transport + in-app P2P VoIP calls via `ntgcalls` on macOS `arm64`, `tg://` handoff on iOS)
   - **WhatsApp** (local Multi-Device companion session with per-account isolation, supports multiple accounts)
-  - **Facebook Messenger** (local Lightspeed/Web session + audio/video call bridge)
+  - **Facebook Messenger** (direct local Lightspeed + encrypted Messenger protocol; web sign-in, Keychain-backed device keys and optional history PIN)
   - **LinkedIn** (local Voyager Messaging adapter)
   - **Microsoft Teams** (OAuth2 PKCE / Microsoft Graph & Teams Web + call links)
   - **Zoom** (Zoom Team Chat API + native `zoommtg://` audio/video meeting launch)
@@ -28,6 +28,7 @@
 
 ```bash
 # 1. Fetch macOS Telegram VoIP runtime (`ntgcalls`) & generate icons/Xcode project
+pnpm run build:protocols # Required after native bridge changes (including Messenger)
 pnpm run build:tgcalls
 pnpm run build:icons
 pnpm run generate

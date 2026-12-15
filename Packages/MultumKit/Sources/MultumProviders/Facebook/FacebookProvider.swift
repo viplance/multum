@@ -1,9 +1,8 @@
 import Foundation
 import MultumCore
 
-/// Local Facebook Messenger provider using isolated client-side web session
-/// cookies (`www.messenger.com`) for non-commercial personal accounts.
-public struct FacebookProvider: MessengerProvider {
+/// Direct local Messenger client; the isolated Facebook web session is used only for sign-in.
+public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading {
     public let descriptor = ProviderDescriptor(
         id: .facebook,
         displayName: "Facebook Messenger",
@@ -12,10 +11,11 @@ public struct FacebookProvider: MessengerProvider {
         sfSymbolName: "bubble.left.and.bubble.right.fill",
         authStrategy: .webSession,
         authFields: [
-            AuthFieldDescriptor(key: "username", label: "Facebook Profile / Email", placeholder: "alex.rivera", isSecret: false, isRequired: false, isPrimaryIdentifier: true)
+            AuthFieldDescriptor(key: "username", label: "Facebook Profile / Email", placeholder: "alex.rivera", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
+            AuthFieldDescriptor(key: "messengerPIN", label: "Messenger history PIN", placeholder: "PIN for encrypted message history", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
-        unofficialProtocolNote: "Uses an isolated local Messenger web session (no Meta Business app review required for personal accounts).",
+        unofficialProtocolNote: "Uses the unofficial Messenger client protocol locally. Web sign-in supplies the session; encrypted history keys and the optional recovery PIN stay in Keychain.",
         webLoginURL: URL(string: "https://www.facebook.com/messages/"),
         accountLabelPlaceholder: "Account Label (e.g. Facebook Personal)",
         identifierFieldLabel: "Facebook Profile or Email (e.g. alex.rivera)",
@@ -39,8 +39,12 @@ public struct FacebookProvider: MessengerProvider {
         )
     }
 
-    public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] { [] }
-    public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] { [] }
+    public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
+        try await FacebookNativeService.shared.conversations(account: account, credentials: credentials)
+    }
+    public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
+        try await FacebookNativeService.shared.messages(account: account, conversation: conversation, credentials: credentials)
+    }
 
     public func sendMessage(
         account: Account,
@@ -50,18 +54,14 @@ public struct FacebookProvider: MessengerProvider {
         subject: String?,
         credentials: AccountCredentials
     ) async throws -> Message {
-        Message(
-            conversationID: conversation.id,
-            accountID: account.id,
-            providerID: .facebook,
-            remoteID: "fb-\(UUID().uuidString)",
-            senderID: account.accountIdentifier,
-            senderName: "You",
-            body: body,
-            timestamp: Date(),
-            isOutgoing: true,
-            replyToMessageID: replyTo?.remoteID
-        )
+        try await FacebookNativeService.shared.send(account: account, conversation: conversation, body: body, replyTo: replyTo, credentials: credentials)
+    }
+
+    public func sendAttachment(
+        account: Account, conversation: Conversation, fileURL: URL, caption: String,
+        replyTo: Message?, subject: String?, credentials: AccountCredentials
+    ) async throws -> Message {
+        throw ProviderError.unsupportedCapability("Sending attachments through the native Messenger client is not implemented yet.")
     }
 
     public func initiateCall(account: Account, conversation: Conversation, mediaKind: CallMediaKind, credentials: AccountCredentials) async throws -> CallSession {
@@ -76,5 +76,11 @@ public struct FacebookProvider: MessengerProvider {
         )
     }
 
-    public func disconnect(account: Account) async {}
+    public func downloadAttachment(account: Account, attachment: MessageAttachment, credentials: AccountCredentials) async throws -> String {
+        try await FacebookNativeService.shared.download(account: account, attachment: attachment, credentials: credentials)
+    }
+
+    public func disconnect(account: Account) async {
+        await FacebookNativeService.shared.disconnect(accountID: account.id)
+    }
 }
