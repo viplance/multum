@@ -69,6 +69,11 @@ struct ChatRowView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color.accentColor))
                     }
+                    if conversation.hasSubchats {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
         }

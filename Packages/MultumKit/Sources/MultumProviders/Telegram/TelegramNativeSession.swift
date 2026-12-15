@@ -197,6 +197,10 @@ public final class TelegramNativeSession: @unchecked Sendable {
         try client.syncDialogs(limit)
     }
 
+    public func syncForumTopics(chatRemoteID: String, limit: Int = 100) throws {
+        try client.syncForumTopics(chatRemoteID, limit: limit)
+    }
+
     public func fetchHistory(chatRemoteID: String, offsetMessageID: Int = 0, limit: Int = 50) throws {
         try client.fetchHistory(chatRemoteID, offsetMessageID: offsetMessageID, limit: limit)
     }

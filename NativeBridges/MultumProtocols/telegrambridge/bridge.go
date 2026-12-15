@@ -94,6 +94,20 @@ type conversationDTO struct {
 	IsArchived           *bool  `json:"isArchived,omitempty"`
 	IsPinned             *bool  `json:"isPinned,omitempty"`
 	AvatarURL            string `json:"avatarURL,omitempty"`
+	ParentRemoteID       string `json:"parentRemoteID,omitempty"`
+	HasSubchats          bool   `json:"hasSubchats,omitempty"`
+}
+
+func parseTopicRemoteID(remoteID string) (string, int) {
+	if idx := strings.Index(remoteID, "#topic:"); idx >= 0 {
+		base := remoteID[:idx]
+		topicID, err := strconv.Atoi(strings.TrimSpace(remoteID[idx+len("#topic:"):]))
+		if err == nil && topicID > 0 {
+			return base, topicID
+		}
+		return base, 0
+	}
+	return remoteID, 0
 }
 
 type attachmentDTO struct {
@@ -549,6 +563,84 @@ func (t *TelegramClient) SyncDialogs(limit int) error {
 	return t.syncDialogsInternal(ctx, limit)
 }
 
+// SyncForumTopics fetches forum topics (subchats) for a Telegram supergroup forum and emits them as child conversations.
+func (t *TelegramClient) SyncForumTopics(chatRemoteID string, limit int) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 25*time.Second)
+	defer cancel()
+
+	baseRemoteID, _ := parseTopicRemoteID(chatRemoteID)
+	peer, ok := t.lookupPeer(baseRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(baseRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram forum peer %s", baseRemoteID)
+	}
+
+	res, err := t.client.API().MessagesGetForumTopics(ctx, &tg.MessagesGetForumTopicsRequest{
+		Peer:  peer,
+		Limit: limit,
+	})
+	if err != nil {
+		return err
+	}
+
+	entities := tg.EntitiesFrom(res.Users, res.Chats)
+	t.cacheEntities(entities)
+
+	type topicMsgInfo struct {
+		date    int64
+		preview string
+	}
+	msgByID := make(map[int]topicMsgInfo, len(res.Messages))
+	for _, msgClass := range res.Messages {
+		switch msg := msgClass.(type) {
+		case *tg.Message:
+			msgByID[msg.ID] = topicMsgInfo{
+				date:    int64(msg.GetDate()),
+				preview: previewFromTGMessage(msg),
+			}
+		case *tg.MessageService:
+			previewText, _ := formatServiceMessage(msg)
+			msgByID[msg.ID] = topicMsgInfo{
+				date:    int64(msg.GetDate()),
+				preview: previewText,
+			}
+		}
+	}
+
+	for _, topicClass := range res.Topics {
+		topic, ok := topicClass.(*tg.ForumTopic)
+		if !ok || topic.Hidden {
+			continue
+		}
+		info := msgByID[topic.TopMessage]
+		if info.date == 0 && topic.Date > 0 {
+			info.date = int64(topic.Date)
+		}
+		pinnedFlag := topic.Pinned
+		t.emitConversation(conversationDTO{
+			RemoteID:             fmt.Sprintf("%s#topic:%d", baseRemoteID, topic.ID),
+			Title:                topic.Title,
+			IsGroup:              true,
+			UnreadCount:          topic.UnreadCount,
+			LastMessageTimestamp: info.date,
+			LastMessagePreview:   info.preview,
+			IsPinned:             &pinnedFlag,
+			ParentRemoteID:       baseRemoteID,
+		})
+	}
+	return nil
+}
+
 // FetchHistory loads messages for a conversation starting before offsetMessageID (0 for latest).
 func (t *TelegramClient) FetchHistory(chatRemoteID string, offsetMessageID int, limit int) error {
 	baseCtx := t.currentRunCtx()
@@ -562,20 +654,32 @@ func (t *TelegramClient) FetchHistory(chatRemoteID string, offsetMessageID int, 
 	ctx, cancel := context.WithTimeout(baseCtx, 25*time.Second)
 	defer cancel()
 
-	peer, ok := t.lookupPeer(chatRemoteID)
+	baseRemoteID, topicID := parseTopicRemoteID(chatRemoteID)
+	peer, ok := t.lookupPeer(baseRemoteID)
 	if !ok {
 		_ = t.syncDialogsInternal(ctx, 80)
-		peer, ok = t.lookupPeer(chatRemoteID)
+		peer, ok = t.lookupPeer(baseRemoteID)
 	}
 	if !ok {
-		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+		return fmt.Errorf("unknown Telegram peer %s", baseRemoteID)
 	}
 
-	res, err := t.client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
-		Peer:     peer,
-		OffsetID: offsetMessageID,
-		Limit:    limit,
-	})
+	var res tg.MessagesMessagesClass
+	var err error
+	if topicID > 0 {
+		res, err = t.client.API().MessagesGetReplies(ctx, &tg.MessagesGetRepliesRequest{
+			Peer:     peer,
+			MsgID:    topicID,
+			OffsetID: offsetMessageID,
+			Limit:    limit,
+		})
+	} else {
+		res, err = t.client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+			Peer:     peer,
+			OffsetID: offsetMessageID,
+			Limit:    limit,
+		})
+	}
 	if err != nil {
 		return err
 	}
@@ -619,14 +723,23 @@ func (t *TelegramClient) SendTextMessage(chatRemoteID, body string, replyToMessa
 		return 0, fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
 	}
 
+	_, topicID := parseTopicRemoteID(chatRemoteID)
 	req := &tg.MessagesSendMessageRequest{
 		Peer:     peer,
 		Message:  body,
 		RandomID: randomInt64(),
 	}
 	if replyToMessageID > 0 {
-		req.SetReplyTo(&tg.InputReplyToMessage{
+		replyHeader := &tg.InputReplyToMessage{
 			ReplyToMsgID: replyToMessageID,
+		}
+		if topicID > 0 {
+			replyHeader.SetTopMsgID(topicID)
+		}
+		req.SetReplyTo(replyHeader)
+	} else if topicID > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{
+			ReplyToMsgID: topicID,
 		})
 	}
 
@@ -683,6 +796,7 @@ func (t *TelegramClient) SendMediaMessage(chatRemoteID, filePath, filename, mime
 		}
 	}
 
+	_, mediaTopicID := parseTopicRemoteID(chatRemoteID)
 	req := &tg.MessagesSendMediaRequest{
 		Peer:     peer,
 		Media:    media,
@@ -690,8 +804,16 @@ func (t *TelegramClient) SendMediaMessage(chatRemoteID, filePath, filename, mime
 		RandomID: randomInt64(),
 	}
 	if replyToMessageID > 0 {
-		req.SetReplyTo(&tg.InputReplyToMessage{
+		replyHeader := &tg.InputReplyToMessage{
 			ReplyToMsgID: replyToMessageID,
+		}
+		if mediaTopicID > 0 {
+			replyHeader.SetTopMsgID(mediaTopicID)
+		}
+		req.SetReplyTo(replyHeader)
+	} else if mediaTopicID > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{
+			ReplyToMsgID: mediaTopicID,
 		})
 	}
 
@@ -1535,6 +1657,12 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 			emitted[remoteID] = true
 
 			pinnedFlag := dlg.GetPinned()
+			hasSubchats := false
+			if pc, isChanPeer := dlg.GetPeer().(*tg.PeerChannel); isChanPeer {
+				if ch := entities.Channels[pc.ChannelID]; ch != nil && ch.Forum {
+					hasSubchats = true
+				}
+			}
 			t.emitConversation(conversationDTO{
 				RemoteID:             remoteID,
 				Title:                title,
@@ -1544,6 +1672,7 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 				LastMessagePreview:   preview,
 				IsArchived:           &archivedFlag,
 				IsPinned:             &pinnedFlag,
+				HasSubchats:          hasSubchats,
 			})
 		}
 
@@ -1649,9 +1778,10 @@ func (t *TelegramClient) cacheEntities(entities tg.Entities) {
 }
 
 func (t *TelegramClient) lookupPeer(remoteID string) (tg.InputPeerClass, bool) {
+	baseRemoteID, _ := parseTopicRemoteID(remoteID)
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	p, ok := t.peers[remoteID]
+	p, ok := t.peers[baseRemoteID]
 	return p, ok
 }
 

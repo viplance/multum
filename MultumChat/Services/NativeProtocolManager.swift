@@ -172,6 +172,25 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func syncSubchats(account: Account, parentConversation: Conversation) async {
+        guard account.providerID == .telegram,
+              let session = telegramSessions[account.id],
+              session.isConnected else {
+            return
+        }
+        onSyncStatusChange?(account.id, true, nil)
+        let remoteID = parentConversation.remoteID
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try session.syncForumTopics(chatRemoteID: remoteID, limit: 100)
+            }.value
+            onSyncStatusChange?(account.id, false, nil)
+        } catch {
+            protocolLogger.error("Telegram syncForumTopics failed: \(error.localizedDescription, privacy: .public)")
+            onSyncStatusChange?(account.id, false, error.localizedDescription)
+        }
+    }
+
     public func loadOlderMessages(account: Account, conversation: Conversation, oldestMessage: Message?) -> Bool {
         switch account.providerID {
         case .telegram:

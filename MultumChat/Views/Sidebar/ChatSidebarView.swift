@@ -4,6 +4,7 @@ import MultumCore
 struct ChatSidebarView: View {
     @Environment(AppState.self) private var appState
     @State private var showingArchivedChats = false
+    @State private var activeParentConversation: Conversation? = nil
     @State private var isSearchExpanded = false
     @State private var dropTargetedConversationID: UUID? = nil
     @FocusState private var isSearchFocused: Bool
@@ -134,7 +135,34 @@ struct ChatSidebarView: View {
                 Divider()
             }
 
-            if showingArchivedChats {
+            if let parent = activeParentConversation {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            activeParentConversation = nil
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                            Text(showingArchivedChats ? "Archived" : "Chats")
+                        }
+                        .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .hoverTooltip("Back")
+
+                    Spacer()
+
+                    Text(parent.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.bar)
+                Divider()
+            } else if showingArchivedChats {
                 HStack(spacing: 8) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.15)) {
@@ -168,7 +196,27 @@ struct ChatSidebarView: View {
                     Task { await appState.selectConversation(newID) }
                 }
             )) {
-                if showingArchivedChats {
+                if let parent = activeParentConversation {
+                    let topics = appState.subchats(for: parent)
+                    if topics.isEmpty && appState.isLoadingSubchats {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading topics...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 12)
+                    } else if topics.isEmpty {
+                        Text("No topics")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 12)
+                    } else {
+                        ForEach(topics) { topic in
+                            chatRow(for: topic)
+                        }
+                    }
+                } else if showingArchivedChats {
                     if appState.archivedConversations.isEmpty {
                         Text("No archived chats")
                             .font(.subheadline)
@@ -322,14 +370,31 @@ struct ChatSidebarView: View {
 
     @ViewBuilder
     private func chatRow(for conv: Conversation) -> some View {
-        ChatRowView(
+        let rowContent = ChatRowView(
             conversation: conv,
             descriptor: appState.registry.descriptor(for: conv.providerID),
             accountLabel: appState.hasMultipleAccounts(for: conv.providerID)
                 ? appState.account(for: conv.accountID)?.displayName
                 : nil
         )
-        .tag(conv.id)
+
+        Group {
+            if conv.hasSubchats {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        activeParentConversation = conv
+                    }
+                    Task { await appState.loadSubchats(for: conv) }
+                } label: {
+                    rowContent
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                rowContent
+                    .tag(conv.id)
+            }
+        }
         .contextMenu {
             Button {
                 Task { await appState.setConversationPinned(conv, pinned: !conv.isPinned) }

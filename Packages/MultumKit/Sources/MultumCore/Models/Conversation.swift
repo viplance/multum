@@ -16,6 +16,8 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
     public var isPinned: Bool
     public var isArchived: Bool
     public var avatarURL: String?
+    public var parentRemoteID: String?
+    public var hasSubchats: Bool
 
     public init(
         id: UUID = UUID(),
@@ -32,7 +34,9 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         lastMessagePreview: String = "",
         isPinned: Bool = false,
         isArchived: Bool = false,
-        avatarURL: String? = nil
+        avatarURL: String? = nil,
+        parentRemoteID: String? = nil,
+        hasSubchats: Bool = false
     ) {
         self.id = id
         self.accountID = accountID
@@ -49,6 +53,8 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         self.isPinned = isPinned
         self.isArchived = isArchived
         self.avatarURL = avatarURL
+        self.parentRemoteID = parentRemoteID
+        self.hasSubchats = hasSubchats
     }
 }
 

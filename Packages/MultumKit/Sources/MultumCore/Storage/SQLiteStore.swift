@@ -97,6 +97,8 @@ public actor SQLiteStore {
             is_pinned INTEGER NOT NULL DEFAULT 0,
             is_archived INTEGER NOT NULL DEFAULT 0,
             avatar_url TEXT,
+            parent_remote_id TEXT,
+            has_subchats INTEGER NOT NULL DEFAULT 0,
             UNIQUE(account_id, remote_id)
         );
 
@@ -185,6 +187,12 @@ public actor SQLiteStore {
             }
             if !convCols.contains("avatar_url") {
                 try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN avatar_url TEXT;")
+            }
+            if !convCols.contains("parent_remote_id") {
+                try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN parent_remote_id TEXT;")
+            }
+            if !convCols.contains("has_subchats") {
+                try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN has_subchats INTEGER NOT NULL DEFAULT 0;")
             }
         }
     }
@@ -314,8 +322,8 @@ public actor SQLiteStore {
 
     public func upsertConversation(_ conv: Conversation) throws {
         let sql = """
-        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             title = CASE WHEN excluded.title != '' AND excluded.title != excluded.remote_id THEN excluded.title ELSE conversations.title END,
             subtitle = COALESCE(excluded.subtitle, conversations.subtitle),
@@ -337,7 +345,9 @@ public actor SQLiteStore {
             avatar_url = CASE
                 WHEN excluded.avatar_url IS NOT NULL AND excluded.avatar_url != '' THEN excluded.avatar_url
                 ELSE conversations.avatar_url
-            END;
+            END,
+            parent_remote_id = COALESCE(excluded.parent_remote_id, conversations.parent_remote_id),
+            has_subchats = MAX(conversations.has_subchats, excluded.has_subchats);
         """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
@@ -360,6 +370,8 @@ public actor SQLiteStore {
         sqlite3_bind_int(stmt, 13, conv.isPinned ? 1 : 0)
         sqlite3_bind_int(stmt, 14, conv.isArchived ? 1 : 0)
         bindOptionalText(stmt, 15, conv.avatarURL)
+        bindOptionalText(stmt, 16, conv.parentRemoteID)
+        sqlite3_bind_int(stmt, 17, conv.hasSubchats ? 1 : 0)
 
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -382,7 +394,7 @@ public actor SQLiteStore {
         if providerID != nil { clauses.append("provider_id = ?") }
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let sql = """
-        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url
+        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats
         FROM conversations \(whereSQL)
         ORDER BY is_pinned DESC, last_message_at DESC;
         """
@@ -427,7 +439,9 @@ public actor SQLiteStore {
                 lastMessagePreview: colText(stmt, 11) ?? "",
                 isPinned: sqlite3_column_int(stmt, 12) != 0,
                 isArchived: sqlite3_column_int(stmt, 13) != 0,
-                avatarURL: colText(stmt, 14)
+                avatarURL: colText(stmt, 14),
+                parentRemoteID: colText(stmt, 15),
+                hasSubchats: sqlite3_column_int(stmt, 16) != 0
             ))
         }
         return results

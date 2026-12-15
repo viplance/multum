@@ -127,6 +127,7 @@ public final class AppState {
     public var isSummarizing: Bool = false
     public var isLoadingMessages: Bool = false
     public var isLoadingOlderMessages: Bool = false
+    public var isLoadingSubchats: Bool = false
     public private(set) var historyEndNoteByConversation: [UUID: String] = [:]
     public private(set) var downloadingAttachmentIDs: Set<UUID> = []
     public private(set) var attachmentErrorByID: [UUID: String] = [:]
@@ -268,11 +269,26 @@ public final class AppState {
     }
 
     public var activeConversations: [Conversation] {
-        filteredConversations.filter { !$0.isArchived }
+        filteredConversations.filter { $0.parentRemoteID == nil && !$0.isArchived }
     }
 
     public var archivedConversations: [Conversation] {
-        filteredConversations.filter(\.isArchived)
+        filteredConversations.filter { $0.parentRemoteID == nil && $0.isArchived }
+    }
+
+    public func subchats(for parent: Conversation) -> [Conversation] {
+        filteredConversations.filter {
+            $0.accountID == parent.accountID && $0.parentRemoteID == parent.remoteID
+        }
+    }
+
+    public func loadSubchats(for parent: Conversation) async {
+        guard let acc = account(for: parent.accountID), !acc.isDemo else { return }
+        isLoadingSubchats = true
+        await nativeProtocols.syncSubchats(account: acc, parentConversation: parent)
+        await pendingNativePersistence?.value
+        await reloadAll()
+        isLoadingSubchats = false
     }
 
     public var archivedUnreadCount: Int {
@@ -1335,7 +1351,9 @@ public final class AppState {
             lastMessagePreview: TGSStickerDecoder.humanReadablePreview(update.lastMessagePreview),
             isPinned: update.isPinned ?? false,
             isArchived: update.isArchived ?? false,
-            avatarURL: update.avatarURL
+            avatarURL: update.avatarURL,
+            parentRemoteID: update.parentRemoteID,
+            hasSubchats: update.hasSubchats
         )
         try? await store.upsertConversation(conv)
         if isVisibleOpenChat {

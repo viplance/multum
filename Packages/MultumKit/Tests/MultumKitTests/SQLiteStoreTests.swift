@@ -112,4 +112,51 @@ struct SQLiteStoreTests {
         fetched = try await store.fetchMessages(conversationID: conv.id)
         #expect(fetched.first?.isPinned == false)
     }
+
+    @Test("Persists parentRemoteID and hasSubchats across upserts")
+    func nestedSubchatsPersistence() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let acc = Account(providerID: .telegram, displayName: "TG", accountIdentifier: "@dzmitry")
+        try await store.upsertAccount(acc)
+
+        let forumInitial = Conversation(
+            accountID: acc.id,
+            providerID: .telegram,
+            remoteID: "tg-peer:-1001673115145",
+            title: "Барахолка Фетхие",
+            isGroup: true,
+            isArchived: true,
+            hasSubchats: false
+        )
+        try await store.upsertConversation(forumInitial)
+
+        let forumUpdated = Conversation(
+            accountID: acc.id,
+            providerID: .telegram,
+            remoteID: "tg-peer:-1001673115145",
+            title: "Барахолка Фетхие",
+            isGroup: true,
+            isArchived: true,
+            hasSubchats: true
+        )
+        try await store.upsertConversation(forumUpdated)
+
+        let topic = Conversation(
+            accountID: acc.id,
+            providerID: .telegram,
+            remoteID: "tg-peer:-1001673115145#topic:42",
+            title: "Электроника",
+            isGroup: true,
+            parentRemoteID: "tg-peer:-1001673115145"
+        )
+        try await store.upsertConversation(topic)
+
+        let all = try await store.fetchConversations(accountID: acc.id)
+        let fetchedForum = all.first { $0.remoteID == "tg-peer:-1001673115145" }
+        let fetchedTopic = all.first { $0.remoteID == "tg-peer:-1001673115145#topic:42" }
+        #expect(fetchedForum?.hasSubchats == true)
+        #expect(fetchedForum?.parentRemoteID == nil)
+        #expect(fetchedTopic?.parentRemoteID == "tg-peer:-1001673115145")
+        #expect(fetchedTopic?.hasSubchats == false)
+    }
 }
