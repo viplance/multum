@@ -25,6 +25,8 @@ struct WebAuthSheet: View {
     @State private var webViewHolder = WebViewHolder()
     @State private var statusText: String = "Waiting for sign-in..."
     @State private var canCompleteLinkedIn = false
+    @State private var isValidatingSignIn = false
+    @State private var signInError: String?
     @State private var didComplete = false
     @State private var recoverySession: (any WebAccountRecoverySession)?
 
@@ -92,7 +94,7 @@ struct WebAuthSheet: View {
                         Button("Done") {
                             Task { await captureAndClose() }
                         }
-                        .disabled((recoverySession.map { !$0.isComplete || $0.isWorking } ?? false) || (descriptor.id == .linkedin && !canCompleteLinkedIn))
+                        .disabled((recoverySession.map { !$0.isComplete || $0.isWorking } ?? false) || (descriptor.id == .linkedin && !canCompleteLinkedIn) || isValidatingSignIn)
                     }
                 }
         }
@@ -111,6 +113,7 @@ struct WebAuthSheet: View {
             guard !Task.isCancelled && !didComplete else { break }
 
             let state = await checkSignInState()
+            guard !isValidatingSignIn, signInError == nil else { continue }
             switch state {
             case .waiting:
                 statusText = "Waiting for sign-in..."
@@ -307,7 +310,10 @@ struct WebAuthSheet: View {
 
     @MainActor
     private func captureAndClose() async {
-        guard !didComplete else { return }
+        guard !didComplete, !isValidatingSignIn else { return }
+        isValidatingSignIn = true
+        defer { isValidatingSignIn = false }
+        signInError = nil
         if let recoverySession, !recoverySession.isComplete { return }
         if descriptor.id == .linkedin {
             guard await checkSignInState() == .manualCompletion, !didComplete else {
@@ -315,17 +321,30 @@ struct WebAuthSheet: View {
                 return
             }
         }
-        didComplete = true
-
         let cookies = await fetchAllCookies()
         var map: [String: String] = ["_session_verified": "1"]
-        for cookie in cookies {
-            if descriptor.id == .linkedin {
-                let host = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-                guard host == "linkedin.com" || host.hasSuffix(".linkedin.com") else { continue }
+        if descriptor.id == .linkedin {
+            map.merge(LinkedInWebSignIn.sessionCookies(cookies)) { _, new in new }
+            if let webView = webViewHolder.webView, let agent = await evalString("navigator.userAgent", in: webView) {
+                map["_linkedin_user_agent"] = agent
             }
-            map[cookie.name] = cookie.value
+            statusText = "Checking LinkedIn API access…"
+            do {
+                map = try await LinkedInNativeService.shared.validateSignIn(account: account, cookies: map)
+                guard await checkSignInState() == .manualCompletion else {
+                    statusText = "Finish LinkedIn sign-in, then click Done."
+                    return
+                }
+            } catch {
+                signInError = error.localizedDescription
+                statusText = "Could not connect LinkedIn: \(error.localizedDescription)"
+                return
+            }
+        } else {
+            for cookie in cookies { map[cookie.name] = cookie.value }
         }
+        guard !didComplete else { return }
+        didComplete = true
 
         if descriptor.id == .teams, let webView = webViewHolder.webView {
             let tokens = await extractTeamsSessionTokens(in: webView)

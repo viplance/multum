@@ -2,13 +2,25 @@ import Foundation
 
 /// Completion checks for LinkedIn's interactive sign-in, including external identity providers.
 public enum LinkedInWebSignIn {
-    public static func hasSessionCookies(_ cookies: [HTTPCookie]) -> Bool {
-        let valid = cookies.filter {
-            let host = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-            return (host == "linkedin.com" || host.hasSuffix(".linkedin.com"))
-                && !$0.value.isEmpty && ($0.expiresDate.map { $0 > Date() } ?? true)
+    public static func sessionCookies(_ cookies: [HTTPCookie]) -> [String: String] {
+        // Cookie names can occur on several domains/paths. Match the API host, not the login page.
+        let host = "www.linkedin.com"
+        let path = "/voyager/api/"
+        let candidates = cookies.filter {
+            let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            let domainMatches = $0.domain.hasPrefix(".") ? host == domain || host.hasSuffix("." + domain) : host == domain
+            let pathMatches = $0.path == "/" || path == $0.path || path.hasPrefix($0.path.hasSuffix("/") ? $0.path : $0.path + "/")
+            return domainMatches && pathMatches && !$0.value.isEmpty && ($0.expiresDate.map { $0 > Date() } ?? true)
+        }.sorted {
+            if $0.path.count != $1.path.count { return $0.path.count < $1.path.count }
+            return $0.domain.count < $1.domain.count
         }
-        return ["li_at", "JSESSIONID"].allSatisfy { name in valid.contains { $0.name == name } }
+        return candidates.reduce(into: [:]) { $0[$1.name] = $1.value }
+    }
+
+    public static func hasSessionCookies(_ cookies: [HTTPCookie]) -> Bool {
+        let selected = sessionCookies(cookies)
+        return ["li_at", "JSESSIONID"].allSatisfy { selected[$0]?.isEmpty == false }
     }
 
     public static let probeScript = #"""

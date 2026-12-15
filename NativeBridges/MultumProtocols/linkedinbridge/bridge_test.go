@@ -131,3 +131,33 @@ func TestHistoryPaginatesDeduplicatesAndPreservesMillisecondOrdering(t *testing.
 		t.Fatal("repeated page silently truncated history")
 	}
 }
+
+func TestUnauthorizedSessionCannotValidate(t *testing.T) {
+	s := session()
+	s.self = li.URN{}
+	s.client = &rejectingProfileAPI{}
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatal("unauthorized profile was accepted")
+	}
+	if !s.self.IsEmpty() {
+		t.Fatal("failed validation marked the session authenticated")
+	}
+}
+
+type rejectingProfileAPI struct{ *li.Client }
+
+func (*rejectingProfileAPI) GetCurrentUserProfile(context.Context) (*li.UserProfile, error) {
+	return nil, &li.ResponseError{StatusCode: 401}
+}
+func TestBrowserSessionMetadataAndCookies(t *testing.T) {
+	s, err := NewClient("account", `{"li_at":"session","JSESSIONID":"\"ajax:123\"","_linkedin_user_agent":"Browser used for sign-in"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.userAgent != "Browser used for sign-in" || s.jar.GetCookie("JSESSIONID") != "ajax:123" {
+		t.Fatal("browser identity or CSRF cookie changed")
+	}
+	if s.jar.GetCookie("_linkedin_user_agent") != "" {
+		t.Fatal("browser metadata was sent as a cookie")
+	}
+}

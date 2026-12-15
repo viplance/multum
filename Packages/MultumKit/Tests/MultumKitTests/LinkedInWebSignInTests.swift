@@ -46,6 +46,21 @@ struct LinkedInWebSignInTests {
         #expect(try await probe(url: "https://www.linkedin.com/feed/", html: "<nav>Feed</nav>") == "loading")
     }
 
+    @Test("API cookie selection excludes login paths and chooses the most specific matching domain")
+    func selectsAPICookies() throws {
+        func cookie(_ name: String, value: String, domain: String, path: String) throws -> HTTPCookie {
+            try #require(HTTPCookie(properties: [.name: name, .value: value, .domain: domain, .path: path]))
+        }
+        let root = try cookie("JSESSIONID", value: "root", domain: ".linkedin.com", path: "/")
+        let api = try cookie("JSESSIONID", value: "api", domain: "www.linkedin.com", path: "/")
+        let login = try cookie("JSESSIONID", value: "login", domain: "www.linkedin.com", path: "/checkpoint")
+        let foreign = try cookie("li_at", value: "foreign", domain: "accounts.linkedin.com", path: "/")
+        let selected = LinkedInWebSignIn.sessionCookies([api, login, root, foreign])
+        #expect(selected["JSESSIONID"] == "api")
+        #expect(selected["li_at"] == nil)
+        #expect(!LinkedInWebSignIn.hasSessionCookies([api, foreign]))
+    }
+
     @Test("Only unexpired LinkedIn authentication cookies qualify; guest and Google cookies do not")
     func validatesCookieScope() throws {
         func cookie(_ name: String, domain: String = ".linkedin.com", expires: Date? = nil) throws -> HTTPCookie {

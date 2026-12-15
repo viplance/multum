@@ -78,6 +78,7 @@ type Session struct {
 	client        clientAPI
 	jar           *li.StringCookieJar
 	accountID     string
+	userAgent     string
 	self          li.URN
 	conversations map[string]li.Conversation
 	messages      map[string]li.Message
@@ -109,8 +110,24 @@ func NewClient(accountID, cookiesJSON string) (*Session, error) {
 	}
 	jar.SetCookies(li.CookieBaseURL, list)
 	s := &Session{jar: jar, accountID: accountID, conversations: map[string]li.Conversation{}, messages: map[string]li.Message{}, media: map[string]string{}}
-	s.client = li.NewClient(s.context(), li.URN{}, jar, "", "", "", li.Handlers{})
+	s.userAgent = cookies["_linkedin_user_agent"]
+	if s.userAgent == "" {
+		s.userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+	}
+	s.client = s.newAPIClient(li.URN{})
 	return s, nil
+}
+func (s *Session) newAPIClient(user li.URN) *li.Client {
+	client := li.NewClient(s.context(), user, s.jar, "", "", "", li.Handlers{})
+	client.SetBrowserHeaders(http.Header{"User-Agent": {s.userAgent}})
+	return client
+}
+func (s *Session) Validate() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(s.context(), 25*time.Second)
+	defer cancel()
+	return s.start(ctx)
 }
 func (s *Session) context() context.Context {
 	log := zerolog.Nop()
@@ -122,6 +139,9 @@ func apiError(err error) error {
 	}
 	var response *li.ResponseError
 	if errors.As(err, &response) {
+		if response.StatusCode == http.StatusUnauthorized {
+			return errors.New("LinkedIn session was rejected (401). Complete Sign In in Settings; the account is connected only after the API confirms access")
+		}
 		return fmt.Errorf("LinkedIn API returned HTTP %d; reconnect the account if authorization expired", response.StatusCode)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -159,7 +179,7 @@ func (s *Session) start(ctx context.Context) error {
 		return errors.New("LinkedIn did not return an authenticated profile")
 	}
 	s.self = profile.MiniProfile.EntityURN
-	s.client = li.NewClient(s.context(), s.self, s.jar, "", "", "", li.Handlers{})
+	s.client = s.newAPIClient(s.self)
 	return nil
 }
 func threadID(urn li.URN) string {

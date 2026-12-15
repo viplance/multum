@@ -9,7 +9,7 @@ private final class LinkedInNativeSession: @unchecked Sendable {
     let signature: String
 
     init(account: Account, credentials: AccountCredentials) throws {
-        var cookies = credentials.cookies.filter { !$0.key.hasPrefix("_") }
+        var cookies = credentials.cookies.filter { !$0.key.hasPrefix("_") || $0.key == "_linkedin_user_agent" }
         if cookies["li_at"]?.isEmpty != false { cookies["li_at"] = credentials.secrets["li_at"] }
         signature = Self.signature(credentials)
         let json = String(decoding: try JSONEncoder().encode(cookies), as: UTF8.self)
@@ -20,7 +20,7 @@ private final class LinkedInNativeSession: @unchecked Sendable {
         self.client = client
     }
     static func signature(_ credentials: AccountCredentials) -> String {
-        let value = (credentials.cookies["li_at"] ?? credentials.secrets["li_at"] ?? "") + "\u{0}" + (credentials.cookies["JSESSIONID"] ?? "")
+        let value = (credentials.cookies["_linkedin_user_agent"] ?? "") + "\u{0}" + (credentials.cookies["li_at"] ?? credentials.secrets["li_at"] ?? "") + "\u{0}" + (credentials.cookies["JSESSIONID"] ?? "")
         return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
     }
     func conversations() throws -> String {
@@ -74,6 +74,14 @@ public actor LinkedInNativeService {
         }
         return result
     }
+    public func validateSignIn(account: Account, cookies: [String: String]) async throws -> [String: String] {
+        try await Task.detached(priority: .userInitiated) {
+            let session = try LinkedInNativeSession(account: account, credentials: AccountCredentials(cookies: cookies))
+            try session.client.validate()
+            return cookies.merging(try session.cookies()) { _, fresh in fresh }
+        }.value
+    }
+
     public func conversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
         let json = try await perform(account: account, credentials: credentials) { try $0.conversations() }
         return try LinkedInNativeMapper.conversations(json: json, accountID: account.id)
