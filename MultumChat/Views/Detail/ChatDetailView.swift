@@ -298,7 +298,8 @@ struct ChatDetailView: View {
                                     Task {
                                         if let path = await appState.downloadAttachment(message: msg, attachment: att),
                                            !AttachmentBubbleCard.isAudioFile(att),
-                                           !AttachmentBubbleCard.isVideoFile(att)
+                                           !AttachmentBubbleCard.isVideoFile(att),
+                                           !AttachmentBubbleCard.isAnimatedSticker(att)
                                         {
                                             openAttachmentPreview(AttachmentPreviewItem(
                                                 id: att.id,

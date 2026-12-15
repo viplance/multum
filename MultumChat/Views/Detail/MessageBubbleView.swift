@@ -88,12 +88,32 @@ struct MessageBubbleView: View {
                 return false
             }
         }
+        let hasAnimatedSticker = message.attachments.contains { AttachmentBubbleCard.isAnimatedSticker($0) }
+        if hasAnimatedSticker {
+            let normalized = trimmed.lowercased()
+            let placeholders: Set<String> = [
+                "[sticker]",
+                "sticker",
+                "animatedsticker.tgs",
+                "📎 animatedsticker.tgs"
+            ]
+            if placeholders.contains(normalized) {
+                return false
+            }
+        }
         return true
     }
 
     private var isVoiceOnlyMessage: Bool {
         !message.attachments.isEmpty
             && message.attachments.allSatisfy { AttachmentBubbleCard.isAudioFile($0) }
+            && !shouldRenderBodyText
+            && message.replyToMessageID == nil
+    }
+
+    private var isStickerOnlyMessage: Bool {
+        !message.attachments.isEmpty
+            && message.attachments.allSatisfy { AttachmentBubbleCard.isAnimatedSticker($0) }
             && !shouldRenderBodyText
             && message.replyToMessageID == nil
     }
@@ -110,7 +130,7 @@ struct MessageBubbleView: View {
                         .padding(.horizontal, 4)
                 }
 
-                VStack(alignment: isVoiceOnlyMessage ? .trailing : .leading, spacing: isVoiceOnlyMessage ? 2 : 6) {
+                VStack(alignment: (isVoiceOnlyMessage || isStickerOnlyMessage) ? .trailing : .leading, spacing: (isVoiceOnlyMessage || isStickerOnlyMessage) ? 2 : 6) {
                     if message.replyToMessageID != nil {
                         HStack(alignment: .top, spacing: 6) {
                             RoundedRectangle(cornerRadius: 1.5)
@@ -159,7 +179,7 @@ struct MessageBubbleView: View {
                     HStack(spacing: 4) {
                         Text(MessageTimestampFormatter.format(message.timestamp))
                             .font(.caption2)
-                            .foregroundStyle(message.isOutgoing ? .white.opacity(0.75) : .secondary)
+                            .foregroundStyle((message.isOutgoing || isStickerOnlyMessage) ? .white.opacity(isStickerOnlyMessage ? 0.92 : 0.75) : .secondary)
                         if message.isOutgoing {
                             DeliveryStatusBadge(
                                 status: message.deliveryStatus,
@@ -167,12 +187,21 @@ struct MessageBubbleView: View {
                             )
                         }
                     }
+                    .padding(.horizontal, isStickerOnlyMessage ? 7 : 0)
+                    .padding(.vertical, isStickerOnlyMessage ? 2 : 0)
+                    .background(
+                        Group {
+                            if isStickerOnlyMessage {
+                                Capsule().fill(Color.black.opacity(0.35))
+                            }
+                        }
+                    )
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, isStickerOnlyMessage ? 4 : 12)
+                .padding(.vertical, isStickerOnlyMessage ? 4 : 8)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(message.isOutgoing ? Color(hex: brandHex) : Color.secondary.opacity(0.14))
+                        .fill(isStickerOnlyMessage ? Color.clear : (message.isOutgoing ? Color(hex: brandHex) : Color.secondary.opacity(0.14)))
                 )
                 .contextMenu {
                     if let onReact {
@@ -337,6 +366,10 @@ struct AttachmentBubbleCard: View {
         return !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    static func isAnimatedSticker(_ attachment: MessageAttachment) -> Bool {
+        TGSStickerDecoder.isAnimatedSticker(filename: attachment.filename, mimeType: attachment.mimeType)
+    }
+
     static func isAudioFile(_ attachment: MessageAttachment) -> Bool {
         if attachment.mimeType.hasPrefix("audio/") { return true }
         let ext = (attachment.filename as NSString).pathExtension.lowercased()
@@ -347,6 +380,10 @@ struct AttachmentBubbleCard: View {
         if attachment.mimeType.hasPrefix("video/") { return true }
         let ext = (attachment.filename as NSString).pathExtension.lowercased()
         return ["mp4", "m4v", "mov"].contains(ext)
+    }
+
+    private var isAnimatedSticker: Bool {
+        Self.isAnimatedSticker(attachment)
     }
 
     private var isImage: Bool {
@@ -370,7 +407,19 @@ struct AttachmentBubbleCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if isImage {
+            if isAnimatedSticker {
+                AnimatedStickerAttachmentView(
+                    attachment: attachment,
+                    localURL: localURL,
+                    thumbnailURL: thumbnailURL,
+                    hasRemotePayload: hasRemotePayload,
+                    isOutgoing: isOutgoing,
+                    isDownloading: isDownloading,
+                    onDownload: onDownload,
+                    onPreview: onPreview,
+                    onSave: onSave
+                )
+            } else if isImage {
                 imageAttachmentView
             } else if isVideo {
                 VideoMessageAttachmentView(

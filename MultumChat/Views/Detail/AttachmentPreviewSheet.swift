@@ -32,6 +32,11 @@ struct AttachmentPreviewItem: Identifiable {
         let ext = url.pathExtension.lowercased()
         return ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "tiff", "bmp"].contains(ext)
     }
+
+    static func isAnimatedSticker(_ attachment: MessageAttachment, url: URL) -> Bool {
+        TGSStickerDecoder.isAnimatedSticker(filename: attachment.filename, mimeType: attachment.mimeType)
+            || url.pathExtension.lowercased() == "tgs"
+    }
 }
 
 #if os(macOS)
@@ -344,6 +349,10 @@ struct AttachmentPreviewSheet: View {
     private var isPDF: Bool {
         item.attachment.mimeType.localizedCaseInsensitiveContains("pdf")
             || item.fileURL.pathExtension.lowercased() == "pdf"
+    }
+
+    private var isAnimatedSticker: Bool {
+        AttachmentPreviewItem.isAnimatedSticker(item.attachment, url: item.fileURL)
     }
 
     private var hasGallerySiblings: Bool {
@@ -710,6 +719,13 @@ struct AttachmentPreviewSheet: View {
                     }
                 }
             }
+        } else if isAnimatedSticker {
+            ZStack {
+                Color.black.opacity(0.04)
+                TGSAnimatedStickerPlayer(url: item.fileURL, size: 320)
+                    .padding(24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if isPDF {
             PDFKitRepresentedView(
                 url: item.fileURL,

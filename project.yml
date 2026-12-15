@@ -10,6 +10,9 @@ options:
 packages:
   MultumKit:
     path: Packages/MultumKit
+  Lottie:
+    url: https://github.com/airbnb/lottie-spm.git
+    from: 4.5.0
 
 settings:
   base:
@@ -36,6 +39,8 @@ targets:
         product: MultumCore
       - package: MultumKit
         product: MultumProviders
+      - package: Lottie
+        product: Lottie
     settings:
       base:
         INFOPLIST_FILE: MultumChat/Info-macOS.plist
@@ -60,6 +65,8 @@ targets:
         product: MultumCore
       - package: MultumKit
         product: MultumProviders
+      - package: Lottie
+        product: Lottie
     settings:
       base:
         INFOPLIST_FILE: MultumChat/Info-iOS.plist

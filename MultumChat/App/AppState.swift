@@ -1919,7 +1919,9 @@ public final class AppState {
                 guard !hasFile && hasPayload else { continue }
                 let isImage = att.mimeType.hasPrefix("image/")
                 let isCompactPDF = att.mimeType.localizedCaseInsensitiveContains("pdf") && att.byteSize > 0 && att.byteSize <= 5_000_000
-                if isImage || isCompactPDF {
+                let isAnimatedSticker = TGSStickerDecoder.isAnimatedSticker(filename: att.filename, mimeType: att.mimeType)
+                    && (att.byteSize == 0 || att.byteSize <= 2_000_000)
+                if isImage || isCompactPDF || isAnimatedSticker {
                     candidates.append((msg, att))
                     if candidates.count >= 8 { break }
                 }
