@@ -4,7 +4,9 @@
 package messengerbridge
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -439,8 +441,13 @@ func (s *Session) recoverHistory(pin string) error {
 	if err != nil {
 		return errors.New("Messenger could not unlock encrypted history with this PIN. Check the PIN in Settings before retrying")
 	}
+	return s.enrollHistory(ctx, backup, recovery.Code)
+}
+
+func (s *Session) enrollHistory(ctx context.Context, backup *securehistory.Backup, code []byte) error {
+	history := s.client.GetSecureHistoryClient()
 	uid, _ := strconv.ParseInt(s.userID, 10, 64)
-	virtual, err := history.GetVirtualDevice(ctx, backup, uid, recovery.Code)
+	virtual, err := history.GetVirtualDevice(ctx, backup, uid, code)
 	if err != nil {
 		return err
 	}
@@ -471,6 +478,87 @@ func (s *Session) recoverHistory(pin string) error {
 	}
 	s.history = enrolled
 	return s.persist()
+}
+
+func validateWebHistoryDevice(device *securehistory.Device) error {
+	if device == nil || device.ID == "" || device.BackupID == "" || len(device.StoragePrivateKey) != 32 || len(device.StoragePublicKey) != 32 || len(device.MailboxRootKey) != 32 || len(device.OCMFClientState) != 32 || len(device.Epochs) == 0 {
+		return errors.New("Messenger web history keys are incomplete")
+	}
+	key, err := ecdh.X25519().NewPrivateKey(device.StoragePrivateKey)
+	if err != nil || !bytes.Equal(key.PublicKey().Bytes(), device.StoragePublicKey) {
+		return errors.New("Messenger web storage key pair is invalid")
+	}
+	for id, epoch := range device.Epochs {
+		if id == "" || epoch.ID != id || len(epoch.RootKey) != 32 || len(epoch.AnonID) == 0 || len(epoch.AnonID) > 11 {
+			return errors.New("Messenger web epoch keys are invalid")
+		}
+		for _, c := range epoch.AnonID {
+			if c < '0' || c > '9' {
+				return errors.New("Messenger web epoch identifier is invalid")
+			}
+		}
+	}
+	return nil
+}
+
+// ImportWebHistoryDevice transfers only confirmed, decrypted Meta key records.
+// Verify an archive response before making them the native session's recovery state.
+func (s *Session) ImportWebHistoryDevice(userID, deviceJSON, verificationThread string) (int, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if userID != s.userID {
+		return 0, errors.New("Messenger web recovery belongs to another account")
+	}
+	if len(deviceJSON) > 2*1024*1024 {
+		return 0, errors.New("Messenger web recovery result is too large")
+	}
+	var device securehistory.Device
+	if err := json.Unmarshal([]byte(deviceJSON), &device); err != nil {
+		return 0, errors.New("invalid Messenger web history result")
+	}
+	if err := validateWebHistoryDevice(&device); err != nil {
+		return 0, err
+	}
+	if err := s.start(); err != nil {
+		return 0, err
+	}
+	id, err := parseThread(verificationThread)
+	s.mu.RLock()
+	if verificationThread == "" {
+		var latest int64
+		for _, t := range s.threads {
+			if t.ThreadType.IsWhatsApp() && t.LastActivityTimestampMs > latest {
+				id = t.ThreadKey
+				latest = t.LastActivityTimestampMs
+			}
+		}
+		err = nil
+	}
+	thread := s.threads[id]
+	s.mu.RUnlock()
+	if err != nil || thread == nil || !thread.ThreadType.IsWhatsApp() {
+		return 0, errors.New("Select an encrypted Messenger chat to verify restored history")
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
+	defer cancel()
+	jid := s.jidForThread(id, thread.ThreadType)
+	page, err := s.client.GetSecureHistoryClient().FetchMessages(ctx, &device, jid.User, true, time.Now().UnixMilli()+1, 5)
+	if err != nil {
+		return 0, fmt.Errorf("Messenger restored-key verification: %w", err)
+	}
+	uid, _ := strconv.ParseInt(s.userID, 10, 64)
+	if len(page.Messages) == 0 {
+		return 0, errors.New("No archived messages available to verify restored keys; choose a chat with older messages")
+	}
+	messages := page.Decrypt(ctx, &device, jid.User, uid, !thread.ThreadType.IsOneToOne())
+	if len(messages) == 0 {
+		return 0, errors.New("Messenger web keys could not decrypt native history")
+	}
+	s.history = &device
+	if err := s.persist(); err != nil {
+		return 0, err
+	}
+	return len(messages), nil
 }
 
 func (s *Session) SyncMessagesJSON(remoteID, pin string) (string, error) {

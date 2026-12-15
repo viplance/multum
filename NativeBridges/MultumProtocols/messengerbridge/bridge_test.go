@@ -1,6 +1,8 @@
 package messengerbridge
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -100,5 +102,37 @@ func TestNativeTableDropsDeletedMessagesAndKeepsMedia(t *testing.T) {
 	encoded, _ := json.Marshal(media)
 	if strings.Contains(string(encoded), "mediaKey") {
 		t.Fatal("media keys leaked into the message payload")
+	}
+}
+
+func TestWebHistoryDeviceValidation(t *testing.T) {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := &securehistory.Device{ID: "device", BackupID: "backup", StoragePrivateKey: key.Bytes(), StoragePublicKey: key.PublicKey().Bytes(), MailboxRootKey: make([]byte, 32), OCMFClientState: make([]byte, 32), Epochs: map[string]securehistory.Epoch{"1": {ID: "1", AnonID: []byte("123"), RootKey: make([]byte, 32)}}}
+	if err = validateWebHistoryDevice(device); err != nil {
+		t.Fatal(err)
+	}
+	bad := *device
+	bad.StoragePublicKey = make([]byte, 32)
+	if validateWebHistoryDevice(&bad) == nil {
+		t.Fatal("mismatched storage key pair was accepted")
+	}
+	bad = *device
+	bad.Epochs = nil
+	if validateWebHistoryDevice(&bad) == nil {
+		t.Fatal("missing epoch keys were accepted")
+	}
+	s := newTestSession(t, "", &memoryState{})
+	data, _ := json.Marshal(device)
+	if _, err = s.ImportWebHistoryDevice("456", string(data), "fb:999"); err == nil {
+		t.Fatal("cross-account web recovery accepted")
+	}
+	if s.history != nil {
+		t.Fatal("unverified web keys replaced native history keys")
+	}
+	if _, err = s.ImportWebHistoryDevice("123", `{"id":"device"}`, "fb:999"); err == nil {
+		t.Fatal("incomplete web keys accepted")
 	}
 }

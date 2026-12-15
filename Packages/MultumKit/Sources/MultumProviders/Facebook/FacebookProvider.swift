@@ -2,7 +2,7 @@ import Foundation
 import MultumCore
 
 /// Direct local Messenger client; the isolated Facebook web session is used only for sign-in.
-public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading {
+public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading, WebAccountRecoveryProviding {
     public let descriptor = ProviderDescriptor(
         id: .facebook,
         displayName: "Facebook Messenger",
@@ -78,6 +78,11 @@ public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading
 
     public func downloadAttachment(account: Account, attachment: MessageAttachment, credentials: AccountCredentials) async throws -> String {
         try await FacebookNativeService.shared.download(account: account, attachment: attachment, credentials: credentials)
+    }
+
+    @MainActor
+    public func makeWebRecovery(account: Account, conversation: Conversation?) -> any WebAccountRecoverySession {
+        FacebookWebRecoverySession(account: account, conversation: conversation)
     }
 
     public func disconnect(account: Account) async {

@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import MultumCore
+import MultumProviders
 
 private let desktopSafariUserAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
@@ -19,21 +20,25 @@ struct WebAuthSheet: View {
     @State private var webViewHolder = WebViewHolder()
     @State private var statusText: String = "Waiting for sign-in..."
     @State private var didComplete = false
+    @State private var recoverySession: (any WebAccountRecoverySession)?
 
     init(
         account: Account,
         descriptor: ProviderDescriptor,
         loginURL: URL,
+        recoverySession: (any WebAccountRecoverySession)? = nil,
         onCaptureSession: @escaping (_ cookies: [String: String], _ detectedIdentifier: String?, _ webView: WKWebView?) -> Void
     ) {
         self.account = account
         self.descriptor = descriptor
         self.loginURL = loginURL
+        self._recoverySession = State(initialValue: recoverySession)
         self.onCaptureSession = onCaptureSession
         self._dataStore = State(initialValue: WKWebsiteDataStore(forIdentifier: account.id))
     }
 
     private var sheetTitle: String {
+        if recoverySession != nil { return "\(descriptor.displayName) — Restore history" }
         let label = account.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         if label.isEmpty
             || label.caseInsensitiveCompare(descriptor.displayName) == .orderedSame
@@ -45,7 +50,24 @@ struct WebAuthSheet: View {
 
     var body: some View {
         NavigationStack {
-            IsolatedWebView(url: loginURL, dataStore: dataStore, holder: webViewHolder)
+            VStack(spacing: 0) {
+                if let recoverySession {
+                    HStack(alignment: .top, spacing: 10) {
+                        if recoverySession.isWorking { ProgressView().controlSize(.small) }
+                        Text(recoverySession.status)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if recoverySession.canRetry {
+                            Button("Retry") { recoverySession.retry() }
+                                .disabled(recoverySession.isWorking)
+                        }
+                    }
+                    .padding(12)
+                    Divider()
+                }
+                IsolatedWebView(url: recoverySession?.url ?? loginURL, dataStore: dataStore, holder: webViewHolder, recoverySession: recoverySession)
+            }
                 .navigationTitle(sheetTitle)
                 .toolbar {
                     ToolbarItem(placement: .status) {
@@ -64,12 +86,14 @@ struct WebAuthSheet: View {
                         Button("Done") {
                             Task { await captureAndClose() }
                         }
+                        .disabled(recoverySession.map { !$0.isComplete || $0.isWorking } ?? false)
                     }
                 }
         }
         .task {
-            await monitorLoginCompletion()
+            if recoverySession == nil { await monitorLoginCompletion() }
         }
+        .onDisappear { recoverySession?.invalidate() }
         #if os(macOS)
         .frame(width: 840, height: 660)
         #endif
@@ -286,6 +310,7 @@ struct WebAuthSheet: View {
     @MainActor
     private func captureAndClose() async {
         guard !didComplete else { return }
+        if let recoverySession, !recoverySession.isComplete { return }
         didComplete = true
 
         let cookies = await fetchAllCookies()
@@ -317,7 +342,9 @@ struct WebAuthSheet: View {
         }
 
         let detectedID = await detectAccountIdentifierFromWebView(cookies: cookies)
-        let liveWebView = webViewHolder.webView
+        let nativeProvider = ProviderRegistry.shared.provider(for: descriptor.id) is any LocalClientProvider
+        let liveWebView = nativeProvider ? nil : webViewHolder.webView
+        if nativeProvider { webViewHolder.webView?.stopLoading() }
         onCaptureSession(map, detectedID, liveWebView)
         dismiss()
     }
@@ -757,16 +784,18 @@ private final class WebViewHolder {
 }
 
 @MainActor
-private func makeConfiguredWebView(url: URL, dataStore: WKWebsiteDataStore, holder: WebViewHolder) -> WKWebView {
+private func makeConfiguredWebView(url: URL, dataStore: WKWebsiteDataStore, holder: WebViewHolder, recoverySession: (any WebAccountRecoverySession)?) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = dataStore
     config.applicationNameForUserAgent = "Version/18.3 Safari/605.1.15"
     config.defaultWebpagePreferences.preferredContentMode = .desktop
+    recoverySession?.configure(config)
 
     let webView = WKWebView(frame: .zero, configuration: config)
     webView.customUserAgent = desktopSafariUserAgent
     webView.uiDelegate = holder.uiDelegate
     holder.webView = webView
+    recoverySession?.attach(webView)
 
     var request = URLRequest(url: url)
     request.setValue(desktopSafariUserAgent, forHTTPHeaderField: "User-Agent")
@@ -779,9 +808,10 @@ private struct IsolatedWebView: NSViewRepresentable {
     let url: URL
     let dataStore: WKWebsiteDataStore
     let holder: WebViewHolder
+    let recoverySession: (any WebAccountRecoverySession)?
 
     func makeNSView(context: Context) -> WKWebView {
-        makeConfiguredWebView(url: url, dataStore: dataStore, holder: holder)
+        makeConfiguredWebView(url: url, dataStore: dataStore, holder: holder, recoverySession: recoverySession)
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
@@ -791,9 +821,10 @@ private struct IsolatedWebView: UIViewRepresentable {
     let url: URL
     let dataStore: WKWebsiteDataStore
     let holder: WebViewHolder
+    let recoverySession: (any WebAccountRecoverySession)?
 
     func makeUIView(context: Context) -> WKWebView {
-        makeConfiguredWebView(url: url, dataStore: dataStore, holder: holder)
+        makeConfiguredWebView(url: url, dataStore: dataStore, holder: holder, recoverySession: recoverySession)
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}

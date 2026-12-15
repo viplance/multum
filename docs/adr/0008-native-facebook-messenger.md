@@ -11,8 +11,18 @@ Web sign-in supplies cookies. The provider resolves hybrid web/transport thread 
 while preserving `fb:<thread-id>` identities in the existing message database.
 Device/session keys and recovered history epochs are serialized from an in-memory
 SQLite device store into Keychain, bound to both Multum account UUID and Meta user
-ID. Old encrypted history requires the user's optional Messenger Secure Storage PIN;
-connecting a new native device does not itself decrypt that history.
+ID. Old encrypted history requires either the optional Messenger Secure Storage PIN
+or recovery confirmed through Meta's official web flow. Connecting a new native
+device does not itself decrypt that history.
+
+The account's Restore encrypted history action opens its isolated Facebook session.
+The user completes Meta's recovery prompt (including phone/code confirmation when
+offered). Only confirmed backup device and epoch records are read through Meta's
+local database API; PIN inputs and recovery codes are never intercepted. The native
+client validates the account, key lengths and X25519 key pair, then must fetch and
+decrypt archived messages before persisting the imported keys in Keychain. Cookies
+or a successful web login alone cannot mark recovery complete. Closing the window
+removes the recovery script and message handler.
 
 The initial implementation covers inbox synchronization, the latest message history,
 text sending, receiving encrypted messages into the native session cache, and media
@@ -24,5 +34,7 @@ successful delivery.
 Validation includes native API login against the local account (49 conversations,
 including the reported chat), device-key persistence/reconnection, Swift package
 checks, Go race tests, and macOS/iOS builds. Actual old-history decryption remains
-unverified until the user enters a valid recovery PIN. Dependency licenses are listed
+unverified until the user completes Meta recovery or supplies a valid recovery PIN.
+Recovery-script tests cover account isolation, confirmed versus draft state, epoch
+filtering, and rejection of unrelated web origins. Dependency licenses are listed
 in [third-party notices](../THIRD_PARTY_NOTICES.md).

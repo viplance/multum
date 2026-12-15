@@ -77,6 +77,12 @@ private final class FacebookNativeSession: @unchecked Sendable {
         return remoteID
     }
 
+    func restoreWeb(userID: String, deviceJSON: String, verificationThread: String) throws -> Int {
+        var count = 0
+        try client.importWebHistoryDevice(userID, deviceJSON: deviceJSON, verificationThread: verificationThread, ret0_: &count)
+        return count
+    }
+
     func download(payload: String) throws -> Data {
         let data = try client.downloadMedia(payload)
         guard !data.isEmpty else { throw ProviderError.networkFailure("Messenger returned an empty attachment.") }
@@ -89,17 +95,31 @@ private final class FacebookNativeSession: @unchecked Sendable {
 public actor FacebookNativeService {
     public static let shared = FacebookNativeService()
     private var sessions: [UUID: FacebookNativeSession] = [:]
+    private var pendingSessions: [UUID: Task<FacebookNativeSession, Error>] = [:]
 
     private func session(account: Account, credentials: AccountCredentials) async throws -> FacebookNativeSession {
+        if let pending = pendingSessions[account.id] {
+            _ = try await pending.value
+            return try await session(account: account, credentials: credentials)
+        }
         if let existing = sessions[account.id], existing.cookieSignature == FacebookNativeSession.signature(credentials) {
             return existing
         }
-        if let previous = sessions.removeValue(forKey: account.id) {
-            await Task.detached { previous.stop() }.value
+        let previous = sessions.removeValue(forKey: account.id)
+        let pending = Task<FacebookNativeSession, Error> {
+            defer { pendingSessions.removeValue(forKey: account.id) }
+            if let previous { await Task.detached { previous.stop() }.value }
+            // A stopped session may have saved fresher ratchet/history keys.
+            var current = credentials
+            let saved = KeychainStore.shared.load(for: account.id)
+            if saved.cookies["c_user"] == credentials.cookies["c_user"],
+               let state = saved.secrets["facebookNativeState"] { current.secrets["facebookNativeState"] = state }
+            let created = try FacebookNativeSession(accountID: account.id, credentials: current)
+            sessions[account.id] = created
+            return created
         }
-        let created = try FacebookNativeSession(accountID: account.id, credentials: credentials)
-        sessions[account.id] = created
-        return created
+        pendingSessions[account.id] = pending
+        return try await pending.value
     }
 
     public func conversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
@@ -140,7 +160,17 @@ public actor FacebookNativeService {
         return target.path
     }
 
+    public func restoreFromWeb(account: Account, conversation: Conversation?, userID: String, deviceJSON: String) async throws -> Int {
+        let credentials = KeychainStore.shared.load(for: account.id)
+        guard credentials.cookies["c_user"] == userID else { throw ProviderError.authenticationFailed("Messenger recovery account mismatch.") }
+        let session = try await session(account: account, credentials: credentials)
+        return try await Task.detached(priority: .userInitiated) {
+            try session.restoreWeb(userID: userID, deviceJSON: deviceJSON, verificationThread: conversation?.remoteID ?? "")
+        }.value
+    }
+
     public func disconnect(accountID: UUID) async {
+        if let pending = pendingSessions[accountID] { _ = try? await pending.value }
         guard let session = sessions.removeValue(forKey: accountID) else { return }
         await Task.detached { session.stop() }.value
     }

@@ -31,7 +31,7 @@ Multum Chat consolidates personal and work communications across major messaging
 1. **Email** (`email`) — IMAP/SMTP (`Network.framework`)
 2. **Telegram** (`telegram`) — Native MTProto (`gotd/td` in `MultumProtocols.xcframework`) + `ntgcalls` P2P VoIP on macOS `arm64`
 3. **WhatsApp** (`whatsapp`) — Native Multi-Device protocol (`whatsmeow` in `MultumProtocols.xcframework`)
-4. **Facebook Messenger** (`facebook`) — Direct local Lightspeed/native mailbox transport and encrypted Messenger transport via `messagix` + `whatsmeow`; WebView is used only for sign-in.
+4. **Facebook Messenger** (`facebook`) — Direct local Lightspeed/native mailbox transport and encrypted Messenger transport via `messagix` + `whatsmeow`; WebView is used for sign-in and user-confirmed encrypted-history recovery.
 5. **LinkedIn** (`linkedin`) — Voyager Messaging API / Web session
 6. **Microsoft Teams** (`teams`) — Microsoft Graph / Teams Web + OAuth2
 7. **Zoom** (`zoom`) — Zoom Team Chat API + native meeting launch
@@ -71,7 +71,7 @@ Multum Chat consolidates personal and work communications across major messaging
 ### FR-7: Multi-Account Management & Editing
 - In **Settings -> Accounts**:
   - Users can add new accounts by choosing any registered messenger from a dynamic list, edit existing accounts (display name, credentials/tokens, re-link session), or delete accounts.
-  - For personal Facebook Messenger accounts, web sign-in captures the session and closes only after **Done**. Conversation and message sync use the direct native client, with stable `fb:<thread-id>` identifiers preserving existing local history. For encrypted history, an optional **Messenger history PIN** unlocks Meta Secure Storage. The PIN, encrypted-device SQLite snapshot and backup keys live in per-account Keychain; the device database operates in memory. Missing/incorrect PINs produce explicit errors, and native sync must never silently fall back to DOM extraction or import encrypted placeholders.
+  - For personal Facebook Messenger accounts, web sign-in captures the session and closes only after **Done**. Conversation and message sync use the direct native client, with stable `fb:<thread-id>` identifiers preserving existing local history. For encrypted history, an optional **Messenger history PIN** unlocks Meta Secure Storage. Alternatively, **Restore encrypted history** opens the official Facebook recovery flow, including phone/code approval when Meta offers it. Confirmed web backup keys are imported only after a native archive fetch successfully decrypts messages; web login alone is insufficient. The app must never collect PIN inputs or recovery codes from the web page. The PIN, encrypted-device SQLite snapshot and backup keys live in per-account Keychain; the device database operates in memory. Missing/incorrect PINs produce explicit errors, and native sync must never silently fall back to DOM extraction or import encrypted placeholders.
   - Users can add **multiple accounts of the same messenger type** (e.g., 2+ WhatsApp accounts, 3+ Email accounts, 2+ Telegram accounts).
   - Each account row has an independent **Notifications Toggle (`Toggle`)** directly in the accounts list; when disabled, `NotificationCoordinator` suppresses system notifications for that account while continuing background sync.
 
