@@ -2162,7 +2162,12 @@ public final class AppState {
                 attachmentErrorByID[attachment.id] = "Empty media file returned."
                 return nil
             }
-            let updatedAttachments = message.attachments.map { item in
+            // Other attachments may have completed while this download was suspended.
+            let storedMessages = try? await store.fetchMessages(conversationID: message.conversationID)
+            let currentMessage = messages.first(where: { $0.id == message.id })
+                ?? storedMessages?.first(where: { $0.id == message.id })
+                ?? message
+            let updatedAttachments = currentMessage.attachments.map { item in
                 item.id == attachment.id ? item.updatingLocalPath(localPath) : item
             }
             try? await store.updateMessageAttachments(messageID: message.id, attachments: updatedAttachments)
@@ -2358,6 +2363,22 @@ public final class AppState {
         }
     }
 
+    /// Load media as rows appear, including older messages outside the recent prefetch window.
+    public func prefetchVisibleMedia(in message: Message) async {
+        let maxVideoMB = UserDefaults.standard.object(forKey: "multum.videoPrefetchMaxMB") as? Int ?? 50
+        let maxVideoBytes = Int64(max(0, maxVideoMB)) * 1_048_576
+        for attachment in message.attachments {
+            guard !Task.isCancelled, selectedConversationID == message.conversationID else { return }
+            let isImage = AttachmentBubbleCard.isImageFile(attachment)
+            let isVideo = AttachmentBubbleCard.isVideoFile(attachment)
+                && maxVideoBytes > 0 && attachment.byteSize <= maxVideoBytes
+            guard isImage || isVideo,
+                  attachment.remotePayload?.isEmpty == false,
+                  attachmentErrorByID[attachment.id] == nil else { continue }
+            _ = await downloadAttachment(message: message, attachment: attachment)
+        }
+    }
+
     private func scheduleMediaPrefetch(for conversationID: UUID) {
         prefetchTask?.cancel()
         let recentMessages = Array(messages.suffix(25).reversed())
@@ -2369,7 +2390,7 @@ public final class AppState {
                 let hasFile = att.localPath.map { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) } ?? false
                 let hasPayload = att.remotePayload.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
                 guard !hasFile && hasPayload else { continue }
-                let isImage = att.mimeType.hasPrefix("image/")
+                let isImage = AttachmentBubbleCard.isImageFile(att)
                 let isCompactPDF = att.mimeType.localizedCaseInsensitiveContains("pdf") && att.byteSize > 0 && att.byteSize <= 5_000_000
                 let isAnimatedSticker = TGSStickerDecoder.isAnimatedSticker(filename: att.filename, mimeType: att.mimeType)
                     && (att.byteSize == 0 || att.byteSize <= 2_000_000)

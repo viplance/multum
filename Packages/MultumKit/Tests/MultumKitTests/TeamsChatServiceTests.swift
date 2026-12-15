@@ -5,6 +5,20 @@ import Testing
 
 @Suite("Teams ChatService Protocol")
 struct TeamsChatServiceTests {
+    @Test("Teams media preserves MIME types, download URLs and string sizes")
+    func parsesMediaFiles() {
+        let files: [[String: Any]] = [
+            ["fileName": "photo.png", "type": "file", "fileType": "png", "fileSize": "1024", "objectUrl": "https://example.com/photo"],
+            ["fileName": "clip.mp4", "type": "video/mp4", "fileSize": "2048", "objectUrl": "https://example.com/video"],
+            ["fileName": "unknown.mp4", "type": "file"]
+        ]
+        let attachments = TeamsChatServiceClient.parseFilesProperty(from: ["files": files])
+        #expect(attachments.map(\.mimeType) == ["image/png", "video/mp4", "video/mp4"])
+        #expect(attachments.map(\.byteSize) == [1024, 2048, 0])
+        #expect(attachments[0].remotePayload == "https://example.com/photo")
+        #expect(attachments[1].remotePayload == "https://example.com/video")
+    }
+
     @Test("Detects native skypetoken from cookies or secrets")
     func detectsNativeToken() {
         let withCookie = AccountCredentials(cookies: ["_teams_skypetoken": "eyJ.abc.def"])

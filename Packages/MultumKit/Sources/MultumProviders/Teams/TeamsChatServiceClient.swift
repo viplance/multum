@@ -725,6 +725,9 @@ public enum TeamsChatServiceClient: Sendable {
                 byteSize = size64
             } else if let sizeInt = dict["fileSize"] as? Int {
                 byteSize = Int64(sizeInt)
+            } else if let sizeString = dict["fileSize"] as? String,
+                      let size = Int64(sizeString.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                byteSize = max(0, size)
             } else {
                 byteSize = 0
             }

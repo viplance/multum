@@ -646,10 +646,14 @@ struct AttachmentBubbleCard: View {
         Self.isAnimatedSticker(attachment)
     }
 
-    private var isImage: Bool {
+    static func isImageFile(_ attachment: MessageAttachment) -> Bool {
         if attachment.mimeType.hasPrefix("image/") { return true }
         let ext = (attachment.filename as NSString).pathExtension.lowercased()
-        return ["jpg", "jpeg", "png", "webp", "heic", "gif"].contains(ext)
+        return ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "tif", "tiff", "bmp"].contains(ext)
+    }
+
+    private var isImage: Bool {
+        Self.isImageFile(attachment)
     }
 
     private var isAudio: Bool {

@@ -552,6 +552,9 @@ struct ChatDetailView: View {
                                 }
                             )
                             .id(msg.id)
+                            .task(id: msg.id) {
+                                await appState.prefetchVisibleMedia(in: msg)
+                            }
                         }
                         Color.clear
                             .frame(height: 1)

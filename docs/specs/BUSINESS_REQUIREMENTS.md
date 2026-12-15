@@ -91,6 +91,8 @@ Multum Chat consolidates personal and work communications across major messaging
   - 1 year or older: localized day + short month + year + time.
 
 ### FR-10: Media Player, Gallery Previewer, Context Actions & Voice Messages
+- **Provider-independent media**: All messengers, including Teams, use the same image bubbles, inline video player and gallery as Telegram on macOS and iOS. Classify media by MIME type with a filename-extension fallback; provider file labels must not replace supported media viewers.
+- **Media loading**: Automatically fetch images when their message rows appear, including older history outside the recent-message prefetch window. Videos follow the shared video download setting (default 50 MB; 0 disables automatic video downloads). Videos with unknown size are fetched when their rows appear if automatic video downloads are enabled. Known oversized videos remain available through an explicit download action. Show progress and errors with manual retry; automatic fetching must not open the gallery or start playback.
 - **MP4 Video Player**: Video attachments render with an interactive inline MP4 player directly in chat bubbles rather than plain file cards.
 - **Standalone Media Gallery Previewer**: Opening an image or video opens `AttachmentPreviewSheet` (`AttachmentPreviewWindowController` on macOS) displaying file size and localized timestamp, supporting **Left / Right arrow keys** on macOS and **swipe gestures** on iOS to navigate across media in the conversation.
 - **File Attachment Context Menu**: Non-media file cards keep bubbles clean by placing **View**, **Open**, and **Save** actions in the item's context menu.
