@@ -108,6 +108,7 @@ public struct SyncingAccountNotice: Identifiable, Equatable, Sendable {
 public final class AppState {
     public private(set) var accounts: [Account] = []
     public private(set) var conversations: [Conversation] = []
+    private var conversationSelectionGeneration = UUID()
     public var selectedConversationID: UUID?
     public private(set) var messages: [Message] = []
     public private(set) var ftsMatchIDs: Set<UUID>?
@@ -353,8 +354,13 @@ public final class AppState {
             conversations = try await store.fetchConversations()
             dbStats = try await store.statsSummary()
             if let selID = selectedConversationID {
-                messages = try await store.fetchMessages(conversationID: selID, limit: 500)
-                smartReplies = await intelligenceEngine.quickReplies(for: messages)
+                let generation = conversationSelectionGeneration
+                let loaded = try await store.fetchMessages(conversationID: selID, limit: 500)
+                guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
+                messages = loaded
+                let replies = await intelligenceEngine.quickReplies(for: loaded)
+                guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
+                smartReplies = replies
             }
         } catch {
             lastSyncBanner = error.localizedDescription
@@ -362,7 +368,11 @@ public final class AppState {
     }
 
     public func selectConversation(_ id: UUID?) async {
+        let generation = UUID()
+        conversationSelectionGeneration = generation
         selectedConversationID = id
+        messages = []
+        smartReplies = []
         isSelectedChatNearBottom = true
         replyTarget = nil
         activeSummary = nil
@@ -375,12 +385,17 @@ public final class AppState {
         }
         do {
             try await store.markConversationRead(conversationID: id)
+            guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
             if let idx = conversations.firstIndex(where: { $0.id == id }) {
                 conversations[idx].unreadCount = 0
             }
-            messages = try await store.fetchMessages(conversationID: id, limit: 500)
-            smartReplies = await intelligenceEngine.quickReplies(for: messages)
+            let loaded = try await store.fetchMessages(conversationID: id, limit: 500)
+            guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
+            messages = loaded
             scheduleMediaPrefetch(for: id)
+            let replies = await intelligenceEngine.quickReplies(for: loaded)
+            guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
+            smartReplies = replies
 
             if let conv = conversations.first(where: { $0.id == id }),
                let acc = account(for: conv.accountID),
@@ -405,7 +420,7 @@ public final class AppState {
                     isLoadingMessages = true
                     webBridge.syncMessages(account: acc, conversation: conv, descriptor: desc) { [weak self] fetched in
                         guard let self else { return }
-                        if self.selectedConversationID == id {
+                        if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
                             self.isLoadingMessages = false
                         }
                         guard !fetched.isEmpty else { return }
@@ -431,7 +446,7 @@ public final class AppState {
                                 try? await store.upsertConversation(updatedConv)
                             }
                             await self.reloadAll()
-                            if self.selectedConversationID == id {
+                            if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
                                 self.messages = persisted
                                 self.smartReplies = await self.intelligenceEngine.quickReplies(for: persisted)
                             }
@@ -448,7 +463,7 @@ public final class AppState {
                             credentials: creds
                         )
                         defer {
-                            if self.selectedConversationID == id {
+                            if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
                                 self.isLoadingMessages = false
                             }
                         }
@@ -466,9 +481,13 @@ public final class AppState {
                                         includeNewerThanMax: true
                                     )
                                 }
-                                if self.selectedConversationID == id {
-                                    self.messages = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
-                                    self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
+                                if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
+                                    let persisted = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
+                                    guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
+                                    self.messages = persisted
+                                    let replies = await self.intelligenceEngine.quickReplies(for: persisted)
+                                    guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
+                                    self.smartReplies = replies
                                 }
                             }
                         } catch {
@@ -478,6 +497,7 @@ public final class AppState {
                 }
             }
         } catch {
+            guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
             lastSyncBanner = error.localizedDescription
         }
     }

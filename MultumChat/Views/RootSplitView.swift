@@ -15,6 +15,7 @@ struct RootSplitView: View {
             Group {
                 if let conversation = appState.selectedConversation {
                     ChatDetailView(conversation: conversation)
+                        .id(conversation.id)
                 } else if !appState.hasCompletedInitialLoad {
                     ProgressView("Loading chats...")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

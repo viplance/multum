@@ -5,6 +5,36 @@ import Testing
 
 @Suite("Teams ChatService Protocol")
 struct TeamsChatServiceTests {
+    @Test("Normalizes the retired ASM avatar port only on Skype media hosts")
+    func normalizesAvatarPort() {
+        #expect(TeamsChatServiceClient.normalizePictureURL("URL@https://us-distr.asm.skype.com:444/v1/objects/photo/views/avatar_fullsize")
+            == "https://us-distr.asm.skype.com/v1/objects/photo/views/avatar_fullsize")
+        #expect(TeamsChatServiceClient.normalizePictureURL("https://example.com:444/photo") == "https://example.com:444/photo")
+        #expect(TeamsChatServiceClient.normalizePictureURL("http://example.com/photo") == nil)
+    }
+
+    @Test("Personal avatar route includes the signed-in user and the peer MRI")
+    func buildsPersonalAvatarRoute() throws {
+        let url = try #require(TeamsChatServiceClient.profilePictureURL(
+            selfMRI: "8:orgid:self-id", peerMRI: "8:orgid:peer-id",
+            mtBaseURL: "https://teams.cloud.microsoft/api/mt/part/amer-03", title: "Name & Other"
+        ))
+        #expect(url.path == "/api/mt/part/amer-03/beta/users/self-id/profilepicturev2/8:orgid:peer-id")
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        #expect(query?.first(where: { $0.name == "displayname" })?.value == "Name & Other")
+        #expect(TeamsChatServiceClient.profilePictureURL(selfMRI: nil, peerMRI: "8:orgid:peer", mtBaseURL: nil, title: "Name") == nil)
+    }
+
+    @Test("Middle-tier photos prefer cookie authentication without a conflicting bearer")
+    func prefersAvatarCookie() throws {
+        let variants = TeamsChatServiceClient.middleTierHeaderVariants(mtToken: "bearer-token", cookieHeader: "authtoken=cookie-token")
+        let first = try #require(variants.first)
+        #expect(first.1.contains(where: { $0.0 == "Cookie" && $0.1 == "authtoken=cookie-token" }))
+        #expect(!first.1.contains(where: { $0.0 == "Authorization" }))
+        #expect(variants.count == 2)
+        #expect(TeamsChatServiceClient.middleTierHeaderVariants(mtToken: nil, cookieHeader: nil).isEmpty)
+    }
+
     @Test("Teams media preserves MIME types, download URLs and string sizes")
     func parsesMediaFiles() {
         let files: [[String: Any]] = [

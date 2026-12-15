@@ -114,7 +114,9 @@ public enum TeamsChatServiceClient: Sendable {
                 let entry = parsed[idx]
                 group.addTask {
                     let cached = await fetchAndCacheAvatar(
+                        accountID: account.id,
                         conversationID: entry.conversation.remoteID,
+                        selfMRI: selfMRI(from: credentials),
                         title: entry.conversation.title,
                         pictureURL: entry.pictureURL,
                         peerMRI: entry.peerMRI,
@@ -817,7 +819,37 @@ public enum TeamsChatServiceClient: Sendable {
         if trimmed.hasPrefix("URL@") {
             trimmed = String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return trimmed.hasPrefix("https://") ? trimmed : nil
+        guard var components = URLComponents(string: trimmed), components.scheme == "https" else { return nil }
+        // Teams still returns legacy ASM distribution URLs using a retired port.
+        if let host = components.host?.lowercased(),
+           host.hasSuffix(".asm.skype.com"), components.port == 444 {
+            components.port = nil
+        }
+        return components.url?.absoluteString
+    }
+
+    static func profilePictureURL(selfMRI: String?, peerMRI: String, mtBaseURL: String?, title: String) -> URL? {
+        guard let selfMRI else { return nil }
+        let selfID = extractMRI(from: selfMRI).replacingOccurrences(of: "8:orgid:", with: "")
+        guard !selfID.isEmpty else { return nil }
+        let base = (mtBaseURL ?? "https://teams.cloud.microsoft/api/mt")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var components = URLComponents(string: "\(base)/beta/users/\(encodePathSegment(selfID))/profilepicturev2/\(encodePathSegment(peerMRI))")
+        components?.queryItems = [URLQueryItem(name: "displayname", value: title), URLQueryItem(name: "size", value: "HR96x96")]
+        return components?.url
+    }
+
+    static func middleTierHeaderVariants(mtToken: String?, cookieHeader: String?) -> [(String, [(String, String)])] {
+        var variants: [(String, [(String, String)])] = []
+        // Profile images use the browser's authtoken cookie. An Authorization header
+        // can override that valid cookie and produce an empty 204 response.
+        if let cookieHeader, !cookieHeader.isEmpty {
+            variants.append(("mtCookie", [("Cookie", cookieHeader), ("Referer", "https://teams.cloud.microsoft/")]))
+        }
+        if let mtToken, !mtToken.isEmpty {
+            variants.append(("mtBearer", [("Authorization", "Bearer \(mtToken)")]))
+        }
+        return variants
     }
 
     private static func cookieHeader(from credentials: AccountCredentials) -> String? {
@@ -872,7 +904,9 @@ public enum TeamsChatServiceClient: Sendable {
     }
 
     private static func fetchAndCacheAvatar(
+        accountID: UUID,
         conversationID: String,
+        selfMRI: String?,
         title: String,
         pictureURL: String?,
         peerMRI: String?,
@@ -889,7 +923,7 @@ public enum TeamsChatServiceClient: Sendable {
         let dir = cacheRoot.appendingPathComponent("MultumChat/avatars", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let targetURL = dir.appendingPathComponent("teams-\(sha256Hex(conversationID).prefix(20)).jpg")
+        let targetURL = dir.appendingPathComponent("teams-\(accountID.uuidString)-\(sha256Hex(conversationID).prefix(20)).jpg")
         if FileManager.default.fileExists(atPath: targetURL.path),
            let attrs = try? FileManager.default.attributesOfItem(atPath: targetURL.path),
            let size = attrs[.size] as? Int64, size > 100 {
@@ -910,15 +944,9 @@ public enum TeamsChatServiceClient: Sendable {
         if let pictureURL, let url = URL(string: pictureURL) {
             candidateURLs.append(url)
         }
-        if !isGroup, let peerMRI, !peerMRI.isEmpty {
-            let encoded = encodePathSegment(peerMRI)
-            let encodedName = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "User"
-            let normalized = (mtBaseURL ?? "https://teams.cloud.microsoft/api/mt")
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let suffix = "/beta/users/\(encoded)/profilepicturev2?displayname=\(encodedName)&size=HR64x64"
-            if let url = URL(string: "\(normalized)\(suffix)"), !candidateURLs.contains(url) {
-                candidateURLs.append(url)
-            }
+        if !isGroup, let peerMRI, !peerMRI.isEmpty,
+           let url = profilePictureURL(selfMRI: selfMRI, peerMRI: peerMRI, mtBaseURL: mtBaseURL, title: title) {
+            candidateURLs.append(url)
         }
 
         for url in candidateURLs {
@@ -957,13 +985,7 @@ public enum TeamsChatServiceClient: Sendable {
                 headerVariants.append(("graph", [("Authorization", "Bearer \(graphToken)")]))
             }
         } else if url.path.contains("/api/mt/") {
-            if let mtToken, !mtToken.isEmpty {
-                var variant: [(String, String)] = [
-                    ("Authorization", "Bearer \(mtToken)")
-                ]
-                if let cookieHeader { variant.append(("Cookie", cookieHeader)) }
-                headerVariants.append(("mtBearer", variant))
-            }
+            headerVariants = middleTierHeaderVariants(mtToken: mtToken, cookieHeader: cookieHeader)
         } else {
             if let mtToken, !mtToken.isEmpty {
                 var variant: [(String, String)] = [
@@ -972,6 +994,7 @@ public enum TeamsChatServiceClient: Sendable {
                 if let cookieHeader { variant.append(("Cookie", cookieHeader)) }
                 headerVariants.append(("mtBearer", variant))
             }
+            headerVariants.insert(("asmCookieOnly", [("Cookie", "skypetoken_asm=\(skypeToken)")]), at: 0)
             headerVariants.append(("asmCleanCookie", [
                 ("X-Skypetoken", skypeToken),
                 ("Authorization", "skype_token \(skypeToken)"),
