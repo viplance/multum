@@ -47,4 +47,41 @@ struct SQLiteStoreTests {
         let hits = try await store.searchConversationIDs(query: "Neural")
         #expect(hits.contains(conv.id))
     }
+
+    @Test("Reconciles remotely deleted messages while preserving older history and local optimistic sends")
+    func reconcileMessagesInRange() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let acc = Account(providerID: .telegram, displayName: "TG", accountIdentifier: "@alex")
+        try await store.upsertAccount(acc)
+
+        let conv = Conversation(accountID: acc.id, providerID: .telegram, remoteID: "c1", title: "Alex")
+        try await store.upsertConversation(conv)
+
+        let t0 = Date(timeIntervalSince1970: 1000)
+        let t1 = Date(timeIntervalSince1970: 2000)
+        let t2 = Date(timeIntervalSince1970: 3000)
+        let t3 = Date(timeIntervalSince1970: 4000)
+        let t4 = Date(timeIntervalSince1970: 5000)
+
+        let older = Message(conversationID: conv.id, accountID: acc.id, providerID: .telegram, remoteID: "m0", senderID: "1", senderName: "Alex", body: "Older", timestamp: t0)
+        let kept = Message(conversationID: conv.id, accountID: acc.id, providerID: .telegram, remoteID: "m1", senderID: "1", senderName: "Alex", body: "Kept", timestamp: t1)
+        let deletedMiddle = Message(conversationID: conv.id, accountID: acc.id, providerID: .telegram, remoteID: "m2", senderID: "1", senderName: "Alex", body: "Deleted on phone", timestamp: t2)
+        let deletedNewest = Message(conversationID: conv.id, accountID: acc.id, providerID: .telegram, remoteID: "m3", senderID: "1", senderName: "Alex", body: "Deleted newest", timestamp: t3)
+        let localOptimistic = Message(conversationID: conv.id, accountID: acc.id, providerID: .telegram, remoteID: "local-123", senderID: "me", senderName: "You", body: "Sending", timestamp: t4, isOutgoing: true, deliveryStatus: .sending)
+
+        try await store.upsertMessages([older, kept, deletedMiddle, deletedNewest, localOptimistic])
+
+        let deletedCount = try await store.reconcileMessagesInRange(
+            conversationID: conv.id,
+            keepingRemoteIDs: ["m1"],
+            minTimestamp: t1,
+            maxTimestamp: t2,
+            includeNewerThanMax: true
+        )
+        #expect(deletedCount == 2)
+
+        let remaining = try await store.fetchMessages(conversationID: conv.id)
+        let remainingIDs = remaining.map(\.remoteID)
+        #expect(remainingIDs == ["m0", "m1", "local-123"])
+    }
 }

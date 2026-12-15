@@ -26,6 +26,9 @@ struct ChatDetailView: View {
     @State private var isFileImporterPresented: Bool = false
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
+    @State private var selectedMessageIDs: Set<UUID> = []
+    @State private var selectedAttachments: Set<ForwardAttachmentRef> = []
+    @State private var pendingForwardPayload: ForwardDragPayload?
     @FocusState private var isComposerFocused: Bool
     #if os(macOS)
     @State private var pasteKeyMonitor: Any?
@@ -36,6 +39,44 @@ struct ChatDetailView: View {
         "👍", "👎", "❤️", "🔥", "🎉", "👏", "🙏", "💯",
         "✅", "👀", "🤝", "🚀", "✨", "💬", "📎", "☕️"
     ]
+
+    private var isSelectionMode: Bool {
+        !selectedMessageIDs.isEmpty || !selectedAttachments.isEmpty
+    }
+
+    private var totalSelectedCount: Int {
+        let standaloneAttachments = selectedAttachments.filter { !selectedMessageIDs.contains($0.messageID) }.count
+        return selectedMessageIDs.count + standaloneAttachments
+    }
+
+    private func currentSelectionPayload() -> ForwardDragPayload {
+        ForwardDragPayload(
+            messageIDs: Array(selectedMessageIDs),
+            attachments: Array(selectedAttachments)
+        )
+    }
+
+    private func clearSelection() {
+        selectedMessageIDs.removeAll()
+        selectedAttachments.removeAll()
+    }
+
+    private func consumeStagedDraftIfNeeded() {
+        guard let staged = appState.pendingStagedDraft,
+              staged.conversationID == conversation.id else {
+            return
+        }
+        if !staged.text.isEmpty {
+            let trimmedExisting = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+            draftText = trimmedExisting.isEmpty ? staged.text : "\(draftText)\n\(staged.text)"
+        }
+        if !staged.fileURLs.isEmpty {
+            appendAttachments(from: staged.fileURLs)
+        }
+        appState.pendingStagedDraft = nil
+        clearSelection()
+        focusComposer()
+    }
 
     private var messagesByRemoteID: [String: Message] {
         var map: [String: Message] = [:]
@@ -83,20 +124,43 @@ struct ChatDetailView: View {
             }
 
             Divider()
+            if isSelectionMode {
+                selectionActionBar
+                Divider()
+            }
             composerArea
         }
         .sheet(item: $previewItem) { item in
             let gallery = mediaGalleryItems(including: item)
             AttachmentPreviewSheet(items: gallery.items, initialIndex: gallery.initialIndex)
         }
+        .sheet(item: $pendingForwardPayload) { payload in
+            ForwardPickerSheet(payload: payload) { recipients in
+                Task {
+                    await appState.forward(
+                        messageIDs: payload.messageIDs,
+                        attachmentRefs: payload.attachments,
+                        to: recipients
+                    )
+                    clearSelection()
+                }
+            }
+            .environment(appState)
+        }
         .onAppear {
+            consumeStagedDraftIfNeeded()
             focusComposer()
             #if os(macOS)
             installPasteMonitorIfNeeded()
             #endif
         }
         .onChange(of: conversation.id) { _, _ in
+            clearSelection()
+            consumeStagedDraftIfNeeded()
             focusComposer()
+        }
+        .onChange(of: appState.pendingStagedDraft?.id) { _, _ in
+            consumeStagedDraftIfNeeded()
         }
         #if os(macOS)
         .toolbar {
@@ -234,6 +298,41 @@ struct ChatDetailView: View {
         .labelStyle(.iconOnly)
     }
 
+    private var selectionActionBar: some View {
+        HStack(spacing: 10) {
+            Text("\(totalSelectedCount) selected")
+                .font(.subheadline.weight(.semibold))
+
+            Spacer()
+
+            Label("Drag to Chat", systemImage: "hand.draw")
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                .foregroundStyle(.secondary)
+                .draggable(currentSelectionPayload().encodedString())
+                .hoverTooltip("Drag onto any chat in the sidebar to forward")
+
+            Button {
+                pendingForwardPayload = currentSelectionPayload()
+            } label: {
+                Label("Forward...", systemImage: "arrowshape.turn.up.right.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+
+            Button("Cancel") {
+                clearSelection()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
     private func aiSummaryBanner(_ summary: IntelligenceSummary) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -322,6 +421,56 @@ struct ChatDetailView: View {
                                     #if os(macOS)
                                     saveAttachmentToDisk(attachment: att, sourceURL: url)
                                     #endif
+                                },
+                                isSelectionMode: isSelectionMode,
+                                isMessageSelected: selectedMessageIDs.contains(msg.id),
+                                selectedAttachmentIDs: Set(
+                                    selectedAttachments
+                                        .filter { $0.messageID == msg.id }
+                                        .map(\.attachmentID)
+                                ),
+                                onToggleSelectMessage: {
+                                    if selectedMessageIDs.contains(msg.id) {
+                                        selectedMessageIDs.remove(msg.id)
+                                    } else {
+                                        selectedMessageIDs.insert(msg.id)
+                                    }
+                                },
+                                onForwardMessage: {
+                                    if isSelectionMode && selectedMessageIDs.contains(msg.id) {
+                                        pendingForwardPayload = currentSelectionPayload()
+                                    } else {
+                                        pendingForwardPayload = ForwardDragPayload(messageIDs: [msg.id], attachments: [])
+                                    }
+                                },
+                                onToggleSelectAttachment: { att in
+                                    let ref = ForwardAttachmentRef(messageID: msg.id, attachmentID: att.id)
+                                    if selectedAttachments.contains(ref) {
+                                        selectedAttachments.remove(ref)
+                                    } else {
+                                        selectedAttachments.insert(ref)
+                                    }
+                                },
+                                onForwardAttachment: { att in
+                                    let ref = ForwardAttachmentRef(messageID: msg.id, attachmentID: att.id)
+                                    if isSelectionMode && selectedAttachments.contains(ref) {
+                                        pendingForwardPayload = currentSelectionPayload()
+                                    } else {
+                                        pendingForwardPayload = ForwardDragPayload(messageIDs: [], attachments: [ref])
+                                    }
+                                },
+                                dragPayloadString: {
+                                    if isSelectionMode && selectedMessageIDs.contains(msg.id) {
+                                        return currentSelectionPayload().encodedString()
+                                    }
+                                    return ForwardDragPayload(messageIDs: [msg.id], attachments: []).encodedString()
+                                },
+                                attachmentDragPayloadString: { att in
+                                    let ref = ForwardAttachmentRef(messageID: msg.id, attachmentID: att.id)
+                                    if isSelectionMode && selectedAttachments.contains(ref) {
+                                        return currentSelectionPayload().encodedString()
+                                    }
+                                    return ForwardDragPayload(messageIDs: [], attachments: [ref]).encodedString()
                                 }
                             )
                             .id(msg.id)

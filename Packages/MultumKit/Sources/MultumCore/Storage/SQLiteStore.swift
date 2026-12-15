@@ -705,6 +705,48 @@ public actor SQLiteStore {
         return convID
     }
 
+    /// Removes local messages inside the synced window that are no longer present on the server.
+    @discardableResult
+    public func reconcileMessagesInRange(
+        conversationID: UUID,
+        keepingRemoteIDs: Set<String>,
+        minTimestamp: Date,
+        maxTimestamp: Date,
+        includeNewerThanMax: Bool = true
+    ) throws -> Int {
+        guard !keepingRemoteIDs.isEmpty else { return 0 }
+        let sql = includeNewerThanMax
+            ? "SELECT id, remote_id FROM messages WHERE conversation_id = ? AND timestamp >= ? AND remote_id NOT LIKE 'local-%';"
+            : "SELECT id, remote_id FROM messages WHERE conversation_id = ? AND timestamp >= ? AND timestamp <= ? AND remote_id NOT LIKE 'local-%';"
+
+        let selStmt = try prepare(sql)
+        defer { sqlite3_finalize(selStmt) }
+        sqlite3_bind_text(selStmt, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_double(selStmt, 2, minTimestamp.timeIntervalSince1970)
+        if !includeNewerThanMax {
+            sqlite3_bind_double(selStmt, 3, maxTimestamp.timeIntervalSince1970)
+        }
+
+        var idsToDelete: [UUID] = []
+        while sqlite3_step(selStmt) == SQLITE_ROW {
+            guard let idStr = colText(selStmt, 0),
+                  let msgID = UUID(uuidString: idStr),
+                  let remoteID = colText(selStmt, 1) else {
+                continue
+            }
+            if !keepingRemoteIDs.contains(remoteID) {
+                idsToDelete.append(msgID)
+            }
+        }
+
+        guard !idsToDelete.isEmpty else { return 0 }
+        for msgID in idsToDelete {
+            try deleteMessage(id: msgID)
+        }
+        try refreshConversationPreview(conversationID: conversationID)
+        return idsToDelete.count
+    }
+
     /// Recomputes a conversation's last_message_at and last_message_preview from its newest remaining message.
     public func refreshConversationPreview(conversationID: UUID) throws {
         let selectSQL = "SELECT body, timestamp, attachments_json FROM messages WHERE conversation_id = ? ORDER BY timestamp DESC LIMIT 1;"
@@ -717,7 +759,9 @@ public actor SQLiteStore {
             let ts = sqlite3_column_double(selStmt, 1)
             let attJSON = colText(selStmt, 2) ?? "[]"
             let attachments = (try? JSONDecoder().decode([MessageAttachment].self, from: Data(attJSON.utf8))) ?? []
-            let preview = body.isEmpty ? (attachments.first.map { "📎 \($0.filename)" } ?? "") : body
+            let preview = body.isEmpty
+                ? (attachments.first.map { TGSStickerDecoder.attachmentPreviewLabel(filename: $0.filename, mimeType: $0.mimeType) } ?? "")
+                : TGSStickerDecoder.humanReadablePreview(body)
 
             let updSQL = "UPDATE conversations SET last_message_at = ?, last_message_preview = ? WHERE id = ?;"
             let updStmt = try prepare(updSQL)

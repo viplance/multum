@@ -5,6 +5,7 @@ struct ChatSidebarView: View {
     @Environment(AppState.self) private var appState
     @State private var showingArchivedChats = false
     @State private var isSearchExpanded = false
+    @State private var dropTargetedConversationID: UUID? = nil
     @FocusState private var isSearchFocused: Bool
 
     private var connectedDescriptors: [ProviderDescriptor] {
@@ -358,6 +359,37 @@ struct ChatSidebarView: View {
                 )
             }
             .tint(conv.isArchived ? .blue : .indigo)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    dropTargetedConversationID == conv.id ? Color.accentColor : Color.clear,
+                    lineWidth: 2
+                )
+        )
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(dropTargetedConversationID == conv.id ? Color.accentColor.opacity(0.12) : Color.clear)
+        )
+        .dropDestination(for: String.self) { items, _ in
+            guard let raw = items.first,
+                  let payload = ForwardDragPayload.decode(from: raw) else {
+                return false
+            }
+            Task {
+                await appState.stageForwardDraft(
+                    messageIDs: payload.messageIDs,
+                    attachmentRefs: payload.attachments,
+                    into: conv
+                )
+            }
+            return true
+        } isTargeted: { targeted in
+            if targeted {
+                dropTargetedConversationID = conv.id
+            } else if dropTargetedConversationID == conv.id {
+                dropTargetedConversationID = nil
+            }
         }
     }
 }

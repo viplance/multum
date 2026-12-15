@@ -5,6 +5,62 @@ import UniformTypeIdentifiers
 import MultumCore
 import MultumProviders
 
+public struct ForwardAttachmentRef: Hashable, Codable, Sendable {
+    public let messageID: UUID
+    public let attachmentID: UUID
+
+    public init(messageID: UUID, attachmentID: UUID) {
+        self.messageID = messageID
+        self.attachmentID = attachmentID
+    }
+}
+
+public struct StagedForwardDraft: Identifiable, Sendable {
+    public let id = UUID()
+    public let conversationID: UUID
+    public let text: String
+    public let fileURLs: [URL]
+
+    public init(conversationID: UUID, text: String, fileURLs: [URL]) {
+        self.conversationID = conversationID
+        self.text = text
+        self.fileURLs = fileURLs
+    }
+}
+
+public struct ForwardDragPayload: Identifiable, Codable, Sendable {
+    public static let prefix = "multum-forward:"
+    public let messageIDs: [UUID]
+    public let attachments: [ForwardAttachmentRef]
+
+    public var id: String { encodedString() }
+
+    public init(messageIDs: [UUID], attachments: [ForwardAttachmentRef]) {
+        self.messageIDs = messageIDs
+        self.attachments = attachments
+    }
+
+    public func encodedString() -> String {
+        guard let data = try? JSONEncoder().encode(self),
+              let json = String(data: data, encoding: .utf8) else {
+            return Self.prefix + "{}"
+        }
+        return Self.prefix + json
+    }
+
+    public static func decode(from string: String) -> ForwardDragPayload? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix(prefix) else { return nil }
+        let json = String(trimmed.dropFirst(prefix.count))
+        guard let data = json.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(ForwardDragPayload.self, from: data),
+              (!payload.messageIDs.isEmpty || !payload.attachments.isEmpty) else {
+            return nil
+        }
+        return payload
+    }
+}
+
 public enum StorageProfile: String, Sendable {
     case personal
     case demo
@@ -65,6 +121,7 @@ public final class AppState {
     public var showOnlyUnread: Bool = false
 
     public var replyTarget: Message?
+    public var pendingStagedDraft: StagedForwardDraft? = nil
     public var activeSummary: IntelligenceSummary?
     public var smartReplies: [String] = []
     public var isSummarizing: Bool = false
@@ -105,6 +162,11 @@ public final class AppState {
     private var prefetchTask: Task<Void, Never>?
     private var bufferedConversationsByAccount: [UUID: [NativeConversationUpdate]] = [:]
     private var bufferedMessagesByAccount: [UUID: [(ProviderID, [NativeMessagePayload])]] = [:]
+    private var pendingLatestHistorySyncUntil: [String: Date] = [:]
+
+    private func historySyncKey(accountID: UUID, conversationRemoteID: String) -> String {
+        "\(accountID.uuidString)|\(conversationRemoteID)"
+    }
 
     public init(storageProfile: StorageProfile = .resolveCurrent()) {
         self.storageProfile = storageProfile
@@ -275,6 +337,8 @@ public final class AppState {
                     nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: currentMessages)
                     if acc.providerID == .telegram {
                         isLoadingMessages = true
+                        let syncKey = historySyncKey(accountID: acc.id, conversationRemoteID: conv.remoteID)
+                        pendingLatestHistorySyncUntil[syncKey] = Date().addingTimeInterval(10)
                         nativeProtocols.syncMessages(account: acc, conversation: conv)
                         DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
                             guard let self, self.selectedConversationID == id else { return }
@@ -293,6 +357,16 @@ public final class AppState {
                         guard !fetched.isEmpty else { return }
                         Task {
                             try? await store.upsertMessages(fetched)
+                            if let minTs = fetched.map(\.timestamp).min(),
+                               let maxTs = fetched.map(\.timestamp).max() {
+                                _ = try? await store.reconcileMessagesInRange(
+                                    conversationID: conv.id,
+                                    keepingRemoteIDs: Set(fetched.map(\.remoteID)),
+                                    minTimestamp: minTs,
+                                    maxTimestamp: maxTs,
+                                    includeNewerThanMax: true
+                                )
+                            }
                             let persisted = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
                             if let lastMsg = persisted.last {
                                 var updatedConv = conv
@@ -328,6 +402,16 @@ public final class AppState {
                             let fetched = try await provider.syncMessages(account: acc, conversation: conv, credentials: creds)
                             if !fetched.isEmpty {
                                 try await store.upsertMessages(fetched)
+                                if let minTs = fetched.map(\.timestamp).min(),
+                                   let maxTs = fetched.map(\.timestamp).max() {
+                                    _ = try? await store.reconcileMessagesInRange(
+                                        conversationID: conv.id,
+                                        keepingRemoteIDs: Set(fetched.map(\.remoteID)),
+                                        minTimestamp: minTs,
+                                        maxTimestamp: maxTs,
+                                        includeNewerThanMax: true
+                                    )
+                                }
                                 if self.selectedConversationID == id {
                                     self.messages = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
                                     self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
@@ -407,14 +491,19 @@ public final class AppState {
         }
     }
 
-    public func sendMessage(text: String, explicitReplyTo: Message? = nil, explicitSubject: String? = nil) async {
+    public func sendMessage(
+        text: String,
+        explicitReplyTo: Message? = nil,
+        explicitSubject: String? = nil,
+        targetConversation: Conversation? = nil
+    ) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              let conv = selectedConversation,
+              let conv = targetConversation ?? selectedConversation,
               let acc = account(for: conv.accountID),
               let store else { return }
 
-        let targetReply = explicitReplyTo ?? replyTarget
+        let targetReply = explicitReplyTo ?? (targetConversation == nil ? replyTarget : nil)
         let replyPreviewText = Self.replyPreviewText(for: targetReply)
         let tempRemoteID = "local-\(UUID().uuidString)"
         let optimistic = Message(
@@ -435,7 +524,9 @@ public final class AppState {
             replyToPreview: replyPreviewText
         )
 
-        replyTarget = nil
+        if targetConversation == nil || conv.id == selectedConversationID {
+            replyTarget = nil
+        }
         if selectedConversationID == conv.id {
             messages.append(optimistic)
         }
@@ -522,9 +613,10 @@ public final class AppState {
         fileURL: URL,
         caption: String = "",
         explicitReplyTo: Message? = nil,
-        explicitSubject: String? = nil
+        explicitSubject: String? = nil,
+        targetConversation: Conversation? = nil
     ) async {
-        guard let conv = selectedConversation,
+        guard let conv = targetConversation ?? selectedConversation,
               let acc = account(for: conv.accountID),
               let store else { return }
 
@@ -562,7 +654,7 @@ public final class AppState {
             localPath: stagedURL.path
         )
 
-        let targetReply = explicitReplyTo ?? replyTarget
+        let targetReply = explicitReplyTo ?? (targetConversation == nil ? replyTarget : nil)
         let replyPreviewText = Self.replyPreviewText(for: targetReply)
         let optimistic = Message(
             conversationID: conv.id,
@@ -583,7 +675,9 @@ public final class AppState {
             attachments: [localAttachment]
         )
 
-        replyTarget = nil
+        if targetConversation == nil || conv.id == selectedConversationID {
+            replyTarget = nil
+        }
         if selectedConversationID == conv.id {
             messages.append(optimistic)
         }
@@ -604,6 +698,175 @@ public final class AppState {
             account: acc,
             replyTo: targetReply
         )
+    }
+
+    public func forward(
+        messageIDs: [UUID],
+        attachmentRefs: [ForwardAttachmentRef],
+        to recipients: [Conversation]
+    ) async {
+        guard !recipients.isEmpty else { return }
+
+        var messageByID: [UUID: Message] = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        let neededIDs = Set(messageIDs).union(attachmentRefs.map(\.messageID))
+        let missingIDs = neededIDs.filter { messageByID[$0] == nil }
+        if !missingIDs.isEmpty, let selID = selectedConversationID, let dbMsgs = try? await store?.fetchMessages(conversationID: selID) {
+            for msg in dbMsgs where messageByID[msg.id] == nil {
+                messageByID[msg.id] = msg
+            }
+        }
+
+        let orderedMessages = Array(Set(messageIDs))
+            .compactMap { messageByID[$0] }
+            .sorted { $0.timestamp < $1.timestamp }
+
+        let selectedMessageIDSet = Set(orderedMessages.map(\.id))
+        let standaloneRefs = attachmentRefs.filter { !selectedMessageIDSet.contains($0.messageID) }
+
+        var sentSomething = false
+
+        for msg in orderedMessages {
+            let cleanBody = Self.forwardableBodyText(for: msg)
+            if msg.attachments.isEmpty {
+                guard !cleanBody.isEmpty else { continue }
+                for recipient in recipients {
+                    await sendMessage(text: cleanBody, targetConversation: recipient)
+                    sentSomething = true
+                }
+            } else {
+                var resolvedURLs: [URL] = []
+                for att in msg.attachments {
+                    if let url = await resolveLocalFileURL(for: att, in: msg) {
+                        resolvedURLs.append(url)
+                    }
+                }
+                if resolvedURLs.isEmpty {
+                    if !cleanBody.isEmpty {
+                        for recipient in recipients {
+                            await sendMessage(text: cleanBody, targetConversation: recipient)
+                            sentSomething = true
+                        }
+                    }
+                } else {
+                    for recipient in recipients {
+                        for (idx, fileURL) in resolvedURLs.enumerated() {
+                            await sendAttachment(
+                                fileURL: fileURL,
+                                caption: idx == 0 ? cleanBody : "",
+                                targetConversation: recipient
+                            )
+                            sentSomething = true
+                        }
+                    }
+                }
+            }
+        }
+
+        for ref in standaloneRefs {
+            guard let parentMsg = messageByID[ref.messageID],
+                  let att = parentMsg.attachments.first(where: { $0.id == ref.attachmentID }),
+                  let fileURL = await resolveLocalFileURL(for: att, in: parentMsg) else {
+                continue
+            }
+            for recipient in recipients {
+                await sendAttachment(fileURL: fileURL, caption: "", targetConversation: recipient)
+                sentSomething = true
+            }
+        }
+
+        if sentSomething {
+            if recipients.count == 1 {
+                lastSyncBanner = "Forwarded to \(recipients[0].title)"
+            } else {
+                lastSyncBanner = "Forwarded to \(recipients.count) chats"
+            }
+        }
+    }
+
+    public func stageForwardDraft(
+        messageIDs: [UUID],
+        attachmentRefs: [ForwardAttachmentRef],
+        into targetConversation: Conversation
+    ) async {
+        var messageByID: [UUID: Message] = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        let neededIDs = Set(messageIDs).union(attachmentRefs.map(\.messageID))
+        let missingIDs = neededIDs.filter { messageByID[$0] == nil }
+        if !missingIDs.isEmpty, let selID = selectedConversationID, let dbMsgs = try? await store?.fetchMessages(conversationID: selID) {
+            for msg in dbMsgs where messageByID[msg.id] == nil {
+                messageByID[msg.id] = msg
+            }
+        }
+
+        let orderedMessages = Array(Set(messageIDs))
+            .compactMap { messageByID[$0] }
+            .sorted { $0.timestamp < $1.timestamp }
+
+        let selectedMessageIDSet = Set(orderedMessages.map(\.id))
+        let standaloneRefs = attachmentRefs.filter { !selectedMessageIDSet.contains($0.messageID) }
+
+        var textParts: [String] = []
+        var resolvedURLs: [URL] = []
+
+        for msg in orderedMessages {
+            let cleanBody = Self.forwardableBodyText(for: msg)
+            if !cleanBody.isEmpty {
+                textParts.append(cleanBody)
+            }
+            for att in msg.attachments {
+                if let url = await resolveLocalFileURL(for: att, in: msg) {
+                    resolvedURLs.append(url)
+                }
+            }
+        }
+
+        for ref in standaloneRefs {
+            guard let parentMsg = messageByID[ref.messageID],
+                  let att = parentMsg.attachments.first(where: { $0.id == ref.attachmentID }),
+                  let url = await resolveLocalFileURL(for: att, in: parentMsg) else {
+                continue
+            }
+            resolvedURLs.append(url)
+        }
+
+        let combinedText = textParts.joined(separator: "\n\n")
+        guard !combinedText.isEmpty || !resolvedURLs.isEmpty else { return }
+
+        pendingStagedDraft = StagedForwardDraft(
+            conversationID: targetConversation.id,
+            text: combinedText,
+            fileURLs: resolvedURLs
+        )
+        await selectConversation(targetConversation.id)
+    }
+
+    private func resolveLocalFileURL(for attachment: MessageAttachment, in message: Message) async -> URL? {
+        if let path = attachment.localPath,
+           !path.isEmpty,
+           FileManager.default.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        if let downloaded = await downloadAttachment(message: message, attachment: attachment),
+           FileManager.default.fileExists(atPath: downloaded) {
+            return URL(fileURLWithPath: downloaded)
+        }
+        return nil
+    }
+
+    private static func forwardableBodyText(for message: Message) -> String {
+        let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if !message.attachments.isEmpty {
+            let lower = trimmed.lowercased()
+            let placeholders: Set<String> = [
+                "[voice message]", "[audio]", "voice message", "audio message",
+                "🎤 voice message", "🎵 audio", "voice_message.ogg", "voice message.ogg",
+                "[sticker]", "sticker", "animatedsticker.tgs", "📎 animatedsticker.tgs"
+            ]
+            if placeholders.contains(lower) {
+                return ""
+            }
+        }
+        return trimmed
     }
 
     public func retryMessage(_ message: Message) async {
@@ -927,6 +1190,14 @@ public final class AppState {
         let summary = await syncCoordinator.syncAllAccounts()
         connectNativeAccounts()
         syncWebAccounts()
+        if let conv = selectedConversation,
+           let acc = account(for: conv.accountID),
+           !acc.isDemo,
+           acc.providerID == .telegram {
+            let syncKey = historySyncKey(accountID: acc.id, conversationRemoteID: conv.remoteID)
+            pendingLatestHistorySyncUntil[syncKey] = Date().addingTimeInterval(10)
+            nativeProtocols.syncMessages(account: acc, conversation: conv)
+        }
         await reloadAll()
         if !summary.errors.isEmpty {
             lastSyncBanner = summary.errors.joined(separator: "; ")
@@ -1154,11 +1425,35 @@ public final class AppState {
                         try? await store.upsertConversation(updatedConv)
                     }
                 }
+                let syncKey = historySyncKey(accountID: accountID, conversationRemoteID: convRemoteID)
+                var reconciledDeletions = 0
+                if !isLoadingOlderMessages,
+                   let deadline = pendingLatestHistorySyncUntil[syncKey] {
+                    if deadline >= Date() {
+                        if let minTs = mapped.map(\.timestamp).min(),
+                           let maxTs = mapped.map(\.timestamp).max() {
+                            reconciledDeletions = (try? await store.reconcileMessagesInRange(
+                                conversationID: conv.id,
+                                keepingRemoteIDs: Set(mapped.map(\.remoteID)),
+                                minTimestamp: minTs,
+                                maxTimestamp: maxTs,
+                                includeNewerThanMax: true
+                            )) ?? 0
+                        }
+                        if mapped.count > 1 {
+                            pendingLatestHistorySyncUntil.removeValue(forKey: syncKey)
+                        }
+                    } else {
+                        pendingLatestHistorySyncUntil.removeValue(forKey: syncKey)
+                    }
+                }
                 if self.selectedConversationID == conv.id {
                     touchedSelected = true
                     if mapped.contains(where: { !$0.isOutgoing }) {
                         selectedHasIncoming = true
                     }
+                } else if reconciledDeletions > 0 {
+                    self.scheduleDebouncedReload()
                 }
             }
         }

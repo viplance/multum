@@ -89,9 +89,12 @@ struct AnimatedStickerAttachmentView: View {
     let hasRemotePayload: Bool
     let isOutgoing: Bool
     let isDownloading: Bool
+    var isSelected: Bool = false
     let onDownload: () -> Void
     let onPreview: (URL) -> Void
     let onSave: (URL) -> Void
+    var onToggleSelect: (() -> Void)? = nil
+    var onForward: (() -> Void)? = nil
 
     var body: some View {
         if let localURL {
@@ -106,8 +109,11 @@ struct AnimatedStickerAttachmentView: View {
                 AttachmentBubbleCard.contextMenuItems(
                     url: localURL,
                     primaryTitle: "View",
+                    isSelected: isSelected,
                     onPreview: onPreview,
-                    onSave: onSave
+                    onSave: onSave,
+                    onToggleSelect: onToggleSelect,
+                    onForward: onForward
                 )
             }
         } else {
@@ -166,6 +172,13 @@ struct AnimatedStickerAttachmentView: View {
             }
             .buttonStyle(.plain)
             .disabled(!hasRemotePayload || isDownloading)
+            .contextMenu {
+                AttachmentBubbleCard.selectionContextMenuItems(
+                    isSelected: isSelected,
+                    onToggleSelect: onToggleSelect,
+                    onForward: onForward
+                )
+            }
         }
     }
 }
