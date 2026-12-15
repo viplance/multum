@@ -396,22 +396,45 @@ public final class NativeProtocolManager {
         conversation: Conversation,
         message: Message
     ) async throws {
+        try await deleteMessages(account: account, conversation: conversation, messages: [message])
+    }
+
+    public func deleteMessages(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message]
+    ) async throws {
+        let serverMessages = messages.filter {
+            !$0.remoteID.isEmpty && !$0.remoteID.hasPrefix("local-")
+        }
+        guard !serverMessages.isEmpty else { return }
+
         switch account.providerID {
         case .whatsapp:
             guard let session = whatsappSessions[account.id], session.isLoggedIn else {
                 throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
             }
             let chatRemoteID = conversation.remoteID
-            let targetID = message.remoteID
-            let targetSenderID = message.senderID
-            let targetIsFromMe = message.isOutgoing
+            let targets = serverMessages.map { (id: $0.remoteID, senderID: $0.senderID, isFromMe: $0.isOutgoing) }
             try await Task.detached(priority: .userInitiated) {
-                try session.revokeMessage(
-                    chatRemoteID: chatRemoteID,
-                    targetMessageID: targetID,
-                    targetSenderID: targetSenderID,
-                    targetIsFromMe: targetIsFromMe
-                )
+                for target in targets {
+                    try session.revokeMessage(
+                        chatRemoteID: chatRemoteID,
+                        targetMessageID: target.id,
+                        targetSenderID: target.senderID,
+                        targetIsFromMe: target.isFromMe
+                    )
+                }
+            }.value
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let remoteIDs = serverMessages.map(\.remoteID)
+            try await Task.detached(priority: .userInitiated) {
+                try session.deleteMessages(chatRemoteID: chatRemoteID, messageRemoteIDs: remoteIDs, revoke: true)
             }.value
 
         default:

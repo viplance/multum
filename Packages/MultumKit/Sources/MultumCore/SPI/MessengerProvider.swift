@@ -74,11 +74,24 @@ public protocol MessengerProvider: Sendable {
         subject: String?,
         credentials: AccountCredentials
     ) async throws -> Message
+    func deleteMessages(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws
     func disconnect(account: Account) async
 }
 
 public extension MessengerProvider {
     func markConversationRead(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {}
+
+    func deleteMessages(
         account: Account,
         conversation: Conversation,
         messages: [Message],

@@ -322,6 +322,20 @@ struct ChatDetailView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
 
+            if !selectedMessageIDs.isEmpty {
+                Button(role: .destructive) {
+                    let toDelete = appState.messages.filter { selectedMessageIDs.contains($0.id) }
+                    clearSelection()
+                    Task {
+                        await appState.deleteMessages(toDelete)
+                    }
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
             Button("Cancel") {
                 clearSelection()
             }

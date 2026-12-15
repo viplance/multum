@@ -832,6 +832,58 @@ func (t *TelegramClient) MarkRead(chatRemoteID string, maxMessageID int) error {
 	return err
 }
 
+// DeleteMessages deletes one or more messages in a chat for everyone (when revoke is true) via Telegram MTProto.
+func (t *TelegramClient) DeleteMessages(chatRemoteID string, messageIDsCSV string, revoke bool) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+
+	var ids []int
+	for _, rawPart := range strings.Split(messageIDsCSV, ",") {
+		part := strings.TrimSpace(rawPart)
+		part = strings.TrimPrefix(part, "tg-")
+		if part == "" {
+			continue
+		}
+		if msgID, err := strconv.Atoi(part); err == nil && msgID > 0 {
+			ids = append(ids, msgID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	if ch, isChannel := peer.(*tg.InputPeerChannel); isChannel {
+		_, err := t.client.API().ChannelsDeleteMessages(ctx, &tg.ChannelsDeleteMessagesRequest{
+			Channel: &tg.InputChannel{
+				ChannelID:  ch.ChannelID,
+				AccessHash: ch.AccessHash,
+			},
+			ID: ids,
+		})
+		return err
+	}
+
+	_, err := t.client.API().MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
+		Revoke: revoke,
+		ID:     ids,
+	})
+	return err
+}
+
 // StartCall initiates an outgoing Telegram VoIP call signal (PhoneRequestCall) and returns the server call ID.
 func (t *TelegramClient) StartCall(chatRemoteID string, isVideo bool) (string, error) {
 	baseCtx := t.currentRunCtx()

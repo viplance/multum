@@ -2176,30 +2176,50 @@ public final class AppState {
     }
 
     public func deleteMessage(_ message: Message) async {
-        guard let store,
-              let conv = selectedConversation ?? conversations.first(where: { $0.id == message.conversationID }),
-              let acc = account(for: message.accountID) else { return }
+        await deleteMessages([message])
+    }
 
-        do {
-            if !acc.isDemo, acc.providerID == .whatsapp {
-                try await nativeProtocols.deleteMessage(account: acc, conversation: conv, message: message)
+    public func deleteMessages(_ messagesToDelete: [Message]) async {
+        guard !messagesToDelete.isEmpty, let store else { return }
+
+        let grouped = Dictionary(grouping: messagesToDelete, by: \.conversationID)
+        var anyFailed = false
+
+        for (convID, group) in grouped {
+            guard let conv = (selectedConversation?.id == convID ? selectedConversation : nil)
+                ?? conversations.first(where: { $0.id == convID }),
+                  let acc = account(for: conv.accountID) else {
+                continue
             }
-            try await store.deleteMessage(id: message.id)
-            messages.removeAll { $0.id == message.id }
-            if replyTarget?.id == message.id {
-                replyTarget = nil
+
+            do {
+                if !acc.isDemo {
+                    if acc.providerID == .whatsapp || acc.providerID == .telegram {
+                        try await nativeProtocols.deleteMessages(account: acc, conversation: conv, messages: group)
+                    } else if let provider = registry.provider(for: acc.providerID) {
+                        let creds = keychain.load(for: acc.id)
+                        try await provider.deleteMessages(account: acc, conversation: conv, messages: group, credentials: creds)
+                    }
+                }
+
+                let deletedIDs = Set(group.map(\.id))
+                for msg in group {
+                    try await store.deleteMessage(id: msg.id)
+                }
+                messages.removeAll { deletedIDs.contains($0.id) }
+                if let replyID = replyTarget?.id, deletedIDs.contains(replyID) {
+                    replyTarget = nil
+                }
+                try? await store.refreshConversationPreview(conversationID: conv.id)
+            } catch {
+                anyFailed = true
+                lastSyncBanner = "Delete failed: \(error.localizedDescription)"
             }
-            if let last = messages.last {
-                var updatedConv = conv
-                updatedConv.lastMessageAt = last.timestamp
-                updatedConv.lastMessagePreview = last.body.isEmpty
-                    ? (last.attachments.first.map { TGSStickerDecoder.attachmentPreviewLabel(filename: $0.filename, mimeType: $0.mimeType) } ?? "")
-                    : TGSStickerDecoder.humanReadablePreview(last.body)
-                try? await store.upsertConversation(updatedConv)
-            }
-            await reloadAll()
-        } catch {
-            lastSyncBanner = "Delete failed: \(error.localizedDescription)"
+        }
+
+        await reloadAll()
+        if !anyFailed && messagesToDelete.count > 1 {
+            lastSyncBanner = "Deleted \(messagesToDelete.count) messages"
         }
     }
 

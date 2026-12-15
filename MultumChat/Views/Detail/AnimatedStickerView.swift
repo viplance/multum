@@ -95,6 +95,7 @@ struct AnimatedStickerAttachmentView: View {
     let onSave: (URL) -> Void
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
+    var messageContextMenu: (() -> AnyView)? = nil
 
     var body: some View {
         if let localURL {
@@ -113,7 +114,8 @@ struct AnimatedStickerAttachmentView: View {
                     onPreview: onPreview,
                     onSave: onSave,
                     onToggleSelect: onToggleSelect,
-                    onForward: onForward
+                    onForward: onForward,
+                    messageContextMenu: messageContextMenu
                 )
             }
         } else {
@@ -176,7 +178,8 @@ struct AnimatedStickerAttachmentView: View {
                 AttachmentBubbleCard.selectionContextMenuItems(
                     isSelected: isSelected,
                     onToggleSelect: onToggleSelect,
-                    onForward: onForward
+                    onForward: onForward,
+                    messageContextMenu: messageContextMenu
                 )
             }
         }

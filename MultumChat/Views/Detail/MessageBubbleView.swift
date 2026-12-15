@@ -31,8 +31,52 @@ struct MessageBubbleView: View {
     var onForwardAttachment: ((MessageAttachment) -> Void)? = nil
     var dragPayloadString: (() -> String)? = nil
     var attachmentDragPayloadString: ((MessageAttachment) -> String)? = nil
+    @State private var reactionUsageVersion = 0
+    @State private var isReactionGridPresented = false
 
-    private static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "🎉", "👏", "💯"]
+    @MainActor
+    private static var reactionImageCache: [String: Image] = [:]
+
+    @MainActor
+    private static func reactionEmojiImage(_ emoji: String) -> Image {
+        if let cached = reactionImageCache[emoji] {
+            return cached
+        }
+        let pointSize: CGFloat = 17
+        let canvas = CGSize(width: 22, height: 22)
+        #if os(macOS)
+        let nsImage = NSImage(size: canvas, flipped: false) { rect in
+            let font = NSFont.systemFont(ofSize: pointSize)
+            let attrs: [NSAttributedString.Key: Any] = [.font: font]
+            let attrStr = NSAttributedString(string: emoji, attributes: attrs)
+            let size = attrStr.size()
+            let origin = CGPoint(
+                x: (rect.width - size.width) / 2,
+                y: (rect.height - size.height) / 2
+            )
+            attrStr.draw(at: origin)
+            return true
+        }
+        nsImage.isTemplate = false
+        let img = Image(nsImage: nsImage)
+        #else
+        let renderer = UIGraphicsImageRenderer(size: canvas)
+        let uiImage = renderer.image { _ in
+            let font = UIFont.systemFont(ofSize: pointSize)
+            let attrs: [NSAttributedString.Key: Any] = [.font: font]
+            let attrStr = NSAttributedString(string: emoji, attributes: attrs)
+            let size = attrStr.size()
+            let origin = CGPoint(
+                x: (canvas.width - size.width) / 2,
+                y: (canvas.height - size.height) / 2
+            )
+            attrStr.draw(at: origin)
+        }
+        let img = Image(uiImage: uiImage.withRenderingMode(.alwaysOriginal))
+        #endif
+        reactionImageCache[emoji] = img
+        return img
+    }
 
     /// Ensures text-presentation emojis like bare U+2764 (`❤`) render as color emoji (`❤️`).
     private static func normalizedReactionEmoji(_ raw: String) -> String {
@@ -191,7 +235,8 @@ struct MessageBubbleView: View {
                                 onSave: { url in onSaveAttachment?(attachment, url) },
                                 onToggleSelect: { onToggleSelectAttachment?(attachment) },
                                 onForward: { onForwardAttachment?(attachment) },
-                                dragPayloadString: attachmentDragPayloadString.map { fn in { fn(attachment) } }
+                                dragPayloadString: attachmentDragPayloadString.map { fn in { fn(attachment) } },
+                                messageContextMenu: { AnyView(messageContextMenuItems) }
                             )
                         }
                     }
@@ -200,7 +245,6 @@ struct MessageBubbleView: View {
                         Text(message.body)
                             .font(.body)
                             .foregroundStyle(message.isOutgoing ? .white : .primary)
-                            .textSelection(.enabled)
                     }
 
                     HStack(spacing: 4) {
@@ -235,6 +279,29 @@ struct MessageBubbleView: View {
                         .strokeBorder(isMessageSelected ? Color.accentColor : Color.clear, lineWidth: 2)
                 )
                 .modifier(OptionalDraggableModifier(payloadProvider: dragPayloadString))
+                .popover(isPresented: $isReactionGridPresented) {
+                    let _ = reactionUsageVersion
+                    let allEmojis = ReactionUsageStore.shared.orderedAllReactions()
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.fixed(36), spacing: 6), count: 5),
+                        spacing: 6
+                    ) {
+                        ForEach(allEmojis, id: \.self) { emoji in
+                            Button {
+                                ReactionUsageStore.shared.recordUsage(of: emoji)
+                                reactionUsageVersion += 1
+                                onReact?(emoji)
+                                isReactionGridPresented = false
+                            } label: {
+                                Text(emoji)
+                                    .font(.title2)
+                                    .frame(width: 34, height: 34)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(12)
+                }
 
                 if message.isOutgoing && message.deliveryStatus == .failed {
                     HStack(spacing: 6) {
@@ -261,6 +328,10 @@ struct MessageBubbleView: View {
                     HStack(spacing: 4) {
                         ForEach(groupedReactions, id: \.emoji) { entry in
                             Button {
+                                if !entry.isMine {
+                                    ReactionUsageStore.shared.recordUsage(of: entry.emoji)
+                                    reactionUsageVersion += 1
+                                }
                                 onReact?(entry.emoji)
                             } label: {
                                 HStack(spacing: 3) {
@@ -294,46 +365,77 @@ struct MessageBubbleView: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
-            if let onForwardMessage {
-                Button("Forward...", systemImage: "arrowshape.turn.up.right") {
-                    onForwardMessage()
-                }
-            }
-            if let onToggleSelectMessage {
-                Button(
-                    isMessageSelected ? "Deselect" : "Select",
-                    systemImage: isMessageSelected ? "checkmark.circle.fill" : "checkmark.circle"
-                ) {
-                    onToggleSelectMessage()
-                }
-            }
-            if let onReact {
-                Menu("React", systemImage: "face.smiling") {
-                    ForEach(Self.quickReactions, id: \.self) { emoji in
-                        Button(emoji) {
-                            onReact(emoji)
-                        }
-                    }
-                }
-            }
-            if message.isOutgoing && message.deliveryStatus == .failed, let onRetry {
-                Button("Retry", systemImage: "arrow.clockwise") {
-                    onRetry()
-                }
-            }
-            Button("Reply", systemImage: "arrowshape.turn.up.left") {
-                onReply()
-            }
-            if let onDelete {
-                Divider()
-                Button("Delete Message", systemImage: "trash", role: .destructive) {
-                    onDelete()
-                }
-            }
+            messageContextMenuItems
         }
         .onTapGesture {
             if isSelectionMode {
                 onToggleSelectMessage?()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var messageContextMenuItems: some View {
+        if let onReact {
+            let _ = reactionUsageVersion
+            let topEmojis = ReactionUsageStore.shared.topReactions(limit: 6)
+            ControlGroup {
+                ForEach(topEmojis, id: \.self) { emoji in
+                    Button {
+                        ReactionUsageStore.shared.recordUsage(of: emoji)
+                        reactionUsageVersion += 1
+                        onReact(emoji)
+                    } label: {
+                        Self.reactionEmojiImage(emoji)
+                    }
+                    .accessibilityLabel(emoji)
+                }
+                Button {
+                    isReactionGridPresented = true
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .accessibilityLabel("More Reactions")
+            }
+            .controlGroupStyle(.palette)
+            Divider()
+        }
+        let trimmedBody = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedBody.isEmpty {
+            Button("Copy Text", systemImage: "doc.on.doc") {
+                #if os(macOS)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(message.body, forType: .string)
+                #else
+                UIPasteboard.general.string = message.body
+                #endif
+            }
+        }
+        if let onForwardMessage {
+            Button("Forward...", systemImage: "arrowshape.turn.up.right") {
+                onForwardMessage()
+            }
+        }
+        if let onToggleSelectMessage {
+            Button(
+                isMessageSelected ? "Deselect" : "Select",
+                systemImage: isMessageSelected ? "checkmark.circle.fill" : "checkmark.circle"
+            ) {
+                onToggleSelectMessage()
+            }
+        }
+        if message.isOutgoing && message.deliveryStatus == .failed, let onRetry {
+            Button("Retry", systemImage: "arrow.clockwise") {
+                onRetry()
+            }
+        }
+        Button("Reply", systemImage: "arrowshape.turn.up.left") {
+            onReply()
+        }
+        if let onDelete {
+            Divider()
+            Button("Delete Message", systemImage: "trash", role: .destructive) {
+                onDelete()
             }
         }
     }
@@ -397,6 +499,7 @@ struct AttachmentBubbleCard: View {
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
     var dragPayloadString: (() -> String)? = nil
+    var messageContextMenu: (() -> AnyView)? = nil
 
     private var localURL: URL? {
         guard let path = attachment.localPath,
@@ -475,7 +578,8 @@ struct AttachmentBubbleCard: View {
                     onPreview: onPreview,
                     onSave: onSave,
                     onToggleSelect: onToggleSelect,
-                    onForward: onForward
+                    onForward: onForward,
+                    messageContextMenu: messageContextMenu
                 )
             } else if isImage {
                 imageAttachmentView
@@ -492,7 +596,8 @@ struct AttachmentBubbleCard: View {
                     onPreview: onPreview,
                     onSave: onSave,
                     onToggleSelect: onToggleSelect,
-                    onForward: onForward
+                    onForward: onForward,
+                    messageContextMenu: messageContextMenu
                 )
             } else if isAudio {
                 VoiceMessageAttachmentView(
@@ -505,7 +610,8 @@ struct AttachmentBubbleCard: View {
                     onDownload: onDownload,
                     onSave: onSave,
                     onToggleSelect: onToggleSelect,
-                    onForward: onForward
+                    onForward: onForward,
+                    messageContextMenu: messageContextMenu
                 )
             } else {
                 documentAttachmentView
@@ -605,7 +711,8 @@ struct AttachmentBubbleCard: View {
                 Self.selectionContextMenuItems(
                     isSelected: isSelected,
                     onToggleSelect: onToggleSelect,
-                    onForward: onForward
+                    onForward: onForward,
+                    messageContextMenu: messageContextMenu
                 )
             }
         }
@@ -727,7 +834,8 @@ struct AttachmentBubbleCard: View {
                 Self.selectionContextMenuItems(
                     isSelected: isSelected,
                     onToggleSelect: onToggleSelect,
-                    onForward: onForward
+                    onForward: onForward,
+                    messageContextMenu: messageContextMenu
                 )
             }
         }
@@ -742,7 +850,8 @@ struct AttachmentBubbleCard: View {
             onPreview: onPreview,
             onSave: onSave,
             onToggleSelect: onToggleSelect,
-            onForward: onForward
+            onForward: onForward,
+            messageContextMenu: messageContextMenu
         )
     }
 
@@ -750,7 +859,8 @@ struct AttachmentBubbleCard: View {
     static func selectionContextMenuItems(
         isSelected: Bool,
         onToggleSelect: (() -> Void)?,
-        onForward: (() -> Void)?
+        onForward: (() -> Void)?,
+        messageContextMenu: (() -> AnyView)? = nil
     ) -> some View {
         if let onForward {
             Button {
@@ -769,6 +879,10 @@ struct AttachmentBubbleCard: View {
                 )
             }
         }
+        if let messageContextMenu {
+            Divider()
+            messageContextMenu()
+        }
     }
 
     @ViewBuilder
@@ -779,7 +893,8 @@ struct AttachmentBubbleCard: View {
         onPreview: @escaping (URL) -> Void,
         onSave: @escaping (URL) -> Void,
         onToggleSelect: (() -> Void)? = nil,
-        onForward: (() -> Void)? = nil
+        onForward: (() -> Void)? = nil,
+        messageContextMenu: (() -> AnyView)? = nil
     ) -> some View {
         Button {
             onPreview(url)
@@ -799,12 +914,13 @@ struct AttachmentBubbleCard: View {
         }
         #endif
 
-        if onForward != nil || onToggleSelect != nil {
+        if onForward != nil || onToggleSelect != nil || messageContextMenu != nil {
             Divider()
             selectionContextMenuItems(
                 isSelected: isSelected,
                 onToggleSelect: onToggleSelect,
-                onForward: onForward
+                onForward: onForward,
+                messageContextMenu: messageContextMenu
             )
         }
     }
@@ -869,6 +985,7 @@ private struct VideoMessageAttachmentView: View {
     let onSave: (URL) -> Void
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
+    var messageContextMenu: (() -> AnyView)? = nil
 
     @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
     @State private var player: AVPlayer?
@@ -891,7 +1008,8 @@ private struct VideoMessageAttachmentView: View {
                             },
                             onSave: onSave,
                             onToggleSelect: onToggleSelect,
-                            onForward: onForward
+                            onForward: onForward,
+                            messageContextMenu: messageContextMenu
                         )
                     }
             } else {
@@ -900,7 +1018,8 @@ private struct VideoMessageAttachmentView: View {
                         AttachmentBubbleCard.selectionContextMenuItems(
                             isSelected: isSelected,
                             onToggleSelect: onToggleSelect,
-                            onForward: onForward
+                            onForward: onForward,
+                            messageContextMenu: messageContextMenu
                         )
                     }
             }
@@ -1154,6 +1273,7 @@ private struct VoiceMessageAttachmentView: View {
     let onSave: (URL) -> Void
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
+    var messageContextMenu: (() -> AnyView)? = nil
 
     @ObservedObject private var player = VoiceMessagePlayer.shared
     @ObservedObject private var transcriber = VoiceTranscriptionService.shared
@@ -1394,12 +1514,13 @@ private struct VoiceMessageAttachmentView: View {
                     onDownload()
                 }
             }
-            if onForward != nil || onToggleSelect != nil {
+            if onForward != nil || onToggleSelect != nil || messageContextMenu != nil {
                 Divider()
                 AttachmentBubbleCard.selectionContextMenuItems(
                     isSelected: isSelected,
                     onToggleSelect: onToggleSelect,
-                    onForward: onForward
+                    onForward: onForward,
+                    messageContextMenu: messageContextMenu
                 )
             }
         }

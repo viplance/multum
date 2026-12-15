@@ -250,6 +250,15 @@ public final class TelegramNativeSession: @unchecked Sendable {
         try client.markRead(chatRemoteID, maxMessageID: maxMessageID)
     }
 
+    public func deleteMessages(chatRemoteID: String, messageRemoteIDs: [String], revoke: Bool = true) throws {
+        let csv = messageRemoteIDs
+            .map { $0.hasPrefix("tg-") ? String($0.dropFirst(3)) : $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: ",")
+        guard !csv.isEmpty else { return }
+        try client.deleteMessages(chatRemoteID, messageIDsCSV: csv, revoke: revoke)
+    }
+
     public func startCall(chatRemoteID: String, isVideo: Bool) throws -> String {
         var callErr: NSError?
         let callID = client.startCall(chatRemoteID, isVideo: isVideo, error: &callErr)
