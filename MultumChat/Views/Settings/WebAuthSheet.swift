@@ -2,6 +2,11 @@ import SwiftUI
 import WebKit
 import MultumCore
 import MultumProviders
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 private let desktopSafariUserAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
@@ -19,6 +24,7 @@ struct WebAuthSheet: View {
     @State private var dataStore: WKWebsiteDataStore
     @State private var webViewHolder = WebViewHolder()
     @State private var statusText: String = "Waiting for sign-in..."
+    @State private var canCompleteLinkedIn = false
     @State private var didComplete = false
     @State private var recoverySession: (any WebAccountRecoverySession)?
 
@@ -86,14 +92,14 @@ struct WebAuthSheet: View {
                         Button("Done") {
                             Task { await captureAndClose() }
                         }
-                        .disabled(recoverySession.map { !$0.isComplete || $0.isWorking } ?? false)
+                        .disabled((recoverySession.map { !$0.isComplete || $0.isWorking } ?? false) || (descriptor.id == .linkedin && !canCompleteLinkedIn))
                     }
                 }
         }
         .task {
             if recoverySession == nil { await monitorLoginCompletion() }
         }
-        .onDisappear { recoverySession?.invalidate() }
+        .onDisappear { recoverySession?.invalidate(); webViewHolder.uiDelegate.closePopups() }
         #if os(macOS)
         .frame(width: 840, height: 660)
         #endif
@@ -111,8 +117,8 @@ struct WebAuthSheet: View {
             case .loadingSession:
                 statusText = "Loading chats..."
             case .manualCompletion:
-                statusText = "Signed in. Click Done to connect Messenger."
-                return
+                statusText = "Signed in. Click Done to connect \(descriptor.displayName)."
+                if descriptor.id != .linkedin { return }
             case .authenticated:
                 statusText = "Signed in!"
                 try? await Task.sleep(for: .milliseconds(450))
@@ -209,21 +215,13 @@ struct WebAuthSheet: View {
             return state == .authenticated ? .manualCompletion : state
 
         case .linkedin:
-            let cookies = await fetchAllCookies()
-            guard cookies.contains(where: { $0.name == "li_at" && !$0.value.isEmpty }) else {
-                return .waiting
-            }
-            let js = """
-            (() => {
-                try {
-                    const rows = Array.from(document.querySelectorAll('.msg-conversation-listitem, .msg-conversations-container__conversations-list > li'));
-                    return rows.some(r => (r.innerText || r.textContent || '').trim().length > 0) ? 'ready' : 'loading';
-                } catch (e) {
-                    return 'loading';
-                }
-            })();
-            """
-            return await probeState(js: js, in: webView)
+            canCompleteLinkedIn = false
+            guard !webViewHolder.uiDelegate.hasOpenPopups,
+                  LinkedInWebSignIn.hasSessionCookies(await fetchAllCookies()) else { return .waiting }
+            let state = await probeState(js: LinkedInWebSignIn.probeScript, in: webView)
+            guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
+            canCompleteLinkedIn = state == .authenticated
+            return canCompleteLinkedIn ? .manualCompletion : state
 
         case .teams:
             let js = """
@@ -311,11 +309,21 @@ struct WebAuthSheet: View {
     private func captureAndClose() async {
         guard !didComplete else { return }
         if let recoverySession, !recoverySession.isComplete { return }
+        if descriptor.id == .linkedin {
+            guard await checkSignInState() == .manualCompletion, !didComplete else {
+                statusText = "Finish signing in to LinkedIn, then open Messaging and click Done."
+                return
+            }
+        }
         didComplete = true
 
         let cookies = await fetchAllCookies()
         var map: [String: String] = ["_session_verified": "1"]
         for cookie in cookies {
+            if descriptor.id == .linkedin {
+                let host = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                guard host == "linkedin.com" || host.hasSuffix(".linkedin.com") else { continue }
+            }
             map[cookie.name] = cookie.value
         }
 
@@ -764,18 +772,101 @@ struct WebAuthSheet: View {
 
 @MainActor
 private final class WebAuthUIDelegate: NSObject, WKUIDelegate {
+    #if os(macOS)
+    private var popupWindows: [ObjectIdentifier: NSWindow] = [:]
+    var hasOpenPopups: Bool { !popupWindows.isEmpty }
+    #else
+    private var popupControllers: [ObjectIdentifier: UIViewController] = [:]
+    var hasOpenPopups: Bool { !popupControllers.isEmpty }
+    #endif
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if navigationAction.targetFrame == nil {
-            webView.load(navigationAction.request)
+        guard navigationAction.targetFrame == nil else { return nil }
+        // Return a real child WebView so OAuth keeps window.opener and closes only the child.
+        configuration.websiteDataStore = webView.configuration.websiteDataStore
+        let popup = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 720), configuration: configuration)
+        popup.customUserAgent = webView.customUserAgent
+        popup.uiDelegate = self
+        let id = ObjectIdentifier(popup)
+        #if os(macOS)
+        let window = NSWindow(contentRect: popup.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "Sign in"
+        window.isReleasedWhenClosed = false
+        window.contentView = popup
+        window.delegate = self
+        popupWindows[id] = window
+        window.center()
+        webView.window?.addChildWindow(window, ordered: .above)
+        window.makeKeyAndOrderFront(nil)
+        #else
+        guard var presenter = webView.window?.rootViewController else { return nil }
+        while let presented = presenter.presentedViewController { presenter = presented }
+        let content = UIViewController()
+        content.title = "Sign in"
+        content.view = popup
+        content.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+            self?.closePopup(id)
+        })
+        let controller = UINavigationController(rootViewController: content)
+        popupControllers[id] = controller
+        presenter.present(controller, animated: true)
+        controller.presentationController?.delegate = self
+        #endif
+        return popup
+    }
+
+    func webViewDidClose(_ webView: WKWebView) { closePopup(ObjectIdentifier(webView)) }
+
+    private func closePopup(_ id: ObjectIdentifier) {
+        #if os(macOS)
+        guard let window = popupWindows.removeValue(forKey: id) else { return }
+        window.parent?.removeChildWindow(window)
+        window.close()
+        #else
+        popupControllers.removeValue(forKey: id)?.dismiss(animated: true)
+        #endif
+    }
+
+    func closePopups() {
+        #if os(macOS)
+        for id in Array(popupWindows.keys) { closePopup(id) }
+        #else
+        for id in Array(popupControllers.keys) { closePopup(id) }
+        #endif
+    }
+
+    #if os(macOS)
+    func removeClosedWindow(_ window: NSWindow) {
+        if let id = popupWindows.first(where: { $0.value === window })?.key {
+            window.parent?.removeChildWindow(window)
+            popupWindows.removeValue(forKey: id)
         }
-        return nil
+    }
+    #else
+    func removeDismissedController(_ controller: UIViewController) {
+        if let id = popupControllers.first(where: { $0.value === controller })?.key { popupControllers.removeValue(forKey: id) }
+    }
+    #endif
+}
+
+#if os(macOS)
+extension WebAuthUIDelegate: NSWindowDelegate {
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow { removeClosedWindow(window) }
     }
 }
+#else
+extension WebAuthUIDelegate: UIAdaptivePresentationControllerDelegate {
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        removeDismissedController(presentationController.presentedViewController)
+    }
+}
+#endif
 
 @MainActor
 private final class WebViewHolder {

@@ -1,0 +1,63 @@
+#if os(macOS)
+import Foundation
+import Testing
+import WebKit
+@testable import MultumProviders
+
+@MainActor
+@Suite("LinkedIn interactive sign-in")
+struct LinkedInWebSignInTests {
+    private func probe(url: String, html: String) async throws -> String {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.loadHTMLString("<html><body>\(html)<div id='ready'></div></body></html>", baseURL: URL(string: url))
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript("Boolean(document.getElementById('ready'))")) as? Bool == true {
+                return try #require(try await view.evaluateJavaScript(LinkedInWebSignIn.probeScript) as? String)
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw NSError(domain: "LinkedIn fixture timeout", code: 1)
+    }
+
+    @Test("Google identity pages and lookalike hosts cannot complete LinkedIn sign-in")
+    func rejectsOtherHosts() async throws {
+        let shell = "<div class='msg-conversations-container'><div class='msg-conversation-listitem'>Chat</div></div>"
+        #expect(try await probe(url: "https://accounts.google.com/messaging/", html: shell) == "waiting")
+        #expect(try await probe(url: "https://www.linkedin.com.example.com/messaging/", html: shell) == "waiting")
+    }
+
+    @Test("Email, password and checkpoint steps cannot complete sign-in even with stale chat DOM")
+    func rejectsIncompleteLogin() async throws {
+        let shell = "<div class='msg-conversation-listitem'>Old chat</div>"
+        for field in ["email", "password"] {
+            #expect(try await probe(url: "https://www.linkedin.com/messaging/", html: shell + "<input type='\(field)'>") == "waiting")
+        }
+        #expect(try await probe(url: "https://www.linkedin.com/checkpoint/challenge/", html: shell) == "waiting")
+        #expect(try await probe(url: "https://www.linkedin.com/login", html: shell) == "waiting")
+    }
+
+    @Test("A loaded messaging shell supports both empty and populated inboxes")
+    func acceptsMessagingShell() async throws {
+        #expect(try await probe(url: "https://www.linkedin.com/messaging/", html: "<div class='msg-conversations-container'></div>") == "ready")
+        #expect(try await probe(url: "https://www.linkedin.com/messaging/thread/123/", html: "<div class='msg-conversation-listitem'>Chat</div>") == "ready")
+        #expect(try await probe(url: "https://www.linkedin.com/messaging/", html: "Loading") == "loading")
+        #expect(try await probe(url: "https://www.linkedin.com/feed/", html: "<nav>Feed</nav>") == "loading")
+    }
+
+    @Test("Only unexpired LinkedIn authentication cookies qualify; guest and Google cookies do not")
+    func validatesCookieScope() throws {
+        func cookie(_ name: String, domain: String = ".linkedin.com", expires: Date? = nil) throws -> HTTPCookie {
+            var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "test", .domain: domain, .path: "/"]
+            if let expires { properties[.expires] = expires }
+            return try #require(HTTPCookie(properties: properties))
+        }
+        let session = try cookie("JSESSIONID")
+        #expect(!LinkedInWebSignIn.hasSessionCookies([session]))
+        #expect(!LinkedInWebSignIn.hasSessionCookies([try cookie("li_at", domain: ".google.com"), session]))
+        #expect(!LinkedInWebSignIn.hasSessionCookies([try cookie("li_at", expires: Date.distantPast), session]))
+        #expect(LinkedInWebSignIn.hasSessionCookies([try cookie("li_at"), session]))
+    }
+}
+#endif
