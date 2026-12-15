@@ -220,4 +220,101 @@ struct TeamsChatServiceTests {
         #expect(msgs[0].attachments[0].byteSize == 102400)
         #expect(msgs[0].attachments[0].remotePayload == "https://contoso.sharepoint.com/report.pdf")
     }
+
+    @Test("Decodes numeric and hex HTML entities in Teams messages")
+    func decodesNumericAndHexHTMLEntities() {
+        let html = "<p>Привет! Как дела?<br/>Я создал &#1084;ит на среду для подготовки по софт скилла&#1084;. Тебе удобно в это вре&#x043C;я?</p>"
+        let cleaned = TeamsChatServiceClient.stripHTML(html)
+        #expect(cleaned == "Привет! Как дела?\nЯ создал мит на среду для подготовки по софт скиллам. Тебе удобно в это время?")
+    }
+
+    @Test("Maps Teams named and hex-prefixed reaction emotion keys to Unicode emojis")
+    func mapsAllTeamsEmotionKeys() {
+        let account = Account(providerID: .teams, displayName: "Work", accountIdentifier: "me@company.com")
+        let conv = Conversation(accountID: account.id, providerID: .teams, remoteID: "19:team@thread.v2", title: "Dev")
+        let payload: [String: Any] = [
+            "messages": [
+                [
+                    "id": "1734250500000",
+                    "messagetype": "Text",
+                    "from": "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:other-1",
+                    "imdisplayname": "Anvar",
+                    "content": "Great job",
+                    "originalarrivaltime": "2026-12-15T12:00:00.000Z",
+                    "properties": [
+                        "emotions": [
+                            ["key": "1faf_hundredpointssymbol", "users": [["mri": "8:orgid:u1", "time": 1734250510000.0]]],
+                            ["key": "praying", "users": [["mri": "8:orgid:u2", "time": 1734250520000.0]]],
+                            ["key": "1f525_fire", "users": [["mri": "8:orgid:u3", "time": 1734250530000.0]]],
+                            ["key": "1f680_unknowncustom", "users": [["mri": "8:orgid:u4", "time": 1734250540000.0]]]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: payload)
+        let msgs = TeamsChatServiceClient.parseMessagesJSON(data, conversation: conv, account: account, selfMRI: nil)
+
+        #expect(msgs.count == 1)
+        let emojis = msgs[0].reactions.map(\.emoji)
+        #expect(emojis == ["💯", "🙏", "🔥", "🚀"])
+    }
+
+    @Test("Normalizes Teams URL@-prefixed group picture URLs")
+    func normalizesTeamsPictureURLs() {
+        #expect(TeamsChatServiceClient.normalizePictureURL("URL@https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/abc/views/imgt1")
+            == "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/abc/views/imgt1")
+        #expect(TeamsChatServiceClient.normalizePictureURL("https://teams.cloud.microsoft/pic.jpg")
+            == "https://teams.cloud.microsoft/pic.jpg")
+        #expect(TeamsChatServiceClient.normalizePictureURL("") == nil)
+    }
+
+    @Test("Detects unread status via consumptionhorizon vs lastMessage id and ignores self messages")
+    func detectsUnreadViaConsumptionHorizon() {
+        let incomingNew: [String: Any] = [
+            "id": "1734275000000",
+            "from": "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:other-1"
+        ]
+        let incomingOld: [String: Any] = [
+            "id": "1734270000000",
+            "from": "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:other-1"
+        ]
+        let fromSelf: [String: Any] = [
+            "id": "1734279000000",
+            "from": "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:self-123"
+        ]
+        let props: [String: Any] = ["consumptionhorizon": "1734270000000;1734270001000;1734270000000"]
+
+        #expect(TeamsChatServiceClient.isConversationUnread(lastMessage: incomingNew, properties: props, selfMRI: "8:orgid:self-123") == true)
+        #expect(TeamsChatServiceClient.isConversationUnread(lastMessage: incomingOld, properties: props, selfMRI: "8:orgid:self-123") == false)
+        #expect(TeamsChatServiceClient.isConversationUnread(lastMessage: fromSelf, properties: props, selfMRI: "8:orgid:self-123") == false)
+    }
+
+    @Test("Does not stamp empty channels with Date() so active chats stay sorted on top")
+    func doesNotStampEmptyChannelsWithNow() {
+        let json: [String: Any] = [
+            "conversations": [
+                [
+                    "id": "19:empty-channel@thread.tacv2",
+                    "threadProperties": ["topic": "Empty Channel", "threadType": "topic"]
+                ],
+                [
+                    "id": "19:active-chat@unq.gbl.spaces",
+                    "lastMessage": [
+                        "id": "1734275000000",
+                        "content": "Hi there",
+                        "imdisplayname": "Javokhir",
+                        "originalarrivaltime": "2026-12-15T14:56:48Z"
+                    ]
+                ]
+            ]
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: json)
+        let convs = TeamsChatServiceClient.parseConversationsJSON(data, accountID: UUID())
+
+        #expect(convs.count == 2)
+        #expect(convs[0].title == "Javokhir")
+        #expect(convs[1].title == "Empty Channel")
+        #expect(convs[1].lastMessageAt == Date(timeIntervalSince1970: 0))
+    }
 }

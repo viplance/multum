@@ -7,6 +7,11 @@ import AppKit
 import UIKit
 #endif
 
+private struct ChatScrollMetrics: Equatable {
+    let contentHeight: CGFloat
+    let distanceFromBottom: CGFloat
+}
+
 private struct PendingComposerAttachment: Identifiable, Equatable {
     let id = UUID()
     let url: URL
@@ -419,6 +424,13 @@ struct ChatDetailView: View {
         .background(Color.purple.opacity(0.08))
     }
 
+    private var tailReactionsSignature: String {
+        appState.messages.suffix(3).map { msg in
+            let reactionList = msg.reactions.map { "\($0.emoji):\($0.senderID)" }.joined(separator: ",")
+            return "\(msg.id.uuidString):\(reactionList)"
+        }.joined(separator: "|")
+    }
+
     private var standardMessageStream: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -550,11 +562,19 @@ struct ChatDetailView: View {
             }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .onScrollGeometryChange(for: Bool.self) { geo in
-                let distanceFromBottom = geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height)
-                return distanceFromBottom <= 140
-            } action: { _, nearBottom in
-                appState.setSelectedChatNearBottom(nearBottom)
+            .onScrollGeometryChange(for: ChatScrollMetrics.self) { geo in
+                let distance = geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height)
+                return ChatScrollMetrics(
+                    contentHeight: geo.contentSize.height.rounded(),
+                    distanceFromBottom: distance.rounded()
+                )
+            } action: { oldMetrics, newMetrics in
+                let contentGrew = newMetrics.contentHeight > oldMetrics.contentHeight + 1
+                if contentGrew && appState.isSelectedChatNearBottom && loadedStreamConversationID == conversation.id {
+                    scheduleStickyBottomScroll(proxy: proxy, animated: true)
+                } else {
+                    appState.setSelectedChatNearBottom(newMetrics.distanceFromBottom <= 140)
+                }
             }
             .id(conversation.id)
             .onAppear {
@@ -574,18 +594,28 @@ struct ChatDetailView: View {
                 loadedStreamConversationID = conversation.id
                 if isIncrementalUpdate {
                     if appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true {
-                        scrollToBottom(proxy: proxy, animated: true)
+                        scheduleStickyBottomScroll(proxy: proxy, animated: true)
                     }
                 } else {
                     scheduleInitialBottomScroll(proxy: proxy)
+                }
+            }
+            .onChange(of: tailReactionsSignature) { _, _ in
+                if loadedStreamConversationID == conversation.id && appState.isSelectedChatNearBottom {
+                    scheduleStickyBottomScroll(proxy: proxy, animated: true)
                 }
             }
         }
     }
 
     private func scheduleInitialBottomScroll(proxy: ScrollViewProxy) {
+        appState.setSelectedChatNearBottom(true)
+        scheduleStickyBottomScroll(proxy: proxy, animated: false)
+    }
+
+    private func scheduleStickyBottomScroll(proxy: ScrollViewProxy, animated: Bool) {
         let targetConversationID = conversation.id
-        scrollToBottom(proxy: proxy, animated: false)
+        scrollToBottom(proxy: proxy, animated: animated)
         Task { @MainActor in
             await Task.yield()
             guard conversation.id == targetConversationID, !appState.messages.isEmpty else { return }

@@ -35,6 +35,29 @@ struct MessageBubbleView: View {
     @State private var reactionUsageVersion = 0
 
     @MainActor
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    @MainActor
+    private static func linkifiedBody(_ text: String, isOutgoing: Bool) -> AttributedString {
+        var attributed = AttributedString(text)
+        guard let detector = linkDetector, !text.isEmpty else {
+            return attributed
+        }
+        let fullRange = NSRange(location: 0, length: (text as NSString).length)
+        for match in detector.matches(in: text, options: [], range: fullRange) {
+            guard let url = match.url,
+                  let swiftRange = Range(match.range, in: text),
+                  let attrRange = Range(swiftRange, in: attributed) else {
+                continue
+            }
+            attributed[attrRange].link = url
+            attributed[attrRange].underlineStyle = .single
+            attributed[attrRange].foregroundColor = isOutgoing ? .white : .accentColor
+        }
+        return attributed
+    }
+
+    @MainActor
     private static var reactionImageCache: [String: Image] = [:]
 
     @MainActor
@@ -246,9 +269,10 @@ struct MessageBubbleView: View {
                     }
 
                     if shouldRenderBodyText {
-                        Text(message.body)
+                        Text(Self.linkifiedBody(message.body, isOutgoing: message.isOutgoing))
                             .font(.body)
                             .foregroundStyle(message.isOutgoing ? .white : .primary)
+                            .tint(message.isOutgoing ? .white : .accentColor)
                     }
 
                     HStack(spacing: 4) {
@@ -362,11 +386,9 @@ struct MessageBubbleView: View {
                 })
             }
         )
-        .onTapGesture {
-            if isSelectionMode {
-                onToggleSelectMessage?()
-            }
-        }
+        .modifier(OptionalSelectionTapModifier(isEnabled: isSelectionMode) {
+            onToggleSelectMessage?()
+        })
     }
 
     @ViewBuilder
@@ -1902,6 +1924,20 @@ private struct OptionalDraggableModifier: ViewModifier {
     func body(content: Content) -> some View {
         if let payloadProvider {
             content.draggable(payloadProvider())
+        } else {
+            content
+        }
+    }
+}
+
+private struct OptionalSelectionTapModifier: ViewModifier {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onTapGesture(perform: action)
         } else {
             content
         }

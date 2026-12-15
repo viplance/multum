@@ -42,4 +42,34 @@ struct ReactionUsageStoreTests {
         #expect(top[2] == "❤️")
         #expect(reloaded.usageCount(for: "❤️") == 1)
     }
+
+    @Test("Migrates persisted Teams reaction keys to real emojis and drops invalid text keys")
+    @MainActor
+    func sanitizesAndMigratesReactionKeys() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set([
+            "1f4af_hundredpointssymbol": 2,
+            "💯": 1,
+            "praying": 3,
+            "invalid_text": 5,
+            "1f4": 4
+        ], forKey: ReactionUsageStore.storageKey)
+
+        let store = ReactionUsageStore(defaults: defaults)
+        #expect(store.usageCount(for: "💯") == 3)
+        #expect(store.usageCount(for: "🙏") == 3)
+        #expect(store.orderedAllReactions().contains("invalid_text") == false)
+        #expect(store.orderedAllReactions().contains("1f4") == false)
+        #expect(store.orderedAllReactions().contains("praying") == false)
+        #expect(store.orderedAllReactions().contains("1f4af_hundredpointssymbol") == false)
+
+        store.recordUsage(of: "foo_bar")
+        #expect(store.orderedAllReactions().contains("foo_bar") == false)
+
+        for emoji in ReactionUsageStore.defaultReactions {
+            #expect(ReactionUsageStore.isDisplayableEmoji(emoji))
+        }
+    }
 }

@@ -299,6 +299,12 @@ struct WebAuthSheet: View {
             if let mt = tokens.mtToken, !mt.isEmpty {
                 map["_teams_mt_token"] = mt
             }
+            if let mtURL = tokens.mtURL, !mtURL.isEmpty {
+                map["_teams_mt_url"] = mtURL
+            }
+            if let graph = tokens.graphToken, !graph.isEmpty {
+                map["_teams_graph_token"] = graph
+            }
         }
 
         let detectedID = await detectAccountIdentifierFromWebView(cookies: cookies)
@@ -483,7 +489,7 @@ struct WebAuthSheet: View {
     @MainActor
     private func extractTeamsSessionTokens(
         in webView: WKWebView
-    ) async -> (skypeToken: String?, chatsvcURL: String?, userMRI: String?, mtToken: String?) {
+    ) async -> (skypeToken: String?, chatsvcURL: String?, userMRI: String?, mtToken: String?, mtURL: String?, graphToken: String?) {
         let jsBody = """
         const readAll = () => {
             const items = [];
@@ -498,12 +504,56 @@ struct WebAuthSheet: View {
             return items;
         };
 
+        const parseJwt = (jwt) => {
+            try {
+                const parts = String(jwt || '').split('.');
+                if (parts.length < 2) return null;
+                return JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+            } catch (e) {
+                return null;
+            }
+        };
+
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
         let skypeToken = '';
         let chatsvcUrl = '';
         let userMri = '';
         let mtToken = '';
+        let mtPriority = 0;
+        let mtUrl = '';
+        let graphToken = '';
         let region = '';
         const bearerCandidates = [];
+
+        const considerBearer = (secret, targetHint) => {
+            if (typeof secret !== 'string' || secret.length < 40) return;
+            const claims = parseJwt(secret) || {};
+            const aud = String(claims.aud || '').toLowerCase();
+            const tgt = String(targetHint || '').toLowerCase();
+            const combined = aud + ' ' + tgt;
+
+            if (combined.includes('graph.microsoft.com') || aud === '00000003-0000-0000-c000-000000000000') {
+                if (!graphToken) graphToken = secret;
+            }
+            if (aud.includes('api.spaces.skype.com') || aud === 'cc15fd57-2c6c-4117-a88c-83b1d56b4bbe') {
+                mtToken = secret;
+                mtPriority = 3;
+                bearerCandidates.push(secret);
+            } else if (tgt.includes('api.spaces.skype.com') || tgt.includes('teams.cloud.microsoft')) {
+                if (mtPriority < 2) {
+                    mtToken = secret;
+                    mtPriority = 2;
+                }
+                bearerCandidates.push(secret);
+            } else if (combined.includes('chatsvcagg') || combined.includes('teams.microsoft.com') || combined.includes('ic3')) {
+                if (mtPriority < 1) {
+                    mtToken = secret;
+                    mtPriority = 1;
+                }
+                bearerCandidates.push(secret);
+            }
+        };
 
         const scanObj = (obj) => {
             if (!obj || typeof obj !== 'object') return;
@@ -519,37 +569,48 @@ struct WebAuthSheet: View {
             if (obj.regionGtms && typeof obj.regionGtms.chatService === 'string' && !chatsvcUrl) {
                 chatsvcUrl = obj.regionGtms.chatService;
             }
+            if (obj.regionGtms && typeof obj.regionGtms.middleTier === 'string' && !mtUrl) {
+                mtUrl = obj.regionGtms.middleTier;
+            }
             if (typeof obj.region === 'string' && obj.region.length >= 2 && obj.region.length <= 12 && !region) {
                 region = obj.region;
             }
-            if (typeof obj.secret === 'string' && obj.secret.length > 40) {
-                const tgt = String(obj.target || '').toLowerCase();
-                if (tgt.includes('chatsvcagg.teams.microsoft.com') || tgt.includes('teams.microsoft.com') || tgt.includes('api.spaces.skype.com')) {
-                    if (!mtToken) mtToken = obj.secret;
-                    bearerCandidates.push(obj.secret);
-                } else if (tgt.includes('chatsvc') || tgt.includes('ic3')) {
-                    bearerCandidates.push(obj.secret);
-                }
+            if (typeof obj.secret === 'string') {
+                considerBearer(obj.secret, obj.target);
+            }
+            if (typeof obj.access_token === 'string') {
+                considerBearer(obj.access_token, obj.resource || obj.scope);
             }
             if (typeof obj.mri === 'string' && obj.mri.startsWith('8:') && !userMri) {
                 userMri = obj.mri;
             }
         };
 
-        for (const [k, v] of readAll()) {
-            const lk = k.toLowerCase();
-            if (lk.includes('chatsvc') && v.startsWith('https://') && !chatsvcUrl) {
-                chatsvcUrl = v;
+        const scanStorageOnce = () => {
+            for (const [k, v] of readAll()) {
+                const lk = k.toLowerCase();
+                if (lk.includes('chatsvc') && v.startsWith('https://') && !chatsvcUrl) {
+                    chatsvcUrl = v;
+                }
+                if (!mtUrl && v.startsWith('https://') && v.includes('/api/mt/')) {
+                    mtUrl = v;
+                }
+                if (v.startsWith('{') || v.startsWith('[')) {
+                    try {
+                        const parsed = JSON.parse(v);
+                        scanObj(parsed);
+                        if (parsed && typeof parsed.value === 'object') scanObj(parsed.value);
+                    } catch (e) {}
+                } else if ((lk.includes('skypetoken') || lk.includes('skype_token')) && v.length > 20 && !skypeToken) {
+                    skypeToken = v.replace(/^"|"$/g, '');
+                }
             }
-            if (v.startsWith('{') || v.startsWith('[')) {
-                try {
-                    const parsed = JSON.parse(v);
-                    scanObj(parsed);
-                    if (parsed && typeof parsed.value === 'object') scanObj(parsed.value);
-                } catch (e) {}
-            } else if ((lk.includes('skypetoken') || lk.includes('skype_token')) && v.length > 20 && !skypeToken) {
-                skypeToken = v.replace(/^"|"$/g, '');
-            }
+        };
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+            scanStorageOnce();
+            if (skypeToken && (mtPriority >= 3 || graphToken)) break;
+            await sleep(250);
         }
 
         if (!mtToken && bearerCandidates.length > 0) {
@@ -609,22 +670,26 @@ struct WebAuthSheet: View {
             } catch (e) {}
         }
 
-        return JSON.stringify({ skypeToken, chatsvcUrl, userMri, mtToken });
+        return JSON.stringify({ skypeToken, chatsvcUrl, userMri, mtToken, mtUrl, graphToken });
         """
         guard let raw = await evalAsyncString(jsBody, in: webView),
               let data = raw.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return (nil, nil, nil, nil)
+            return (nil, nil, nil, nil, nil, nil)
         }
         let skype = (json["skypeToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let url = (json["chatsvcUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let mri = (json["userMri"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let mt = (json["mtToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mtURL = (json["mtUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let graph = (json["graphToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (
             skype?.isEmpty == false ? skype : nil,
             url?.isEmpty == false ? url : nil,
             mri?.isEmpty == false ? mri : nil,
-            mt?.isEmpty == false ? mt : nil
+            mt?.isEmpty == false ? mt : nil,
+            mtURL?.isEmpty == false ? mtURL : nil,
+            graph?.isEmpty == false ? graph : nil
         )
     }
 

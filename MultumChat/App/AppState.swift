@@ -292,6 +292,10 @@ public final class AppState {
         accounts.filter { $0.providerID == providerID }.count > 1
     }
 
+    private func providerDisplayName(for providerID: ProviderID) -> String {
+        registry.descriptor(for: providerID)?.displayName ?? providerID.rawValue
+    }
+
     public func reloadAll() async {
         guard let store else { return }
         do {
@@ -642,7 +646,7 @@ public final class AppState {
             try FileManager.default.copyItem(at: fileURL, to: destURL)
             stagedURL = destURL
         } catch {
-            lastSyncBanner = "Attachment error: \(error.localizedDescription)"
+            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Attachment error: \(error.localizedDescription)"
             return
         }
 
@@ -1983,7 +1987,7 @@ public final class AppState {
                 remoteCallID: remoteCallID
             )
         } catch {
-            lastSyncBanner = error.localizedDescription
+            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): \(error.localizedDescription)"
         }
     }
 
@@ -2167,7 +2171,7 @@ public final class AppState {
                 )
             }
         } catch {
-            lastSyncBanner = "Reaction failed: \(error.localizedDescription)"
+            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Reaction failed: \(error.localizedDescription)"
         }
     }
 
@@ -2189,7 +2193,7 @@ public final class AppState {
                     archived: archived
                 )
             } catch {
-                lastSyncBanner = "Archive sync failed: \(error.localizedDescription)"
+                lastSyncBanner = "\(providerDisplayName(for: conversation.providerID)): Archive sync failed: \(error.localizedDescription)"
             }
         }
     }
@@ -2213,7 +2217,7 @@ public final class AppState {
                     pinned: pinned
                 )
             } catch {
-                lastSyncBanner = "Pin sync failed: \(error.localizedDescription)"
+                lastSyncBanner = "\(providerDisplayName(for: conversation.providerID)): Pin sync failed: \(error.localizedDescription)"
             }
         }
     }
@@ -2256,7 +2260,7 @@ public final class AppState {
                 try? await store.refreshConversationPreview(conversationID: conv.id)
             } catch {
                 anyFailed = true
-                lastSyncBanner = "Delete failed: \(error.localizedDescription)"
+                lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Delete failed: \(error.localizedDescription)"
             }
         }
 
@@ -2298,7 +2302,7 @@ public final class AppState {
                 }
             }
         } catch {
-            lastSyncBanner = "Pin message failed: \(error.localizedDescription)"
+            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Pin message failed: \(error.localizedDescription)"
         }
     }
 

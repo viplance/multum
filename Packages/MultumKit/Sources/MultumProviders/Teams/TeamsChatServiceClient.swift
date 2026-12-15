@@ -54,6 +54,38 @@ public enum TeamsChatServiceClient: Sendable {
         return raw.isEmpty ? nil : raw
     }
 
+    public static func mtBaseURL(from credentials: AccountCredentials) -> String? {
+        let raw = (credentials.cookies["_teams_mt_url"] ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return raw.hasPrefix("https://") ? raw : nil
+    }
+
+    public static func graphToken(from credentials: AccountCredentials) -> String? {
+        let raw = (credentials.cookies["_teams_graph_token"]
+            ?? credentials.secrets["accessToken"]
+            ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : raw
+    }
+
+    private static func regionFromBaseURL(_ baseURL: String) -> String? {
+        let lower = baseURL.lowercased()
+        if let range = lower.range(of: "/api/chatsvc/") {
+            let tail = lower[range.upperBound...]
+            if let region = tail.split(separator: "/").first, !region.isEmpty {
+                return String(region)
+            }
+        }
+        if let host = URL(string: lower)?.host {
+            let parts = host.split(separator: ".")
+            if parts.count >= 4, parts[1] == "ng", parts[2] == "msg" {
+                return String(parts[0])
+            }
+        }
+        return nil
+    }
+
     // MARK: - Network Operations
 
     public static func syncConversations(
@@ -71,6 +103,11 @@ public enum TeamsChatServiceClient: Sendable {
         let data = try await performRequest(url: url, method: "GET", token: token)
         var parsed = parseConversationsJSONWithMetadata(data, accountID: account.id, selfMRI: selfMRI(from: credentials))
         let bearer = mtToken(from: credentials)
+        let graph = graphToken(from: credentials)
+        let mtURL = mtBaseURL(from: credentials)
+        let region = regionFromBaseURL(base)
+        let cookies = cookieHeader(from: credentials)
+        var loadedCount = 0
 
         await withTaskGroup(of: (Int, String?).self) { group in
             for idx in parsed.indices {
@@ -78,11 +115,16 @@ public enum TeamsChatServiceClient: Sendable {
                 group.addTask {
                     let cached = await fetchAndCacheAvatar(
                         conversationID: entry.conversation.remoteID,
+                        title: entry.conversation.title,
                         pictureURL: entry.pictureURL,
                         peerMRI: entry.peerMRI,
                         isGroup: entry.conversation.isGroup,
                         skypeToken: token,
-                        mtToken: bearer
+                        mtToken: bearer,
+                        graphToken: graph,
+                        mtBaseURL: mtURL,
+                        region: region,
+                        cookieHeader: cookies
                     )
                     return (idx, cached)
                 }
@@ -90,9 +132,11 @@ public enum TeamsChatServiceClient: Sendable {
             for await (idx, cachedURL) in group {
                 if let cachedURL {
                     parsed[idx].conversation.avatarURL = cachedURL
+                    loadedCount += 1
                 }
             }
         }
+        logger.info("Teams syncConversations: \(parsed.count) chats, \(loadedCount) avatars cached (mtToken=\(bearer != nil), graph=\(graph != nil), mtURL=\(mtURL != nil), region=\(region ?? "none", privacy: .public))")
 
         return parsed.map(\.conversation)
     }
@@ -301,7 +345,15 @@ public enum TeamsChatServiceClient: Sendable {
         }
 
         let bearer = mtToken(from: credentials)
-        let data = try await downloadAuthenticatedData(url: url, skypeToken: token, mtToken: bearer)
+        let graph = graphToken(from: credentials)
+        let cookies = cookieHeader(from: credentials)
+        let data = try await downloadAuthenticatedData(
+            url: url,
+            skypeToken: token,
+            mtToken: bearer,
+            graphToken: graph,
+            cookieHeader: cookies
+        )
         try data.write(to: targetURL, options: .atomic)
         return targetURL.path
     }
@@ -383,9 +435,10 @@ public enum TeamsChatServiceClient: Sendable {
                 }
             }
 
-            let lastAt = parseISO8601(lastMsg?["originalarrivaltime"] as? String)
+            let parsedLastAt = parseISO8601(lastMsg?["originalarrivaltime"] as? String)
                 ?? parseISO8601(lastMsg?["composetime"] as? String)
-                ?? Date()
+                ?? Date(timeIntervalSince1970: 0)
+            let lastAt = preview.isEmpty ? Date(timeIntervalSince1970: 0) : parsedLastAt
 
             let threadType = (threadProps?["threadType"] as? String)?.lowercased() ?? ""
             let isGroup = rawID.contains("@thread.v2")
@@ -394,11 +447,10 @@ public enum TeamsChatServiceClient: Sendable {
                 || threadType == "space"
                 || threadType == "meeting"
 
-            let isUnread = (props?["isread"] as? String)?.lowercased() == "false"
-            let unreadCount = isUnread ? 1 : 0
+            let unreadCount = isConversationUnread(lastMessage: lastMsg, properties: props, selfMRI: selfMRI) ? 1 : 0
 
-            let rawPic = (threadProps?["picture"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let pictureURL = (rawPic?.hasPrefix("https://") == true) ? rawPic : nil
+            let rawPic = threadProps?["picture"] as? String
+            let pictureURL = normalizePictureURL(rawPic)
             let peerMRI = inferPeerMRI(conversationID: rawID, lastMessage: lastMsg, selfMRI: selfMRI, isGroup: isGroup)
 
             let conv = Conversation(
@@ -755,13 +807,79 @@ public enum TeamsChatServiceClient: Sendable {
         return nil
     }
 
+    public static func normalizePictureURL(_ raw: String?) -> String? {
+        guard var trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.hasPrefix("URL@") {
+            trimmed = String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed.hasPrefix("https://") ? trimmed : nil
+    }
+
+    private static func cookieHeader(from credentials: AccountCredentials) -> String? {
+        let pairs = credentials.cookies
+            .filter { !$0.key.hasPrefix("_") && !$0.value.isEmpty }
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }
+        return pairs.isEmpty ? nil : pairs.joined(separator: "; ")
+    }
+
+    public static func isConversationUnread(
+        lastMessage: [String: Any]?,
+        properties: [String: Any]?,
+        selfMRI: String?
+    ) -> Bool {
+        if let rawFrom = lastMessage?["from"] as? String,
+           let normalizedSelf = selfMRI.map(extractMRI(from:))?.lowercased(),
+           !normalizedSelf.isEmpty,
+           extractMRI(from: rawFrom).lowercased() == normalizedSelf {
+            return false
+        }
+
+        if let horizonRaw = properties?["consumptionhorizon"] as? String,
+           let firstHorizonPart = horizonRaw.split(separator: ";").first,
+           let lastReadID = Int64(String(firstHorizonPart).trimmingCharacters(in: .whitespacesAndNewlines)),
+           let lastMsgID = int64Value(lastMessage?["id"]) {
+            return lastMsgID > lastReadID
+        }
+
+        return (properties?["isread"] as? String)?.lowercased() == "false"
+    }
+
+    private static func int64Value(_ value: Any?) -> Int64? {
+        if let v = value as? Int64 { return v }
+        if let v = value as? Int { return Int64(v) }
+        if let v = value as? Double { return Int64(v) }
+        if let v = value as? String {
+            return Int64(v.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
+    }
+
+    private static func parseEpochMillis(_ value: Any?) -> Date? {
+        guard let raw = int64Value(value), raw > 0 else { return nil }
+        if raw > 1_000_000_000_000 {
+            return Date(timeIntervalSince1970: Double(raw) / 1000.0)
+        }
+        if raw > 1_000_000_000 {
+            return Date(timeIntervalSince1970: Double(raw))
+        }
+        return nil
+    }
+
     private static func fetchAndCacheAvatar(
         conversationID: String,
+        title: String,
         pictureURL: String?,
         peerMRI: String?,
         isGroup: Bool,
         skypeToken: String,
-        mtToken: String?
+        mtToken: String?,
+        graphToken: String?,
+        mtBaseURL: String?,
+        region: String?,
+        cookieHeader: String?
     ) async -> String? {
         let cacheRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -776,29 +894,47 @@ public enum TeamsChatServiceClient: Sendable {
         }
 
         var candidateURLs: [URL] = []
+        if !isGroup, let graphToken, !graphToken.isEmpty, let peerMRI {
+            let peerUUID = peerMRI
+                .replacingOccurrences(of: "8:orgid:", with: "")
+                .replacingOccurrences(of: "8:live:", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !peerUUID.isEmpty, !peerUUID.hasPrefix("8:"),
+               let graphURL = URL(string: "https://graph.microsoft.com/v1.0/users/\(encodePathSegment(peerUUID))/photo/$value") {
+                candidateURLs.append(graphURL)
+            }
+        }
         if let pictureURL, let url = URL(string: pictureURL) {
             candidateURLs.append(url)
         }
         if !isGroup, let peerMRI, !peerMRI.isEmpty {
             let encoded = encodePathSegment(peerMRI)
-            if let mtPicURL = URL(string: "https://teams.cloud.microsoft/api/mt/beta/users/\(encoded)/profilepicturev2?size=HR96x96") {
-                candidateURLs.append(mtPicURL)
+            let encodedName = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "User"
+            let normalized = (mtBaseURL ?? "https://teams.cloud.microsoft/api/mt")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let suffix = "/beta/users/\(encoded)/profilepicturev2?displayname=\(encodedName)&size=HR64x64"
+            if let url = URL(string: "\(normalized)\(suffix)"), !candidateURLs.contains(url) {
+                candidateURLs.append(url)
             }
         }
 
         for url in candidateURLs {
-            if let data = try? await downloadAuthenticatedData(
-                url: url,
-                skypeToken: skypeToken,
-                mtToken: mtToken,
-                requireImageContent: true
-            ), !data.isEmpty {
-                do {
+            do {
+                let data = try await downloadAuthenticatedData(
+                    url: url,
+                    skypeToken: skypeToken,
+                    mtToken: mtToken,
+                    graphToken: graphToken,
+                    cookieHeader: cookieHeader,
+                    requireImageContent: true
+                )
+                if !data.isEmpty {
                     try data.write(to: targetURL, options: .atomic)
                     return targetURL.absoluteString
-                } catch {
-                    continue
                 }
+            } catch {
+                logger.info("Teams avatar fetch failed for \(url.host ?? "?", privacy: .public)\(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                continue
             }
         }
         return nil
@@ -808,29 +944,66 @@ public enum TeamsChatServiceClient: Sendable {
         url: URL,
         skypeToken: String,
         mtToken: String?,
+        graphToken: String? = nil,
+        cookieHeader: String? = nil,
         requireImageContent: Bool = false
     ) async throws -> Data {
-        var headerVariants: [[(String, String)]] = []
-        if let mtToken, !mtToken.isEmpty {
-            headerVariants.append([
-                ("Authorization", "Bearer \(mtToken)"),
-                ("Authentication", "skypetoken=\(skypeToken)")
-            ])
+        var headerVariants: [(String, [(String, String)])] = []
+        if url.host?.lowercased() == "graph.microsoft.com" {
+            if let graphToken, !graphToken.isEmpty {
+                headerVariants.append(("graph", [("Authorization", "Bearer \(graphToken)")]))
+            }
+        } else if url.path.contains("/api/mt/") {
+            if let mtToken, !mtToken.isEmpty {
+                var variant: [(String, String)] = [
+                    ("Authorization", "Bearer \(mtToken)")
+                ]
+                if let cookieHeader { variant.append(("Cookie", cookieHeader)) }
+                headerVariants.append(("mtBearer", variant))
+            }
+        } else {
+            if let mtToken, !mtToken.isEmpty {
+                var variant: [(String, String)] = [
+                    ("Authorization", "Bearer \(mtToken)")
+                ]
+                if let cookieHeader { variant.append(("Cookie", cookieHeader)) }
+                headerVariants.append(("mtBearer", variant))
+            }
+            headerVariants.append(("asmCleanCookie", [
+                ("X-Skypetoken", skypeToken),
+                ("Authorization", "skype_token \(skypeToken)"),
+                ("Cookie", "skypetoken_asm=\(skypeToken)")
+            ]))
+            headerVariants.append(("asmSkypeClean", [
+                ("Authorization", "skype_token \(skypeToken)"),
+                ("Origin", "https://teams.cloud.microsoft"),
+                ("Referer", "https://teams.cloud.microsoft/")
+            ]))
+            let skypeCookie = "skypetoken_asm=\(skypeToken)"
+            let mergedCookie = cookieHeader.map { "\($0); \(skypeCookie)" } ?? skypeCookie
+            headerVariants.append(("skypeCookie", [
+                ("Authentication", "skypetoken=\(skypeToken)"),
+                ("Cookie", mergedCookie)
+            ]))
+            if let cookieHeader {
+                headerVariants.append(("cookie", [("Cookie", cookieHeader)]))
+            }
         }
-        headerVariants.append([
-            ("Authentication", "skypetoken=\(skypeToken)")
-        ])
 
-        var lastError: Error = ProviderError.networkFailure("Download failed")
-        for headers in headerVariants {
+        var statuses: [String] = []
+        for (tag, headers) in headerVariants {
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
+            req.timeoutInterval = 8
             for (k, v) in headers {
                 req.setValue(v, forHTTPHeaderField: k)
             }
             do {
                 let (data, response) = try await URLSession.shared.data(for: req)
-                guard let http = response as? HTTPURLResponse else { continue }
+                guard let http = response as? HTTPURLResponse else {
+                    statuses.append("\(tag)=nonHTTP")
+                    continue
+                }
                 if (200..<300).contains(http.statusCode), !data.isEmpty {
                     if requireImageContent {
                         let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
@@ -839,16 +1012,20 @@ public enum TeamsChatServiceClient: Sendable {
                             || data.starts(with: [0x89, 0x50, 0x4E, 0x47])
                             || data.starts(with: [0x47, 0x49, 0x46])
                             || data.starts(with: [0x52, 0x49, 0x46, 0x46])
-                        guard looksLikeImage else { continue }
+                        guard looksLikeImage else {
+                            statuses.append("\(tag)=\(http.statusCode)(nonImage:\(contentType))")
+                            continue
+                        }
                     }
                     return data
                 }
-                lastError = ProviderError.networkFailure("Teams HTTP \(http.statusCode)")
+                statuses.append("\(tag)=\(http.statusCode)")
             } catch {
-                lastError = error
+                statuses.append("\(tag)=err:\(error.localizedDescription)")
             }
         }
-        throw lastError
+        let summary = statuses.isEmpty ? "no-auth-headers" : statuses.joined(separator: ",")
+        throw ProviderError.networkFailure("Teams avatar status [\(summary)]")
     }
 
     private static func sha256Hex(_ input: String) -> String {
@@ -894,11 +1071,38 @@ public enum TeamsChatServiceClient: Sendable {
             .replacingOccurrences(of: "&apos;", with: "'")
             .replacingOccurrences(of: "&nbsp;", with: " ")
 
+        text = replaceRegexMatches(in: text, pattern: "&#(\\d+);") { numStr in
+            UInt32(numStr).flatMap(UnicodeScalar.init).map(String.init)
+        }
+        text = replaceRegexMatches(in: text, pattern: "&#x([0-9a-fA-F]+);") { hexStr in
+            UInt32(hexStr, radix: 16).flatMap(UnicodeScalar.init).map(String.init)
+        }
+
         let lines = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         return lines.joined(separator: "\n")
+    }
+
+    private static func replaceRegexMatches(
+        in input: String,
+        pattern: String,
+        options: NSRegularExpression.Options = [.caseInsensitive],
+        transform: (String) -> String?
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+            return input
+        }
+        var result = input as NSString
+        let matches = regex.matches(in: input, options: [], range: NSRange(location: 0, length: result.length))
+        for match in matches.reversed() where match.numberOfRanges > 1 {
+            let captured = result.substring(with: match.range(at: 1))
+            if let replacement = transform(captured) {
+                result = result.replacingCharacters(in: match.range, with: replacement) as NSString
+            }
+        }
+        return result as String
     }
 
     public static func parseISO8601(_ raw: String?) -> Date? {
@@ -1027,15 +1231,80 @@ public enum TeamsChatServiceClient: Sendable {
         }
     }
 
-    private static func emojiForEmotionKey(_ key: String) -> String {
-        switch key.lowercased() {
-        case "like": return "👍"
-        case "heart": return "❤️"
-        case "laugh": return "😂"
-        case "surprised": return "😮"
-        case "sad": return "😢"
-        case "angry": return "😡"
-        default: return key
+    public static func emojiForEmotionKey(_ key: String) -> String {
+        let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return key }
+
+        let namedMap: [String: String] = [
+            "like": "👍",
+            "thumbsup": "👍",
+            "yes": "👍",
+            "heart": "❤️",
+            "redheart": "❤️",
+            "laugh": "😂",
+            "facewithtearsofjoy": "😂",
+            "surprised": "😮",
+            "sad": "😢",
+            "cry": "😢",
+            "angry": "😡",
+            "praying": "🙏",
+            "foldedhands": "🙏",
+            "no": "👎",
+            "thumbsdown": "👎",
+            "clap": "👏",
+            "clappinghands": "👏",
+            "fire": "🔥",
+            "100": "💯",
+            "hundredpointssymbol": "💯",
+            "tada": "🎉",
+            "celebrate": "🎉",
+            "partypopper": "🎉",
+            "party": "🥳",
+            "thinking": "🤔",
+            "mindblown": "🤯",
+            "rofl": "🤣",
+            "smile": "😊",
+            "hearteyes": "😍",
+            "smilingfacewithhearteyes": "😍",
+            "wink": "😉",
+            "cool": "😎",
+            "ok": "👌",
+            "okhand": "👌",
+            "handshake": "🤝",
+            "wave": "👋",
+            "muscle": "💪",
+            "check": "✅",
+            "checkmark": "✅",
+            "star": "⭐",
+            "sparkles": "✨",
+            "eyes": "👀",
+            "poop": "💩",
+            "skull": "💀",
+            "salute": "🫡",
+            "shrug": "🤷",
+            "facepalm": "🤦",
+            "rocket": "🚀"
+        ]
+
+        if let direct = namedMap[lower] {
+            return direct
         }
+
+        if let underscoreIdx = lower.firstIndex(of: "_") {
+            let prefix = String(lower[..<underscoreIdx])
+            let suffix = String(lower[lower.index(after: underscoreIdx)...])
+            if let bySuffix = namedMap[suffix] {
+                return bySuffix
+            }
+            let scalars = prefix.split(separator: "-").compactMap { part -> UnicodeScalar? in
+                guard let code = UInt32(part, radix: 16) else { return nil }
+                return UnicodeScalar(code)
+            }
+            if !scalars.isEmpty {
+                return String(String.UnicodeScalarView(scalars))
+            }
+        }
+
+        return key
     }
 }

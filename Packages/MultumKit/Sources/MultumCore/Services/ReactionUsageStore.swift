@@ -21,16 +21,70 @@ public final class ReactionUsageStore {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.counts = (defaults.dictionary(forKey: Self.storageKey) as? [String: Int]) ?? [:]
+        let rawCounts = (defaults.dictionary(forKey: Self.storageKey) as? [String: Int]) ?? [:]
+        var sanitized: [String: Int] = [:]
+        for (rawKey, count) in rawCounts where count > 0 {
+            let normalized = Self.normalizedEmoji(rawKey)
+            guard Self.isDisplayableEmoji(normalized) else { continue }
+            sanitized[normalized, default: 0] += count
+        }
+        self.counts = sanitized
+        if sanitized != rawCounts {
+            defaults.set(sanitized, forKey: Self.storageKey)
+        }
+    }
+
+    private static let textReactionMap: [String: String] = [
+        "praying": "🙏",
+        "pray": "🙏",
+        "like": "👍",
+        "heart": "❤️",
+        "laugh": "😂",
+        "surprised": "😮",
+        "sad": "😢",
+        "angry": "😡",
+        "clap": "👏",
+        "fire": "🔥",
+        "party": "🎉",
+        "hundred": "💯",
+        "hundredpointssymbol": "💯"
+    ]
+
+    public static func isDisplayableEmoji(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let hasASCIILetterOrUnderscore = trimmed.unicodeScalars.contains { scalar in
+            scalar == "_" || (scalar.isASCII && ((scalar.value >= 65 && scalar.value <= 90) || (scalar.value >= 97 && scalar.value <= 122)))
+        }
+        guard !hasASCIILetterOrUnderscore else { return false }
+        return trimmed.unicodeScalars.contains { scalar in
+            scalar.properties.isEmojiPresentation || (scalar.properties.isEmoji && !scalar.isASCII)
+        }
     }
 
     public static func normalizedEmoji(_ raw: String) -> String {
-        raw == "\u{2764}" ? "\u{2764}\u{FE0F}" : raw
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "\u{2764}" { return "\u{2764}\u{FE0F}" }
+        if let mapped = textReactionMap[trimmed.lowercased()] {
+            return mapped
+        }
+        if let underscoreIdx = trimmed.firstIndex(of: "_") {
+            let prefix = String(trimmed[..<underscoreIdx])
+            if (4...6).contains(prefix.count),
+               let code = UInt32(prefix, radix: 16),
+               let scalar = UnicodeScalar(code) {
+                let candidate = String(scalar)
+                if isDisplayableEmoji(candidate) {
+                    return candidate
+                }
+            }
+        }
+        return trimmed
     }
 
     public func recordUsage(of emoji: String) {
         let normalized = Self.normalizedEmoji(emoji)
-        guard !normalized.isEmpty else { return }
+        guard Self.isDisplayableEmoji(normalized) else { return }
         counts[normalized, default: 0] += 1
         defaults.set(counts, forKey: Self.storageKey)
     }
