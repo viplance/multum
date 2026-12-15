@@ -2,8 +2,8 @@ import Foundation
 import MultumCore
 
 /// Local LinkedIn Messaging provider using Voyager session cookies (`li_at` + `JSESSIONID`)
-/// because LinkedIn does not offer an open Messaging API for personal accounts.
-public struct LinkedInProvider: MessengerProvider {
+/// with linkedingo embedded locally; the WebView is used for interactive sign-in.
+public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading {
     public let descriptor = ProviderDescriptor(
         id: .linkedin,
         displayName: "LinkedIn",
@@ -15,8 +15,8 @@ public struct LinkedInProvider: MessengerProvider {
             AuthFieldDescriptor(key: "profileSlug", label: "LinkedIn Handle / Email", placeholder: "alex-rivera-eng", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
             AuthFieldDescriptor(key: "li_at", label: "Optional li_at Session Cookie", placeholder: "Captured via Web Login", isSecret: true, isRequired: false)
         ],
-        capabilities: [.directMessages, .groupChats, .attachments],
-        unofficialProtocolNote: "Uses LinkedIn Voyager client-side session cookies captured locally via isolated WebView.",
+        capabilities: [.directMessages, .groupChats, .attachments, .reactions],
+        unofficialProtocolNote: "Uses the unofficial Voyager API locally through linkedingo. Web sign-in supplies per-account session cookies stored in Keychain.",
         webLoginURL: URL(string: "https://www.linkedin.com/messaging/"),
         accountLabelPlaceholder: "Account Label (e.g. LinkedIn)",
         identifierFieldLabel: "LinkedIn Handle or Email (e.g. alex-rivera)",
@@ -41,44 +41,31 @@ public struct LinkedInProvider: MessengerProvider {
     }
 
     public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
-        guard let liAt = credentials.cookies["li_at"] ?? credentials.secrets["li_at"],
-              let jsession = credentials.cookies["JSESSIONID"],
-              !liAt.isEmpty, !jsession.isEmpty else {
-            return []
-        }
-
-        var request = URLRequest(url: URL(string: "https://www.linkedin.com/voyager/api/voyagerMessagingDashMessengerConversations?q=syncToken")!)
-        request.setValue("li_at=\(liAt); JSESSIONID=\"\(jsession)\"", forHTTPHeaderField: "Cookie")
-        request.setValue(jsession.replacingOccurrences(of: "\"", with: ""), forHTTPHeaderField: "csrf-token")
-        let (_, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-            throw ProviderError.authenticationFailed("LinkedIn session expired.")
-        }
-        return []
+        try await LinkedInNativeService.shared.conversations(account: account, credentials: credentials)
     }
 
-    public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] { [] }
+    public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
+        try await LinkedInNativeService.shared.messages(account: account, conversation: conversation, credentials: credentials)
+    }
 
-    public func sendMessage(
-        account: Account,
-        conversation: Conversation,
-        body: String,
-        replyTo: Message?,
-        subject: String?,
-        credentials: AccountCredentials
-    ) async throws -> Message {
-        Message(
-            conversationID: conversation.id,
-            accountID: account.id,
-            providerID: .linkedin,
-            remoteID: "li-\(UUID().uuidString)",
-            senderID: account.accountIdentifier,
-            senderName: "You",
-            body: body,
-            timestamp: Date(),
-            isOutgoing: true,
-            replyToMessageID: replyTo?.remoteID
-        )
+    public func sendMessage(account: Account, conversation: Conversation, body: String, replyTo: Message?, subject: String?, credentials: AccountCredentials) async throws -> Message {
+        try await LinkedInNativeService.shared.send(account: account, conversation: conversation, body: body, replyTo: replyTo, credentials: credentials)
+    }
+
+    public func sendAttachment(account: Account, conversation: Conversation, fileURL: URL, caption: String, replyTo: Message?, subject: String?, credentials: AccountCredentials) async throws -> Message {
+        try await LinkedInNativeService.shared.sendAttachment(account: account, conversation: conversation, fileURL: fileURL, caption: caption, replyTo: replyTo, credentials: credentials)
+    }
+
+    public func downloadAttachment(account: Account, attachment: MessageAttachment, credentials: AccountCredentials) async throws -> String {
+        try await LinkedInNativeService.shared.download(account: account, attachment: attachment, credentials: credentials)
+    }
+
+    public func toggleReaction(account: Account, conversation: Conversation, message: Message, emoji: String, credentials: AccountCredentials) async throws {
+        try await LinkedInNativeService.shared.react(account: account, message: message, emoji: emoji, credentials: credentials)
+    }
+
+    public func markConversationRead(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws {
+        try await LinkedInNativeService.shared.markRead(account: account, conversation: conversation, credentials: credentials)
     }
 
     public func initiateCall(account: Account, conversation: Conversation, mediaKind: CallMediaKind, credentials: AccountCredentials) async throws -> CallSession {
@@ -93,5 +80,5 @@ public struct LinkedInProvider: MessengerProvider {
         )
     }
 
-    public func disconnect(account: Account) async {}
+    public func disconnect(account: Account) async { await LinkedInNativeService.shared.disconnect(accountID: account.id) }
 }

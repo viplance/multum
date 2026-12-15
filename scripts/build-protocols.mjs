@@ -16,7 +16,7 @@ const stagingPath = join(outDir, ".staging", "MultumProtocols.xcframework");
 mkdirSync(join(outDir, ".staging"), { recursive: true });
 rmSync(stagingPath, { recursive: true, force: true });
 
-console.log('Building MultumProtocols.xcframework (WhatsApp + Telegram + Messenger) via gomobile...');
+console.log('Building MultumProtocols.xcframework (WhatsApp + Telegram + Messenger + LinkedIn) via gomobile...');
 await new Promise((resolve, reject) => {
   const child = spawn(
     'gomobile',
@@ -26,7 +26,8 @@ await new Promise((resolve, reject) => {
       '-o', stagingPath,
       './whatsmeowbridge',
       './telegrambridge',
-      './messengerbridge'
+      './messengerbridge',
+      './linkedinbridge'
     ],
     {
       cwd: bridgeDir,

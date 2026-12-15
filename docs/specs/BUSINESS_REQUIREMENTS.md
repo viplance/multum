@@ -25,14 +25,14 @@ Multum Chat consolidates personal and work communications across major messaging
 - **Email**: Direct TLS connections to user-configured IMAP4rev1 and SMTP servers using Apple `Network.framework`.
 - **Native Go Protocol Bridges (`MultumProtocols.xcframework`)**: Direct on-device **WhatsApp Multi-Device** (`whatsmeow`), **Telegram MTProto** (`gotd/td`), and **Facebook Messenger** (`messagix` + `whatsmeow`) clients persisted locally per account without intermediary Multum relay servers.
 - **Official API Messengers** (Teams, Zoom, Google Chat Workspace, Telegram Bot/MTProto): Direct OAuth2 PKCE / API transport from the client device without an intermediary Multum server.
-- **Web-Session Messengers** (Google Chat personal, LinkedIn): Isolated per-account `WKWebsiteDataStore.nonPersistent()` browser sessions (`WebSessionBridge`) with DOM extraction/sending and Keychain-persisted cookies.
+- **Web-Session Messengers** (Google Chat personal): Isolated per-account `WKWebsiteDataStore.nonPersistent()` browser sessions (`WebSessionBridge`) with DOM extraction/sending and Keychain-persisted cookies.
 
 ### FR-3: Day-1 Supported Messengers (8 Platforms)
 1. **Email** (`email`) — IMAP/SMTP (`Network.framework`)
 2. **Telegram** (`telegram`) — Native MTProto (`gotd/td` in `MultumProtocols.xcframework`) + `ntgcalls` P2P VoIP on macOS `arm64`
 3. **WhatsApp** (`whatsapp`) — Native Multi-Device protocol (`whatsmeow` in `MultumProtocols.xcframework`)
 4. **Facebook Messenger** (`facebook`) — Direct local Lightspeed/native mailbox transport and encrypted Messenger transport via `messagix` + `whatsmeow`; WebView is used for sign-in and user-confirmed encrypted-history recovery.
-5. **LinkedIn** (`linkedin`) — Current synchronization uses the isolated web session and DOM extraction; the Voyager provider is a scaffold, not a completed API transport.
+5. **LinkedIn** (`linkedin`) — Direct local Voyager API transport using embedded `linkedingo`. Isolated web sign-in supplies per-account session cookies; conversation/message sync, reactions, read markers, text/reply sending, file uploads and media downloads use the native client.
 6. **Microsoft Teams** (`teams`) — Microsoft Graph / Teams Web + OAuth2
 7. **Zoom** (`zoom`) — Zoom Team Chat API + native meeting launch
 8. **Google Chat** (`googleChat`) — Google Chat API / Dynamite (Workspace) + isolated Web DOM session (`WebSessionBridge`) for personal accounts
@@ -75,7 +75,7 @@ Multum Chat consolidates personal and work communications across major messaging
   - Users can add **multiple accounts of the same messenger type** (e.g., 2+ WhatsApp accounts, 3+ Email accounts, 2+ Telegram accounts).
   - Each account row has an independent **Notifications Toggle (`Toggle`)** directly in the accounts list; when disabled, `NotificationCoordinator` suppresses system notifications for that account while continuing background sync.
 
-- **LinkedIn web sign-in**: Keep the sign-in sheet open throughout Google authorization and LinkedIn challenges. OAuth popups use child WebViews in the same account data store and retain their opener; closing a child must not close the sign-in sheet. Enable Done only after returning to LinkedIn Messaging with a loaded messaging shell and unexpired LinkedIn `li_at` and `JSESSIONID` cookies. Completion is manual and revalidated when Done is pressed; Google and guest cookies alone never qualify.
+- **LinkedIn web sign-in**: Keep the sign-in sheet open throughout Google authorization and LinkedIn challenges. OAuth popups use child WebViews in the same account data store and retain their opener; closing a child must not close the sign-in sheet. Enable Done only after returning to LinkedIn Messaging with a loaded messaging shell and unexpired LinkedIn `li_at` and `JSESSIONID` cookies. Completion is manual and revalidated when Done is pressed; Google and guest cookies alone never qualify. Message history is fetched through native API pagination, deduplicated by message URN and stored locally with millisecond timestamps. Older locally synced history remains accessible beyond the initial 500-message UI window. Unsupported or unavailable message content must remain visible as an explicit notice, never disappear silently.
 
 ### FR-8: Messaging Composer, Optimistic Delivery & Read Sync
 - **Composer Ergonomics**:

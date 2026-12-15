@@ -12,3 +12,12 @@ versions are listed in the Go module files; their upstream notices remain applic
 
 The Messenger integration embeds the client packages in-process. It does not run or
 connect to a Matrix bridge service or a Multum relay server.
+
+LinkedIn uses `go.mau.fi/mautrix-linkedin/pkg/linkedingo` from
+[mautrix/linkedin](https://github.com/mautrix/linkedin), pinned to commit
+`ad18a08e7ff27de9d67a252bc102d71988302609` in the Go module files.
+It is licensed under [GNU AGPL version 3 or later](licenses/mautrix-linkedin-AGPL-3.0.txt);
+[upstream additional permissions](licenses/mautrix-linkedin-LICENSE.exceptions) are
+included without assuming that exceptions granted to named third parties apply to Multum.
+Only the client package is embedded locally; no Matrix service or external LinkedIn
+proxy receives account sessions or messages.

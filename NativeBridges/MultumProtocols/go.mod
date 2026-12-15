@@ -3,9 +3,12 @@ module multum.local/multumprotocols
 go 1.26.0
 
 require (
+	github.com/google/uuid v1.6.0
 	github.com/gotd/td v0.179.0
 	github.com/rs/zerolog v1.35.1
+	go.mau.fi/mautrix-linkedin v0.2611.1-0.20261215165740-ad18a08e7ff2
 	go.mau.fi/mautrix-meta v0.2611.1-0.20261215120636-9c0fb8f3371b
+	go.mau.fi/util v0.11.2-0.20261208005826-acd4f4cf73e2
 	go.mau.fi/whatsmeow v0.0.0-20261209130540-c9d56b97bb4c
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
@@ -37,7 +40,6 @@ require (
 	github.com/go-faster/yaml v0.4.6 // indirect
 	github.com/google/flatbuffers v25.12.19+incompatible // indirect
 	github.com/google/go-querystring v1.2.0 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/gotd/ige v0.3.0 // indirect
 	github.com/gotd/log v0.1.0 // indirect
 	github.com/gotd/neo v0.1.5 // indirect
@@ -66,7 +68,6 @@ require (
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
 	go.mau.fi/libsignal v0.2.3 // indirect
-	go.mau.fi/util v0.11.2-0.20261208005826-acd4f4cf73e2 // indirect
 	go.mau.fi/zeroconfig v0.2.0 // indirect
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect

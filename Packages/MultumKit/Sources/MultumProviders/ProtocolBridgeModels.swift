@@ -100,7 +100,7 @@ public struct NativeMessagePayload: Decodable, Sendable {
     public let senderID: String
     public let senderName: String
     public let body: String
-    public let timestamp: Int64
+    public let timestamp: Double
     public let isOutgoing: Bool
     public let deliveryStatus: String
     public let replyToMessageID: String
@@ -121,7 +121,7 @@ public struct NativeMessagePayload: Decodable, Sendable {
         self.senderID = try c.decodeIfPresent(String.self, forKey: .senderID) ?? ""
         self.senderName = try c.decodeIfPresent(String.self, forKey: .senderName) ?? ""
         self.body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
-        self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp) ?? 0
+        self.timestamp = try c.decodeIfPresent(Double.self, forKey: .timestamp) ?? 0
         self.isOutgoing = try c.decodeIfPresent(Bool.self, forKey: .isOutgoing) ?? false
         self.deliveryStatus = try c.decodeIfPresent(String.self, forKey: .deliveryStatus) ?? ""
         self.replyToMessageID = try c.decodeIfPresent(String.self, forKey: .replyToMessageID) ?? ""

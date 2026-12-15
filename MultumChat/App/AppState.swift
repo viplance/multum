@@ -527,7 +527,8 @@ public final class AppState {
               let acc = account(for: conv.accountID),
               !acc.isDemo,
               let desc = registry.descriptor(for: acc.providerID),
-              desc.authStrategy == .qrOrPhone || shouldUseWebBridge(for: acc, descriptor: desc) else {
+              desc.authStrategy == .qrOrPhone || shouldUseWebBridge(for: acc, descriptor: desc)
+                || registry.provider(for: acc.providerID) is any LocalClientProvider else {
             return
         }
 
@@ -544,6 +545,26 @@ public final class AppState {
             guard let self, self.activeOlderLoadToken == token else { return }
             self.isLoadingOlderMessages = false
             self.activeOlderLoadToken = nil
+        }
+
+        if registry.provider(for: acc.providerID) is any LocalClientProvider {
+            let previousCount = messages.count
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.activeOlderLoadToken == token {
+                        self.isLoadingOlderMessages = false
+                        self.activeOlderLoadToken = nil
+                    }
+                }
+                do {
+                    let loaded = try await store.fetchMessages(conversationID: id, limit: previousCount + 200)
+                    guard self.selectedConversationID == id, self.activeOlderLoadToken == token else { return }
+                    self.messages = loaded
+                    if loaded.count <= previousCount { self.historyEndNoteByConversation[id] = "Beginning of synced history." }
+                } catch { self.lastSyncBanner = error.localizedDescription }
+            }
+            return
         }
 
         if desc.authStrategy == .qrOrPhone {

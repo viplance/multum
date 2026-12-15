@@ -1,0 +1,164 @@
+import Foundation
+import CryptoKit
+import UniformTypeIdentifiers
+import MultumCore
+import MultumProtocols
+
+private final class LinkedInNativeSession: @unchecked Sendable {
+    let client: LinkedinbridgeSession
+    let signature: String
+
+    init(account: Account, credentials: AccountCredentials) throws {
+        var cookies = credentials.cookies.filter { !$0.key.hasPrefix("_") }
+        if cookies["li_at"]?.isEmpty != false { cookies["li_at"] = credentials.secrets["li_at"] }
+        signature = Self.signature(credentials)
+        let json = String(decoding: try JSONEncoder().encode(cookies), as: UTF8.self)
+        var error: NSError?
+        guard let client = LinkedinbridgeNewClient(account.id.uuidString, json, &error) else {
+            throw error ?? ProviderError.authenticationFailed("Finish LinkedIn sign-in in Settings.")
+        }
+        self.client = client
+    }
+    static func signature(_ credentials: AccountCredentials) -> String {
+        let value = (credentials.cookies["li_at"] ?? credentials.secrets["li_at"] ?? "") + "\u{0}" + (credentials.cookies["JSESSIONID"] ?? "")
+        return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    func conversations() throws -> String {
+        var error: NSError?
+        let json = client.syncConversationsJSON(&error)
+        if let error { throw error }
+        return json
+    }
+    func messages(_ remoteID: String) throws -> String {
+        var error: NSError?
+        let json = client.syncMessagesJSON(remoteID, error: &error)
+        if let error { throw error }
+        return json
+    }
+    func send(_ remoteID: String, body: String, replyID: String) throws -> String {
+        var error: NSError?
+        let id = client.sendText(remoteID, body: body, replyID: replyID, error: &error)
+        if let error { throw error }
+        return id
+    }
+    func sendAttachment(_ remoteID: String, path: String, mime: String, body: String, replyID: String) throws -> String {
+        var error: NSError?
+        let id = client.sendAttachment(remoteID, path: path, mime: mime, body: body, replyID: replyID, error: &error)
+        if let error { throw error }
+        return id
+    }
+    func cookies() throws -> [String: String] {
+        var error: NSError?
+        let json = client.cookiesJSON(&error)
+        if let error { throw error }
+        return try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+    }
+}
+
+public actor LinkedInNativeService {
+    public static let shared = LinkedInNativeService()
+    private var sessions: [UUID: LinkedInNativeSession] = [:]
+
+    private func perform<T: Sendable>(account: Account, credentials: AccountCredentials,
+                                     _ operation: @escaping @Sendable (LinkedInNativeSession) throws -> T) async throws -> T {
+        let session: LinkedInNativeSession
+        if let cached = sessions[account.id], cached.signature == LinkedInNativeSession.signature(credentials) { session = cached }
+        else { session = try LinkedInNativeSession(account: account, credentials: credentials); sessions[account.id] = session }
+        let result = try await Task.detached(priority: .userInitiated) { try operation(session) }.value
+        if let cookies = try? await Task.detached(operation: { try session.cookies() }).value {
+            var saved = KeychainStore.shared.load(for: account.id)
+            if LinkedInNativeSession.signature(saved) == session.signature {
+                saved.cookies.merge(cookies) { _, new in new }
+                try? KeychainStore.shared.save(saved, for: account.id)
+            }
+        }
+        return result
+    }
+    public func conversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
+        let json = try await perform(account: account, credentials: credentials) { try $0.conversations() }
+        return try LinkedInNativeMapper.conversations(json: json, accountID: account.id)
+    }
+    public func messages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
+        let json = try await perform(account: account, credentials: credentials) { session in
+            // A restored app can open a persisted conversation before inbox synchronization completes.
+            _ = try session.conversations()
+            return try session.messages(conversation.remoteID)
+        }
+        return try LinkedInNativeMapper.messages(json: json, account: account, conversation: conversation)
+    }
+    public func send(account: Account, conversation: Conversation, body: String, replyTo: Message?, credentials: AccountCredentials) async throws -> Message {
+        let id = try await perform(account: account, credentials: credentials) { session in
+            _ = try session.conversations()
+            if replyTo != nil { _ = try session.messages(conversation.remoteID) }
+            return try session.send(conversation.remoteID, body: body, replyID: replyTo?.remoteID ?? "")
+        }
+        return Message(conversationID: conversation.id, accountID: account.id, providerID: .linkedin, remoteID: id,
+                       senderID: "self", senderName: "You", body: body, isOutgoing: true, deliveryStatus: .sent,
+                       replyToMessageID: replyTo?.remoteID)
+    }
+    public func sendAttachment(account: Account, conversation: Conversation, fileURL: URL, caption: String,
+                               replyTo: Message?, credentials: AccountCredentials) async throws -> Message {
+        let mime = UTType(filenameExtension: fileURL.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let id = try await perform(account: account, credentials: credentials) { session in
+            _ = try session.conversations()
+            if replyTo != nil { _ = try session.messages(conversation.remoteID) }
+            return try session.sendAttachment(conversation.remoteID, path: fileURL.path, mime: mime, body: caption, replyID: replyTo?.remoteID ?? "")
+        }
+        return Message(conversationID: conversation.id, accountID: account.id, providerID: .linkedin, remoteID: id,
+                       senderID: "self", senderName: "You", body: caption, isOutgoing: true, deliveryStatus: .sent,
+                       replyToMessageID: replyTo?.remoteID)
+    }
+    public func react(account: Account, message: Message, emoji: String, credentials: AccountCredentials) async throws {
+        try await perform(account: account, credentials: credentials) {
+            try $0.client.react(message.remoteID, emoji: emoji, previous: message.reactions.first(where: \.isFromMe)?.emoji ?? "")
+        }
+    }
+    public func markRead(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws {
+        try await perform(account: account, credentials: credentials) {
+            _ = try $0.conversations()
+            try $0.client.markRead(conversation.remoteID)
+        }
+    }
+    public func download(account: Account, attachment: MessageAttachment, credentials: AccountCredentials) async throws -> String {
+        guard let payload = attachment.remotePayload else { throw ProviderError.protocolError("LinkedIn media reference is missing.") }
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MultumChat/LinkedIn/\(account.id.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let key = SHA256.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
+        let ext = UTType(mimeType: attachment.mimeType)?.preferredFilenameExtension ?? "bin"
+        let file = directory.appendingPathComponent(key).appendingPathExtension(ext)
+        if FileManager.default.fileExists(atPath: file.path) { return file.path }
+        let data = try await perform(account: account, credentials: credentials) { try $0.client.downloadMedia(payload) }
+        guard !data.isEmpty else { throw ProviderError.networkFailure("LinkedIn returned empty media.") }
+        try data.write(to: file, options: .atomic)
+        return file.path
+    }
+    public func disconnect(accountID: UUID) { sessions.removeValue(forKey: accountID) }
+}
+
+public enum LinkedInNativeMapper {
+    private struct Chat: Decodable {
+        let remoteID: String
+        let title: String
+        let isGroup: Bool
+        let unreadCount: Int
+        let lastMessageTimestamp: Int64
+        let lastMessagePreview: String
+        let avatarURL: String
+    }
+    public static func conversations(json: String, accountID: UUID) throws -> [Conversation] {
+        try JSONDecoder().decode([Chat].self, from: Data(json.utf8)).map {
+            Conversation(accountID: accountID, providerID: .linkedin, remoteID: $0.remoteID, title: $0.title,
+                         subtitle: "LinkedIn", isGroup: $0.isGroup, unreadCount: $0.unreadCount,
+                         lastMessageAt: Date(timeIntervalSince1970: TimeInterval($0.lastMessageTimestamp)),
+                         lastMessagePreview: $0.lastMessagePreview, avatarURL: $0.avatarURL.isEmpty ? nil : $0.avatarURL)
+        }
+    }
+    public static func messages(json: String, account: Account, conversation: Conversation) throws -> [Message] {
+        let payloads = try JSONDecoder().decode([NativeMessagePayload].self, from: Data(json.utf8))
+        guard payloads.allSatisfy({ $0.conversationRemoteID == conversation.remoteID && !$0.remoteID.isEmpty }) else {
+            throw ProviderError.protocolError("LinkedIn returned messages for a different conversation or without identifiers.")
+        }
+        return NativeProtocolMapper.toMessages(payloads, accountID: account.id, conversationID: conversation.id, providerID: .linkedin)
+    }
+}
