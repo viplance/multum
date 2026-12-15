@@ -418,7 +418,7 @@ func (s *Session) restoreHistory(pin string) error {
 		return nil
 	}
 	if pin == "" {
-		return errors.New("Messenger encrypted history needs your PIN. Open Settings, edit the Facebook account and enter Messenger history PIN; the PIN stays in Keychain")
+		return errors.New("Restore history: Settings → Facebook → Edit → Messenger history PIN.")
 	}
 	if s.pinAttempt == pin && s.pinError != nil {
 		return s.pinError

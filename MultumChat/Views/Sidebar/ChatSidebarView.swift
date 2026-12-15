@@ -119,13 +119,14 @@ struct ChatSidebarView: View {
             Divider()
 
             if let note = appState.lastSyncBanner {
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "info.circle")
                         .foregroundStyle(.orange)
                     Text(note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
                     Spacer()
                     Button {
                         appState.lastSyncBanner = nil
