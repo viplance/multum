@@ -1,7 +1,7 @@
 import Foundation
 import MultumCore
 
-/// Direct local Messenger client; the isolated Facebook web session is used only for sign-in.
+/// Direct local Messenger client; the isolated Facebook web session is used for sign-in and encrypted-history recovery.
 public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading, WebAccountRecoveryProviding {
     public let descriptor = ProviderDescriptor(
         id: .facebook,
@@ -11,11 +11,10 @@ public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading
         sfSymbolName: "bubble.left.and.bubble.right.fill",
         authStrategy: .webSession,
         authFields: [
-            AuthFieldDescriptor(key: "username", label: "Facebook Profile / Email", placeholder: "alex.rivera", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
-            AuthFieldDescriptor(key: "messengerPIN", label: "Messenger history PIN", placeholder: "PIN for encrypted message history", isSecret: true, isRequired: false)
+            AuthFieldDescriptor(key: "username", label: "Facebook Profile / Email", placeholder: "alex.rivera", isSecret: false, isRequired: false, isPrimaryIdentifier: true)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
-        unofficialProtocolNote: "Uses the unofficial Messenger client protocol locally. Web sign-in supplies the session; encrypted history keys and the optional recovery PIN stay in Keychain.",
+        unofficialProtocolNote: "Uses the unofficial Messenger client protocol locally. Web sign-in supplies the session; encrypted history keys stay in Keychain.",
         webLoginURL: URL(string: "https://www.facebook.com/messages/"),
         accountLabelPlaceholder: "Account Label (e.g. Facebook Personal)",
         identifierFieldLabel: "Facebook Profile or Email (e.g. alex.rivera)",

@@ -63,9 +63,9 @@ private final class FacebookNativeSession: @unchecked Sendable {
         return json
     }
 
-    func messages(remoteID: String, pin: String) throws -> String {
+    func messages(remoteID: String) throws -> String {
         var error: NSError?
-        let json = client.syncMessagesJSON(remoteID, pin: pin, error: &error)
+        let json = client.syncMessagesJSON(remoteID, error: &error)
         if let error { throw error }
         return json
     }
@@ -130,8 +130,7 @@ public actor FacebookNativeService {
 
     public func messages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
         let session = try await session(account: account, credentials: credentials)
-        let pin = credentials.secrets["messengerPIN"] ?? ""
-        let json = try await Task.detached(priority: .userInitiated) { try session.messages(remoteID: conversation.remoteID, pin: pin) }.value
+        let json = try await Task.detached(priority: .userInitiated) { try session.messages(remoteID: conversation.remoteID) }.value
         return try FacebookNativeMapper.messages(json: json, account: account, conversation: conversation)
     }
 

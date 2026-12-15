@@ -5,13 +5,11 @@ import Testing
 
 @Suite("Facebook native protocol integration")
 struct FacebookNativeTests {
-    @Test("Web sign-in uses a native transport and exposes an optional secret recovery PIN")
-    func transportAndPIN() {
+    @Test("Web sign-in uses native transport without a separate recovery credential")
+    func transportAndAuthFields() {
         let provider = FacebookProvider()
         #expect(provider is any LocalClientProvider)
-        let pin = provider.descriptor.authFields.first { $0.key == "messengerPIN" }
-        #expect(pin?.isSecret == true)
-        #expect(pin?.isRequired == false)
+        #expect(provider.descriptor.authFields.map(\.key) == ["username"])
         #expect(provider.descriptor.webLoginURL?.host == "www.facebook.com")
     }
 

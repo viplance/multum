@@ -11,9 +11,8 @@ Web sign-in supplies cookies. The provider resolves hybrid web/transport thread 
 while preserving `fb:<thread-id>` identities in the existing message database.
 Device/session keys and recovered history epochs are serialized from an in-memory
 SQLite device store into Keychain, bound to both Multum account UUID and Meta user
-ID. Old encrypted history requires either the optional Messenger Secure Storage PIN
-or recovery confirmed through Meta's official web flow. Connecting a new native
-device does not itself decrypt that history.
+ID. Old encrypted history requires recovery confirmed through Meta's official web
+flow. Connecting a new native device does not itself decrypt that history.
 
 The account's Restore encrypted history action opens its isolated Facebook session.
 The user completes Meta's recovery prompt (including phone/code confirmation when
@@ -34,7 +33,12 @@ successful delivery.
 Validation includes native API login against the local account (49 conversations,
 including the reported chat), device-key persistence/reconnection, Swift package
 checks, Go race tests, and macOS/iOS builds. Actual old-history decryption remains
-unverified until the user completes Meta recovery or supplies a valid recovery PIN.
+unverified until the user completes Meta recovery.
 Recovery-script tests cover account isolation, confirmed versus draft state, epoch
 filtering, and rejection of unrelated web origins. Dependency licenses are listed
 in [third-party notices](../THIRD_PARTY_NOTICES.md).
+
+The native PIN recovery path and its account field have been removed. Recovery
+through Meta remains unverified on the connected account: its web flow reports
+that it could not send a one-time code. Multum must surface this limitation rather
+than promise that opening recovery will restore history.

@@ -48,8 +48,8 @@ func TestDeviceStateRoundTripAndIsolation(t *testing.T) {
 	if len(key) != 4 || key[3] != 4 || restored.history.ID != "device" {
 		t.Fatal("Keychain state did not round-trip")
 	}
-	if err = restored.restoreHistory(""); err != nil {
-		t.Fatalf("saved history device unexpectedly required a PIN: %v", err)
+	if err = restored.requireHistory(); err != nil {
+		t.Fatalf("saved history device was not available: %v", err)
 	}
 	if _, err = NewClient("account-b", `{"c_user":"123","xs":"test","datr":"test"}`, store.data, &memoryState{}); err == nil {
 		t.Fatal("cross-account state accepted")
@@ -71,10 +71,10 @@ func TestHybridThreadAndNativeMessages(t *testing.T) {
 		t.Fatalf("incorrect decrypted message mapping: %+v", m)
 	}
 }
-func TestMissingPINAndMalformedInputs(t *testing.T) {
+func TestMissingHistoryAndMalformedInputs(t *testing.T) {
 	s := newTestSession(t, "", &memoryState{})
-	if err := s.restoreHistory(""); err == nil || !strings.Contains(err.Error(), "PIN") {
-		t.Fatal("missing recovery PIN was not explained")
+	if err := s.requireHistory(); err == nil || !strings.Contains(err.Error(), "Facebook recovery") {
+		t.Fatal("missing encrypted history was not explained")
 	}
 	if _, err := parseThread("fb:not-a-number"); err == nil {
 		t.Fatal("invalid thread accepted")

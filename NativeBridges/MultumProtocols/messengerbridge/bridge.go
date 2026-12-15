@@ -112,8 +112,6 @@ type Session struct {
 	contacts          map[int64]string
 	threads           map[int64]*table.LSDeleteThenInsertThread
 	messages          map[int64]map[string]messageDTO
-	pinAttempt        string
-	pinError          error
 	media             map[string]mediaDescriptor
 	hybrid            map[int64]int64
 }
@@ -405,79 +403,11 @@ func (s *Session) ensureE2EE() error {
 	return s.persist()
 }
 
-func (s *Session) restoreHistory(pin string) error {
-	if s.history != nil && s.history.Enrollment != nil && s.history.ID == "" {
-		ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
-		defer cancel()
-		device, err := s.client.GetSecureHistoryClient().AddDevice(ctx, &securehistory.Enrollment{Device: s.history, Info: s.history.Enrollment})
-		if err != nil {
-			return err
-		}
-		s.history = device
-		return s.persist()
-	}
+func (s *Session) requireHistory() error {
 	if s.history != nil && s.history.ID != "" {
 		return nil
 	}
-	if pin == "" {
-		return errors.New("Restore history: Settings → Facebook → Edit → Messenger history PIN.")
-	}
-	if s.pinAttempt == pin && s.pinError != nil {
-		return s.pinError
-	}
-	s.pinAttempt = pin
-	s.pinError = s.recoverHistory(pin)
-	return s.pinError
-}
-func (s *Session) recoverHistory(pin string) error {
-	ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
-	defer cancel()
-	history := s.client.GetSecureHistoryClient()
-	backup, err := history.GetBackup(ctx)
-	if err != nil {
-		return fmt.Errorf("Messenger secure backup: %w", err)
-	}
-	recovery, err := history.RecoverPIN(ctx, backup, pin)
-	if err != nil {
-		return errors.New("Messenger could not unlock encrypted history with this PIN. Check the PIN in Settings before retrying")
-	}
-	return s.enrollHistory(ctx, backup, recovery.Code)
-}
-
-func (s *Session) enrollHistory(ctx context.Context, backup *securehistory.Backup, code []byte) error {
-	history := s.client.GetSecureHistoryClient()
-	uid, _ := strconv.ParseInt(s.userID, 10, 64)
-	virtual, err := history.GetVirtualDevice(ctx, backup, uid, code)
-	if err != nil {
-		return err
-	}
-	epochs, err := virtual.DeriveEpochs()
-	if err != nil {
-		return err
-	}
-	device, err := s.container.GetFirstDevice(ctx)
-	if err != nil {
-		return err
-	}
-	if device == nil {
-		return errors.New("Messenger encrypted device is missing")
-	}
-	enrollment, err := virtual.PrepareDevice(backup.ID, history.RegistrationID, device.IdentityKey, epochs)
-	if err != nil {
-		return err
-	}
-	// Persist the prepared enrollment before contacting Meta; a retry can resume it.
-	enrollment.Device.Enrollment = enrollment.Info
-	s.history = enrollment.Device
-	if err = s.persist(); err != nil {
-		return err
-	}
-	enrolled, err := history.AddDevice(ctx, enrollment)
-	if err != nil {
-		return err
-	}
-	s.history = enrolled
-	return s.persist()
+	return errors.New("Encrypted history is unavailable. Open Settings → Facebook → Restore encrypted message history to try Facebook recovery.")
 }
 
 func validateWebHistoryDevice(device *securehistory.Device) error {
@@ -561,7 +491,7 @@ func (s *Session) ImportWebHistoryDevice(userID, deviceJSON, verificationThread 
 	return len(messages), nil
 }
 
-func (s *Session) SyncMessagesJSON(remoteID, pin string) (string, error) {
+func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if err := s.start(); err != nil {
@@ -583,7 +513,7 @@ func (s *Session) SyncMessagesJSON(remoteID, pin string) (string, error) {
 		if err = s.ensureE2EE(); err != nil {
 			return "", err
 		}
-		if err = s.restoreHistory(pin); err != nil {
+		if err = s.requireHistory(); err != nil {
 			s.mu.RLock()
 			hasMessages := false
 			for _, message := range s.messages[id] {
