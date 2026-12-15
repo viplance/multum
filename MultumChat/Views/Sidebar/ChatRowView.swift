@@ -56,7 +56,7 @@ struct ChatRowView: View {
                 }
 
                 HStack(alignment: .top, spacing: 4) {
-                    Text(conversation.lastMessagePreview)
+                    Text(TGSStickerDecoder.humanReadablePreview(conversation.lastMessagePreview))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

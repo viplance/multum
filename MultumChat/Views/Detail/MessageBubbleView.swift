@@ -61,7 +61,9 @@ struct MessageBubbleView: View {
         if let q = quotedMessage {
             let trimmed = q.body.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
-            if let att = q.attachments.first { return "📎 \(att.filename)" }
+            if let att = q.attachments.first {
+                return TGSStickerDecoder.attachmentPreviewLabel(filename: att.filename, mimeType: att.mimeType)
+            }
         }
         let fromPayload = message.replyToPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !fromPayload.isEmpty { return fromPayload }

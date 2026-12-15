@@ -31,6 +31,42 @@ public enum TGSStickerDecoder: Sendable {
         return (filename as NSString).pathExtension.lowercased() == "tgs"
     }
 
+    public static func attachmentPreviewLabel(filename: String, mimeType: String) -> String {
+        if isAnimatedSticker(filename: filename, mimeType: mimeType) {
+            return "Sticker"
+        }
+        return "📎 \(filename)"
+    }
+
+    public static func humanReadablePreview(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return raw }
+
+        let prefix: String
+        let body: String
+        if let range = trimmed.range(of: ": ") {
+            prefix = String(trimmed[..<range.upperBound])
+            body = String(trimmed[range.upperBound...])
+        } else {
+            prefix = ""
+            body = trimmed
+        }
+
+        var normalized = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if normalized.hasPrefix("📎") {
+            normalized = String(normalized.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if normalized.hasPrefix("["), normalized.hasSuffix("]"), normalized.count >= 2 {
+            normalized = String(normalized.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let lower = normalized.lowercased()
+        if lower.hasSuffix(".tgs") || lower == "sticker" {
+            return prefix + "Sticker"
+        }
+        return raw
+    }
+
     public static func decompress(at url: URL) throws -> Data {
         let data = try Data(contentsOf: url)
         return try decompress(data)

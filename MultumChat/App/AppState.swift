@@ -1057,7 +1057,7 @@ public final class AppState {
             participantNames: [resolvedTitle],
             unreadCount: effectiveUnread,
             lastMessageAt: update.lastMessageTimestamp,
-            lastMessagePreview: update.lastMessagePreview,
+            lastMessagePreview: TGSStickerDecoder.humanReadablePreview(update.lastMessagePreview),
             isPinned: update.isPinned ?? false,
             isArchived: update.isArchived ?? false,
             avatarURL: update.avatarURL
@@ -1121,7 +1121,7 @@ public final class AppState {
                     subtitle: isGroup ? "Group · \(accLabel)" : accLabel,
                     isGroup: isGroup,
                     lastMessageAt: latest.map { Date(timeIntervalSince1970: TimeInterval($0.timestamp)) } ?? Date(),
-                    lastMessagePreview: latest?.body ?? ""
+                    lastMessagePreview: TGSStickerDecoder.humanReadablePreview(latest?.body ?? "")
                 )
                 try? await store.upsertConversation(created)
                 let refetched = (try? await store.fetchConversations(accountID: accountID))?.first(where: { $0.remoteID == convRemoteID })
@@ -1140,8 +1140,8 @@ public final class AppState {
                    latest.timestamp >= conv.lastMessageAt {
                     var updatedConv = conv
                     let rawPreview = latest.body.isEmpty
-                        ? (latest.attachments.first.map { "📎 \($0.filename)" } ?? "")
-                        : latest.body
+                        ? (latest.attachments.first.map { TGSStickerDecoder.attachmentPreviewLabel(filename: $0.filename, mimeType: $0.mimeType) } ?? "")
+                        : TGSStickerDecoder.humanReadablePreview(latest.body)
                     let formattedPreview = Self.formatGroupPreview(
                         rawPreview,
                         senderName: latest.senderName,
@@ -1898,8 +1898,8 @@ public final class AppState {
                 var updatedConv = conv
                 updatedConv.lastMessageAt = last.timestamp
                 updatedConv.lastMessagePreview = last.body.isEmpty
-                    ? (last.attachments.first.map { "📎 \($0.filename)" } ?? "")
-                    : last.body
+                    ? (last.attachments.first.map { TGSStickerDecoder.attachmentPreviewLabel(filename: $0.filename, mimeType: $0.mimeType) } ?? "")
+                    : TGSStickerDecoder.humanReadablePreview(last.body)
                 try? await store.upsertConversation(updatedConv)
             }
             await reloadAll()

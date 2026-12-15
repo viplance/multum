@@ -94,4 +94,18 @@ struct TGSStickerDecoderTests {
         #expect(TGSStickerDecoder.isAnimatedSticker(filename: "sticker.bin", mimeType: "application/x-tgsticker"))
         #expect(!TGSStickerDecoder.isAnimatedSticker(filename: "sticker.webp", mimeType: "image/webp"))
     }
+
+    @Test("Formats human-readable sticker previews")
+    func formatsHumanReadablePreviews() {
+        #expect(TGSStickerDecoder.attachmentPreviewLabel(filename: "AnimatedSticker.tgs", mimeType: "application/x-tgsticker") == "Sticker")
+        #expect(TGSStickerDecoder.attachmentPreviewLabel(filename: "photo.jpg", mimeType: "image/jpeg") == "📎 photo.jpg")
+
+        #expect(TGSStickerDecoder.humanReadablePreview("AnimatedSticker.tgs") == "Sticker")
+        #expect(TGSStickerDecoder.humanReadablePreview("📎 AnimatedSticker.tgs") == "Sticker")
+        #expect(TGSStickerDecoder.humanReadablePreview("[AnimatedSticker.tgs]") == "Sticker")
+        #expect(TGSStickerDecoder.humanReadablePreview("[sticker]") == "Sticker")
+        #expect(TGSStickerDecoder.humanReadablePreview("Alice: 📎 AnimatedSticker.tgs") == "Alice: Sticker")
+        #expect(TGSStickerDecoder.humanReadablePreview("You: AnimatedSticker.tgs") == "You: Sticker")
+        #expect(TGSStickerDecoder.humanReadablePreview("Hello world") == "Hello world")
+    }
 }
