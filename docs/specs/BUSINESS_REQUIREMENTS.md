@@ -3,13 +3,13 @@
 - **Product**: Multum Chat
 - **Platforms**: macOS 15+ (Universal: Apple Silicon & Intel), iOS 18+
 - **Bundle Identifier**: `enotix.MultumChat`
-- **Status**: Approved / Baseline v1.0
+- **Status**: Approved / Updated v1.1 (2026-12-15)
 
 ---
 
 ## 1. Vision & Core Objectives
 
-Multum Chat consolidates personal and work communications across major messaging platforms and email into a single, fast, privacy-respecting native Apple application. Unlike Electron-based aggregators, Multum Chat operates **locally on-device** with zero mandatory external relay servers, minimizing RAM/CPU/battery consumption and leveraging Apple Silicon's Neural Engine (ANE) for local intelligence.
+Multum Chat consolidates personal and work communications across major messaging platforms and email into a single, fast, privacy-respecting native Apple application. Unlike Electron-based aggregators, Multum Chat operates **locally on-device** with zero mandatory external relay servers, minimizing RAM/CPU/battery consumption and leveraging Apple Silicon's Neural Engine (ANE) and on-device Speech recognition for local intelligence.
 
 ---
 
@@ -21,54 +21,82 @@ Multum Chat consolidates personal and work communications across major messaging
 - Shared domain logic (`MultumCore` + `MultumProviders`) and adaptive SwiftUI multiplatform UI (`NavigationSplitView`).
 
 ### FR-2: Local-First Operation (Zero / Minimal External Server)
-- All messages, conversations, account metadata, and full-text search indexes are stored locally on the user's device in encrypted/sandboxed storage (SQLite WAL + Apple Keychain).
+- All messages, conversations, account metadata, and full-text search indexes are stored locally on the user's device in SQLite WAL (`multum.sqlite`) + Apple Keychain.
 - **Email**: Direct TLS connections to user-configured IMAP4rev1 and SMTP servers using Apple `Network.framework`.
+- **Native Go Protocol Bridges (`MultumProtocols.xcframework`)**: Direct on-device **WhatsApp Multi-Device** (`whatsmeow`) and **Telegram MTProto** (`gotd/td`) clients persisted locally per account without intermediary Multum relay servers.
 - **Official API Messengers** (Teams, Zoom, Google Chat Workspace, Telegram Bot/MTProto): Direct OAuth2 PKCE / API transport from the client device without an intermediary Multum server.
-- **Non-Commercial / Unofficial Protocol Messengers** (WhatsApp Web Multi-Device, Telegram Web, Facebook Messenger, LinkedIn Voyager, Google Chat personal): Direct client-side WebSocket/HTTP transport and isolated per-account `WKWebsiteDataStore.nonPersistent()` sessions captured locally.
+- **Web-Session Messengers** (Google Chat personal, Facebook Messenger, LinkedIn): Isolated per-account `WKWebsiteDataStore.nonPersistent()` browser sessions (`WebSessionBridge`) with DOM extraction/sending and Keychain-persisted cookies.
 
 ### FR-3: Day-1 Supported Messengers (8 Platforms)
-1. **Email** (`email`) — IMAP/SMTP
-2. **Telegram** (`telegram`) — MTProto / Web / Bot transport
-3. **WhatsApp** (`whatsapp`) — Multi-Device Web Companion session
+1. **Email** (`email`) — IMAP/SMTP (`Network.framework`)
+2. **Telegram** (`telegram`) — Native MTProto (`gotd/td` in `MultumProtocols.xcframework`) + `ntgcalls` P2P VoIP on macOS `arm64`
+3. **WhatsApp** (`whatsapp`) — Native Multi-Device protocol (`whatsmeow` in `MultumProtocols.xcframework`)
 4. **Facebook Messenger** (`facebook`) — Messenger Web / Lightspeed session
 5. **LinkedIn** (`linkedin`) — Voyager Messaging API / Web session
 6. **Microsoft Teams** (`teams`) — Microsoft Graph / Teams Web + OAuth2
 7. **Zoom** (`zoom`) — Zoom Team Chat API + native meeting launch
-8. **Google Chat** (`googleChat`) — Google Chat API (Workspace) + Web session (personal)
+8. **Google Chat** (`googleChat`) — Google Chat API / Dynamite (Workspace) + isolated Web DOM session (`WebSessionBridge`) for personal accounts
 
 ### FR-4: Audio & Video Calls
-- Users can initiate **audio** and **video** calls directly from the chat detail header for any provider whose `ProviderCapabilities` includes `.audioCalls` or `.videoCalls`.
-- Integrated `AVFoundation` call overlay (`CallOverlayView`) providing:
-  - Live local camera preview (when camera permission & hardware are available).
-  - Live microphone level metering & mute/camera/speaker controls.
-  - iOS `CallKit` (`CXProvider`) integration for native system call UI.
-  - Deep-link / native handoff (`tg://`, `zoommtg://`, `https://meet.google.com/...`, `teams.microsoft.com`) when the underlying platform restricts third-party WebRTC signaling for non-commercial accounts.
+- Users can initiate **audio** and **video** calls directly from the inline chat detail header for any provider whose `ProviderCapabilities` includes `.audioCalls` or `.videoCalls`.
+- **Standalone Call Presentation**:
+  - On **macOS**, both audio and video calls open in a dedicated, resizable standalone window (`CallWindowController`), allowing the user to keep browsing and replying in chats during a call.
+  - On **iOS**, active calls present via a `.sheet` integrated with `CallKit` (`CXProvider`).
+- **Telegram Native Two-Way P2P Audio & Video (`macOS arm64` via `ntgcalls`)**:
+  - Full-duplex 48 kHz mono audio powered by `AVAudioEngine` with Apple `VoiceProcessingIO` (hardware AEC, AGC, ducking) and `VoiceNoiseAndEchoSuppressor` (80 Hz Butterworth HPF, adaptive noise suppression, far-end NLP residual echo suppression), paced at 10 ms (`480`-sample) external frames.
+  - Real-time optional **Joke** voice effect (`OctavePitchShifter`) preserving 1:1 speech timing.
+  - Two-way 16:9 (`1280x720`) camera capture and remote I420 -> `BGRA8888` video decoding respecting `ntg_video_rotation` (`0`/`90`/`180`/`270` degrees) with local PiP preview.
+  - Automatic outgoing unreachable/unanswered timeout (`20s` waiting / `60s` ringing) and peer termination handling.
+- **Call Controls**:
+  - Split controls for **Mute** (microphone only), **Camera On/Off**, **Speaker** (remote audio output), and **Mute All / Resume** (simultaneous audio/mic/camera pause), plus **End Call** and optional native deep-link handoff (`tg://`, `zoommtg://`, `https://meet.google.com/...`, `teams.microsoft.com`).
 
-### FR-5: Unified Chat List & Messenger Icons (UI Layout)
+### FR-5: Unified Chat List, Navigation & Layout
 - **Left Sidebar**:
-  - Unified list of personal and group chats across all active accounts.
-  - Search bar backed by local SQLite FTS5.
-  - Quick filter chips by messenger or unread state.
-  - Each chat row clearly displays:
-    - Messenger icon badge (color-coded & branded SF Symbol / badge).
-    - Chat title, group/personal indicator, unread badge, last message timestamp & preview.
-    - Account label disambiguation pill whenever the user has multiple accounts of the same messenger (e.g., `WhatsApp · Personal` vs `WhatsApp · Work`).
+  - Top bar with expandable search (a search icon to the left of the `All` and `Unread` filter chips expands cleanly across the sidebar width on activation) backed by local SQLite FTS5.
+  - Quick filter chips (`All`, `Unread`, and dynamic messenger filters) plus an `Archived` folder row when archived chats exist.
+  - Persistent top-left macOS toolbar controls (sidebar toggle and Settings / Add Account controls stay visible during loading and sync).
+  - Each chat row displays:
+    - Color-coded & branded messenger icon badge (`MessengerBadgeView`) and avatar.
+    - Chat title (stable group name for group chats; `sender: preview` attribution for group message previews), unread badge, localized timestamp, and preview.
+    - Account label pill when multiple accounts exist for the same messenger (e.g., `WhatsApp · Personal` vs `WhatsApp · Work`).
 - **Right Detail Pane**:
-  - Clicking a chat opens its message stream to the right.
-  - Standard chats render incoming/outgoing bubbles, group sender attribution, and reply quotes.
+  - Clicking a chat opens its message stream cleanly without duplicate "Multum Chat" chrome headers.
+  - Compact inline header showing chat icon/avatar, title, and single-line action buttons for **Audio Call**, **Video Call**, **Move to Archive / Unarchive**, and **AI Summary** (`Summarize conversation with Apple On-Device Intelligence`).
+  - Standard chats render incoming/outgoing bubbles, group sender attribution, unified reply quotes, and message reactions across all messengers (including Google Chat).
 
 ### FR-6: Email Sender Grouping & Reply-Chain Linking
 - **Sender Grouping**: Emails from the same sender (normalized email address) are grouped into a single conversation row in the left sidebar rather than flooding the chat list with separate rows per subject.
-- **Reply-Chain Linking**: Inside an email conversation on the right, messages belonging to the same reply chain (matched via RFC 5322 `Message-ID`, `In-Reply-To`, `References`, and fallback normalized subject `Re:`/`Fwd:`) are visually grouped into linked threads with parent-child reply connectors and an inline **"Reply to thread"** action.
+- **Reply-Chain Linking**: Inside an email conversation on the right, messages belonging to the same reply chain (matched via RFC 5322 `Message-ID`, `In-Reply-To`, `References`, and fallback normalized subject `Re:`/`Fwd:`) are visually grouped into linked threads with parent-child reply connectors and an inline **"Reply"** action.
 
-### FR-7: Multi-Account Management & Per-Account Notification Toggles
+### FR-7: Multi-Account Management & Editing
 - In **Settings -> Accounts**:
-  - Users can add new accounts by choosing any registered messenger from a dynamic list.
+  - Users can add new accounts by choosing any registered messenger from a dynamic list, edit existing accounts (display name, credentials/tokens, re-link session), or delete accounts.
   - Users can add **multiple accounts of the same messenger type** (e.g., 2+ WhatsApp accounts, 3+ Email accounts, 2+ Telegram accounts).
-  - Each account row has an independent **Notifications Toggle (`Toggle`)** directly in the accounts list.
-  - When `notificationsEnabled == false` for an account, `NotificationCoordinator` MUST suppress local system notifications for incoming messages on that account while keeping the messages synced in the chat list.
+  - Each account row has an independent **Notifications Toggle (`Toggle`)** directly in the accounts list; when disabled, `NotificationCoordinator` suppresses system notifications for that account while continuing background sync.
 
-### FR-8: Modular Extensibility (Future Messengers e.g. Slack)
+### FR-8: Messaging Composer, Optimistic Delivery & Read Sync
+- **Composer Ergonomics**:
+  - Selecting a chat automatically focuses the message input field.
+  - Supports pasting clipboard images directly via `Cmd+V` (macOS) / Paste (iOS) into pending attachments.
+- **Optimistic Local Send & Retry**:
+  - Across **all** messengers, sending text messages or attachments inserts the outgoing message locally immediately (`deliveryStatus = .sending`), transitions to `.sent` upon provider completion, or displays `.failed` with a **Retry** action if delivery fails.
+- **Real-Time & Scroll-Aware Read State**:
+  - Incoming messages in an open chat are marked read and synced upstream (`markConversationRead`) only when actually visible in the scroll viewport (if the user is scrolled up reading history, unread count is preserved until scrolled to the bottom).
+  - Telegram supports real-time bidirectional read state updates from other logged-in devices (`OnInboxRead` / `OnOutboxRead`).
+
+### FR-9: Localized Message Timestamps
+- `MessageTimestampFormatter` renders timestamps consistently in both chat message bubbles and the attachment preview viewer using the user's device locale and timezone:
+  - Within the last 24 hours: time only (e.g., `14:05`).
+  - Older than 24 hours and under 1 year: localized day + short month + time.
+  - 1 year or older: localized day + short month + year + time.
+
+### FR-10: Media Player, Gallery Previewer, Context Actions & Voice Messages
+- **MP4 Video Player**: Video attachments render with an interactive inline MP4 player directly in chat bubbles rather than plain file cards.
+- **Standalone Media Gallery Previewer**: Opening an image or video opens `AttachmentPreviewSheet` (`AttachmentPreviewWindowController` on macOS) displaying file size and localized timestamp, supporting **Left / Right arrow keys** on macOS and **swipe gestures** on iOS to navigate across media in the conversation.
+- **File Attachment Context Menu**: Non-media file cards keep bubbles clean by placing **View**, **Open**, and **Save** actions in the item's context menu.
+- **Voice Messages**: Audio voice notes render with a waveform playback bar (`VoiceMessagePlayer`) and one-tap **on-device speech transcription** (`VoiceTranscriptionService` using Apple `Speech` + `NaturalLanguage`).
+
+### FR-11: Modular Extensibility (Future Messengers e.g. Slack)
 - Adding a new messenger (such as **Slack**, Discord, Signal, or iMessage bridge) must require:
   - Creating one isolated provider module conforming to `MessengerProvider`.
   - Registering it in `ProviderBootstrap`.
@@ -80,14 +108,13 @@ Multum Chat consolidates personal and work communications across major messaging
 
 ### NFR-1: Resource Efficiency
 - Idle memory footprint target: < 120 MB on macOS, < 60 MB on iOS when web sessions are suspended.
-- Lazy loading of `WKWebView` authentication/session bridges; background sync uses `URLSession` + `NWConnection` rather than keeping 8 headless browser tabs alive simultaneously.
-- `SyncCoordinator` adapts polling/sync cadence to `ProcessInfo.processInfo.isLowPowerModeEnabled` and `ProcessInfo.processInfo.thermalState`.
+- Native Go socket/protocol sessions for WhatsApp and Telegram, direct `NWConnection` for Email, and lazy-loaded `WKWebView` bridges (`WebSessionBridge`) for web-only providers rather than keeping headless browser tabs open for all platforms.
+- `SyncCoordinator` adapts polling cadence to `ProcessInfo.processInfo.isLowPowerModeEnabled` and `ProcessInfo.processInfo.thermalState`.
 
-### NFR-2: Apple Silicon Neural Engine (Apple AI)
-- `LocalIntelligenceEngine` uses on-device Apple AI (`FoundationModels` / `SystemLanguageModel` on supported OS/hardware, falling back cleanly to Apple `NaturalLanguage` framework) to provide:
-  - One-tap conversation / email thread summaries.
-  - Up to 3 contextual smart-reply suggestions.
-  - Zero user data leaves the device for AI inference.
+### NFR-2: Apple Silicon Neural Engine & On-Device Speech (Apple AI)
+- `LocalIntelligenceEngine` uses on-device Apple AI (`FoundationModels` / `SystemLanguageModel` on supported OS/hardware, falling back cleanly to Apple `NaturalLanguage` framework) for one-tap conversation summaries and up to 3 contextual smart-reply suggestions.
+- `VoiceTranscriptionService` uses on-device `SFSpeechRecognizer` + `NaturalLanguage` so audio transcription stays local.
+- Zero user data leaves the device for AI or speech inference.
 
 ### NFR-3: Security & Privacy
 - All credentials, IMAP/SMTP passwords, OAuth tokens, and session cookies stored per-account in Apple Keychain (`kSecClassGenericPassword`).

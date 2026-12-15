@@ -50,7 +50,8 @@ multum/
 │       ├── 0003-native-swiftui-multiplatform-and-sqlite.md
 │       ├── 0004-apple-ai-neural-engine-integration.md
 │       ├── 0005-email-sender-grouping-and-reply-threading.md
-│       └── 0006-audio-video-calls-architecture.md
+│       ├── 0006-audio-video-calls-architecture.md
+│       └── 0007-native-protocol-bridges-xcframework.md
 ├── Packages/MultumKit/
 │   ├── Package.swift
 │   ├── Sources/MultumCore/           # Models, SPI, SQLite WAL+FTS5, Keychain, AI, Calls, Sync

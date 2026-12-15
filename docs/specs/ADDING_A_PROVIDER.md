@@ -94,6 +94,9 @@ public struct SlackProvider: MessengerProvider {
 }
 ```
 
+> **Optional SPI methods (`markConversationRead` & `sendAttachment`)**:
+> `MessengerProvider` includes default implementations for `markConversationRead(account:conversation:messages:credentials:)` (no-op) and `sendAttachment(account:conversation:fileURL:caption:replyTo:subject:credentials:)` (constructs a local outgoing `Message` with a `MessageAttachment`). Override them when your provider supports remote read-state sync or native file upload.
+
 ### Step 3: Register in `ProviderBootstrap.swift`
 Open `Packages/MultumKit/Sources/MultumProviders/ProviderBootstrap.swift` and add one line inside `registerAll(into registry: ProviderRegistry)`:
 
