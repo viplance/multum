@@ -87,6 +87,13 @@ public protocol MessengerProvider: Sendable {
         pinned: Bool,
         credentials: AccountCredentials
     ) async throws
+    func toggleReaction(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        emoji: String,
+        credentials: AccountCredentials
+    ) async throws
     func disconnect(account: Account) async
 }
 
@@ -110,6 +117,14 @@ public extension MessengerProvider {
         conversation: Conversation,
         message: Message,
         pinned: Bool,
+        credentials: AccountCredentials
+    ) async throws {}
+
+    func toggleReaction(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        emoji: String,
         credentials: AccountCredentials
     ) async throws {}
 

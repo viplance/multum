@@ -204,7 +204,7 @@ struct WebAuthSheet: View {
                     if (rows.some(r => (r.innerText || r.textContent || '').trim().length > 0)) {
                         return 'ready';
                     }
-                    if ((host.includes('teams.live.com') || host.includes('teams.microsoft.com'))
+                    if ((host.includes('teams.cloud.microsoft') || host.includes('teams.live.com') || host.includes('teams.microsoft.com'))
                         && !document.querySelector('input[type="email"], input[type="password"]')) {
                         return 'loading';
                     }
@@ -283,6 +283,22 @@ struct WebAuthSheet: View {
         var map: [String: String] = ["_session_verified": "1"]
         for cookie in cookies {
             map[cookie.name] = cookie.value
+        }
+
+        if descriptor.id == .teams, let webView = webViewHolder.webView {
+            let tokens = await extractTeamsSessionTokens(in: webView)
+            if let skype = tokens.skypeToken, !skype.isEmpty {
+                map["_teams_skypetoken"] = skype
+            }
+            if let chatsvc = tokens.chatsvcURL, !chatsvc.isEmpty {
+                map["_teams_chatsvc_url"] = chatsvc
+            }
+            if let mri = tokens.userMRI, !mri.isEmpty {
+                map["_teams_user_mri"] = mri
+            }
+            if let mt = tokens.mtToken, !mt.isEmpty {
+                map["_teams_mt_token"] = mt
+            }
         }
 
         let detectedID = await detectAccountIdentifierFromWebView(cookies: cookies)
@@ -462,6 +478,159 @@ struct WebAuthSheet: View {
         default:
             return nil
         }
+    }
+
+    @MainActor
+    private func extractTeamsSessionTokens(
+        in webView: WKWebView
+    ) async -> (skypeToken: String?, chatsvcURL: String?, userMRI: String?, mtToken: String?) {
+        let jsBody = """
+        const readAll = () => {
+            const items = [];
+            for (const store of [window.localStorage, window.sessionStorage]) {
+                if (!store) continue;
+                for (let i = 0; i < store.length; i++) {
+                    const k = store.key(i) || '';
+                    const v = store.getItem(k) || '';
+                    items.push([k, v]);
+                }
+            }
+            return items;
+        };
+
+        let skypeToken = '';
+        let chatsvcUrl = '';
+        let userMri = '';
+        let mtToken = '';
+        let region = '';
+        const bearerCandidates = [];
+
+        const scanObj = (obj) => {
+            if (!obj || typeof obj !== 'object') return;
+            if (typeof obj.skypeToken === 'string' && obj.skypeToken.length > 20 && !skypeToken) {
+                skypeToken = obj.skypeToken;
+            }
+            if (typeof obj.skypetoken === 'string' && obj.skypetoken.length > 20 && !skypeToken) {
+                skypeToken = obj.skypetoken;
+            }
+            if (obj.tokens && typeof obj.tokens.skypeToken === 'string' && obj.tokens.skypeToken.length > 20 && !skypeToken) {
+                skypeToken = obj.tokens.skypeToken;
+            }
+            if (obj.regionGtms && typeof obj.regionGtms.chatService === 'string' && !chatsvcUrl) {
+                chatsvcUrl = obj.regionGtms.chatService;
+            }
+            if (typeof obj.region === 'string' && obj.region.length >= 2 && obj.region.length <= 12 && !region) {
+                region = obj.region;
+            }
+            if (typeof obj.secret === 'string' && obj.secret.length > 40) {
+                const tgt = String(obj.target || '').toLowerCase();
+                if (tgt.includes('chatsvcagg.teams.microsoft.com') || tgt.includes('teams.microsoft.com') || tgt.includes('api.spaces.skype.com')) {
+                    if (!mtToken) mtToken = obj.secret;
+                    bearerCandidates.push(obj.secret);
+                } else if (tgt.includes('chatsvc') || tgt.includes('ic3')) {
+                    bearerCandidates.push(obj.secret);
+                }
+            }
+            if (typeof obj.mri === 'string' && obj.mri.startsWith('8:') && !userMri) {
+                userMri = obj.mri;
+            }
+        };
+
+        for (const [k, v] of readAll()) {
+            const lk = k.toLowerCase();
+            if (lk.includes('chatsvc') && v.startsWith('https://') && !chatsvcUrl) {
+                chatsvcUrl = v;
+            }
+            if (v.startsWith('{') || v.startsWith('[')) {
+                try {
+                    const parsed = JSON.parse(v);
+                    scanObj(parsed);
+                    if (parsed && typeof parsed.value === 'object') scanObj(parsed.value);
+                } catch (e) {}
+            } else if ((lk.includes('skypetoken') || lk.includes('skype_token')) && v.length > 20 && !skypeToken) {
+                skypeToken = v.replace(/^"|"$/g, '');
+            }
+        }
+
+        if (!mtToken && bearerCandidates.length > 0) {
+            mtToken = bearerCandidates[0];
+        }
+
+        const authzUrls = [
+            'https://' + (window.location.host || 'teams.cloud.microsoft') + '/api/authsvc/v1.0/authz',
+            'https://teams.cloud.microsoft/api/authsvc/v1.0/authz'
+        ];
+
+        if (!skypeToken) {
+            for (const url of authzUrls) {
+                try {
+                    const resp = await fetch(url, { method: 'POST', credentials: 'include', headers: { 'Accept': 'application/json' } });
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        scanObj(data);
+                        if (skypeToken) break;
+                    }
+                } catch (e) {}
+            }
+        }
+
+        if (!skypeToken && bearerCandidates.length > 0) {
+            for (const bearer of bearerCandidates) {
+                for (const url of authzUrls) {
+                    try {
+                        const resp = await fetch(url, {
+                            method: 'POST',
+                            headers: { 'Authorization': 'Bearer ' + bearer, 'Accept': 'application/json' }
+                        });
+                        if (resp.ok) {
+                            const data = await resp.json();
+                            scanObj(data);
+                            if (skypeToken) break;
+                        }
+                    } catch (e) {}
+                }
+                if (skypeToken) break;
+            }
+        }
+
+        if (!chatsvcUrl && region) {
+            chatsvcUrl = 'https://teams.cloud.microsoft/api/chatsvc/' + region + '/v1';
+        }
+        if (chatsvcUrl && !chatsvcUrl.includes('/v1')) {
+            chatsvcUrl = chatsvcUrl.replace(/\\/+$/, '') + '/v1';
+        }
+
+        if (!userMri && skypeToken && skypeToken.split('.').length >= 2) {
+            try {
+                const payload = JSON.parse(atob(skypeToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+                if (payload && typeof payload.skypeid === 'string') {
+                    userMri = payload.skypeid.startsWith('8:') ? payload.skypeid : ('8:' + payload.skypeid);
+                }
+            } catch (e) {}
+        }
+
+        return JSON.stringify({ skypeToken, chatsvcUrl, userMri, mtToken });
+        """
+        guard let raw = await evalAsyncString(jsBody, in: webView),
+              let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, nil, nil, nil)
+        }
+        let skype = (json["skypeToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = (json["chatsvcUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mri = (json["userMri"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mt = (json["mtToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (
+            skype?.isEmpty == false ? skype : nil,
+            url?.isEmpty == false ? url : nil,
+            mri?.isEmpty == false ? mri : nil,
+            mt?.isEmpty == false ? mt : nil
+        )
+    }
+
+    @MainActor
+    private func evalAsyncString(_ jsBody: String, in webView: WKWebView) async -> String? {
+        try? await webView.callAsyncJavaScript(jsBody, arguments: [:], in: nil, contentWorld: .page) as? String
     }
 
     @MainActor

@@ -2,7 +2,7 @@ import Foundation
 import MultumCore
 
 /// Microsoft Teams provider supporting Microsoft Graph (`/me/chats`) OAuth tokens
-/// as well as local `teams.microsoft.com` / `teams.live.com` web sessions.
+/// as well as local `teams.cloud.microsoft` / `teams.microsoft.com` / `teams.live.com` web sessions.
 public struct TeamsProvider: MessengerProvider {
     public let descriptor = ProviderDescriptor(
         id: .teams,
@@ -16,8 +16,8 @@ public struct TeamsProvider: MessengerProvider {
             AuthFieldDescriptor(key: "accessToken", label: "Optional Graph Bearer Token", placeholder: "eyJ0eXAi...", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
-        unofficialProtocolNote: "Supports Microsoft Graph OAuth2 for work accounts or isolated Teams Web session for personal Microsoft accounts.",
-        webLoginURL: URL(string: "https://teams.live.com/"),
+        unofficialProtocolNote: "Uses direct Microsoft Teams chatsvc protocol (via skypetoken captured on sign-in) or optional Microsoft Graph OAuth2 Bearer token.",
+        webLoginURL: URL(string: "https://teams.cloud.microsoft/"),
         accountLabelPlaceholder: "Account Label (e.g. Teams Work)",
         identifierFieldLabel: "Microsoft Account Email (e.g. you@company.com)",
         identifierRequired: false,
@@ -50,6 +50,9 @@ public struct TeamsProvider: MessengerProvider {
     }
 
     public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
+        if TeamsChatServiceClient.hasNativeToken(credentials) {
+            return try await TeamsChatServiceClient.syncConversations(account: account, credentials: credentials)
+        }
         guard let token = credentials.secrets["accessToken"], !token.isEmpty else { return [] }
         var req = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/me/chats?$top=25")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -75,7 +78,16 @@ public struct TeamsProvider: MessengerProvider {
         }
     }
 
-    public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] { [] }
+    public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
+        if TeamsChatServiceClient.hasNativeToken(credentials) {
+            return try await TeamsChatServiceClient.syncMessages(
+                account: account,
+                conversation: conversation,
+                credentials: credentials
+            )
+        }
+        return []
+    }
 
     public func sendMessage(
         account: Account,
@@ -85,6 +97,15 @@ public struct TeamsProvider: MessengerProvider {
         subject: String?,
         credentials: AccountCredentials
     ) async throws -> Message {
+        if TeamsChatServiceClient.hasNativeToken(credentials), !account.isDemo {
+            return try await TeamsChatServiceClient.sendMessage(
+                account: account,
+                conversation: conversation,
+                body: body,
+                replyTo: replyTo,
+                credentials: credentials
+            )
+        }
         if let token = credentials.secrets["accessToken"], !token.isEmpty, !account.isDemo {
             var req = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/chats/\(conversation.remoteID)/messages")!)
             req.httpMethod = "POST"
@@ -118,6 +139,69 @@ public struct TeamsProvider: MessengerProvider {
             mediaKind: mediaKind,
             state: .dialing,
             externalLaunchURL: URL(string: "msteams://l/call/0/0?users=\(conversation.remoteID)")
+        )
+    }
+
+    public func toggleReaction(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        emoji: String,
+        credentials: AccountCredentials
+    ) async throws {
+        guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
+        try await TeamsChatServiceClient.toggleReaction(
+            emoji: emoji,
+            on: message,
+            in: conversation,
+            credentials: credentials
+        )
+    }
+
+    public func deleteMessages(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {
+        guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
+        for message in messages {
+            try await TeamsChatServiceClient.deleteMessage(
+                message,
+                in: conversation,
+                credentials: credentials
+            )
+        }
+    }
+
+    public func markConversationRead(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {
+        guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
+        try await TeamsChatServiceClient.markConversationRead(
+            account: account,
+            conversation: conversation,
+            messages: messages,
+            credentials: credentials
+        )
+    }
+
+    public func pinMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        pinned: Bool,
+        credentials: AccountCredentials
+    ) async throws {
+        guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
+        try await TeamsChatServiceClient.pinMessage(
+            message,
+            pinned: pinned,
+            in: conversation,
+            credentials: credentials
         )
     }
 

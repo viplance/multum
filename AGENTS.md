@@ -92,6 +92,7 @@ multum/
 
 ## 4. Guidelines for Future AI Agents
 
+- **Native protocols first; web DOM parsing only as last resort.** Always prefer direct native or reverse-engineered client protocols (IMAP/SMTP, MTProto/TDLib, WhatsApp Multi-Device, Microsoft Teams `chatsvc`, Google Chat Dynamite) over `WKWebView` DOM scraping (`WebSessionBridge`). Use web DOM parsing only as a last resort when no direct protocol or token extraction is feasible.
 - **Never hardcode messenger switch-statements in UI or `MultumCore`.** Always query `ProviderRegistry.shared` and `ProviderDescriptor` (`brandColorHex`, `sfSymbolName`, `capabilities`, `authFields`).
 - **Keep `MultumCore` platform-clean** (must compile for both `macOS 15+` and `iOS 18+` without AppKit-only or UIKit-only symbols unless guarded by `#if os(macOS)` / `#if os(iOS)`).
 - **Run `pnpm run test` and `pnpm run build:ios` after every change** to verify both platforms and the Swift package test suite.

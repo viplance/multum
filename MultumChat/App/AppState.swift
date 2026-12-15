@@ -1763,6 +1763,9 @@ public final class AppState {
     private func shouldUseWebBridge(for account: Account, descriptor: ProviderDescriptor) -> Bool {
         guard descriptor.webLoginURL != nil else { return false }
         let creds = keychain.load(for: account.id)
+        if account.providerID == .teams && TeamsChatServiceClient.hasNativeToken(creds) {
+            return false
+        }
         let token = creds.secrets["accessToken", default: ""]
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return token.isEmpty
@@ -2032,9 +2035,20 @@ public final class AppState {
         }
         if let acc = account(for: conv.accountID),
            !acc.isDemo,
-           let desc = registry.descriptor(for: acc.providerID),
-           desc.authStrategy == .qrOrPhone {
-            nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: currentMessages)
+           let desc = registry.descriptor(for: acc.providerID) {
+            if desc.authStrategy == .qrOrPhone {
+                nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: currentMessages)
+            } else if let provider = registry.provider(for: acc.providerID) {
+                let creds = keychain.load(for: acc.id)
+                Task {
+                    try? await provider.markConversationRead(
+                        account: acc,
+                        conversation: conv,
+                        messages: currentMessages,
+                        credentials: creds
+                    )
+                }
+            }
         }
     }
 
@@ -2063,11 +2077,31 @@ public final class AppState {
         }
 
         do {
-            let localPath = try await nativeProtocols.downloadAttachment(
-                account: acc,
-                messageRemoteID: message.remoteID,
-                attachment: attachment
-            )
+            let localPath: String
+            if !acc.isDemo,
+               message.providerID == .teams,
+               payload.hasPrefix("https://") {
+                let creds = keychain.load(for: acc.id)
+                if TeamsChatServiceClient.hasNativeToken(creds) {
+                    localPath = try await TeamsChatServiceClient.downloadAttachment(
+                        remoteURL: payload,
+                        filename: attachment.filename,
+                        credentials: creds
+                    )
+                } else {
+                    localPath = try await nativeProtocols.downloadAttachment(
+                        account: acc,
+                        messageRemoteID: message.remoteID,
+                        attachment: attachment
+                    )
+                }
+            } else {
+                localPath = try await nativeProtocols.downloadAttachment(
+                    account: acc,
+                    messageRemoteID: message.remoteID,
+                    attachment: attachment
+                )
+            }
             guard !localPath.isEmpty else {
                 attachmentErrorByID[attachment.id] = "Empty media file returned."
                 return nil
@@ -2121,6 +2155,15 @@ public final class AppState {
                     conversation: conv,
                     message: message,
                     emoji: effectiveEmoji
+                )
+            } else if !acc.isDemo, let provider = registry.provider(for: acc.providerID) {
+                let creds = keychain.load(for: acc.id)
+                try await provider.toggleReaction(
+                    account: acc,
+                    conversation: conv,
+                    message: message,
+                    emoji: effectiveEmoji,
+                    credentials: creds
                 )
             }
         } catch {
