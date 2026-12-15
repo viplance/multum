@@ -555,12 +555,45 @@ public actor SQLiteStore {
             let ftsInsStmt = try prepare(ftsInsertSQL)
             defer { sqlite3_finalize(ftsInsStmt) }
 
+            let existingAttachmentsStmt = try prepare("SELECT attachments_json FROM messages WHERE account_id = ? AND remote_id = ?;")
+            defer { sqlite3_finalize(existingAttachmentsStmt) }
+
             for m in messages {
+                sqlite3_reset(existingAttachmentsStmt)
+                sqlite3_clear_bindings(existingAttachmentsStmt)
+                sqlite3_bind_text(existingAttachmentsStmt, 1, m.accountID.uuidString, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(existingAttachmentsStmt, 2, m.remoteID, -1, SQLITE_TRANSIENT)
+                let step = sqlite3_step(existingAttachmentsStmt)
+                guard step == SQLITE_ROW || step == SQLITE_DONE else {
+                    throw SQLiteStoreError.stepFailed(lastErrorMessage())
+                }
+                var previous: [MessageAttachment] = []
+                if step == SQLITE_ROW, let text = sqlite3_column_text(existingAttachmentsStmt, 0) {
+                    previous = (try? JSONDecoder().decode([MessageAttachment].self, from: Data(String(cString: text).utf8))) ?? []
+                }
+                // Provider snapshots omit downloaded files and may allocate fresh UUIDs.
+                // Match within this account/message, consuming each old attachment once.
+                let attachments = m.attachments.map { incoming in
+                    guard let index = previous.firstIndex(where: { old in
+                        old.filename == incoming.filename && old.mimeType == incoming.mimeType
+                            && old.byteSize == incoming.byteSize
+                            && (old.id == incoming.id || (old.remotePayload?.isEmpty == false && old.remotePayload == incoming.remotePayload))
+                    }) else { return incoming }
+                    let old = previous.remove(at: index)
+                    func cached(_ path: String?) -> String? {
+                        guard let path, !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return nil }
+                        return path
+                    }
+                    return MessageAttachment(id: old.id, filename: incoming.filename, mimeType: incoming.mimeType,
+                                             byteSize: incoming.byteSize, localPath: cached(old.localPath) ?? cached(incoming.localPath),
+                                             thumbnailPath: cached(old.thumbnailPath) ?? cached(incoming.thumbnailPath),
+                                             remotePayload: incoming.remotePayload)
+                }
                 sqlite3_reset(msgStmt)
                 sqlite3_clear_bindings(msgStmt)
 
                 let refsJSON = String(data: (try? encoder.encode(m.referencesHeader)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
-                let attJSON = String(data: (try? encoder.encode(m.attachments)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+                let attJSON = String(data: (try? encoder.encode(attachments)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
                 let reactJSON = String(data: (try? encoder.encode(m.reactions)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
 
                 sqlite3_bind_text(msgStmt, 1, m.id.uuidString, -1, SQLITE_TRANSIENT)

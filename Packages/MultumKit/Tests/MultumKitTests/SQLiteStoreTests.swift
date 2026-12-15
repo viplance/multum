@@ -5,6 +5,46 @@ import Foundation
 @Suite("SQLiteStore Multi-Account & FTS5")
 struct SQLiteStoreTests {
 
+    @Test("Repeated media sync preserves downloaded files and attachment identity without reviving replaced media")
+    func mediaCacheSurvivesSync() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: .telegram, displayName: "TG", accountIdentifier: "test")
+        try await store.upsertAccount(account)
+        let chat = Conversation(accountID: account.id, providerID: account.providerID, remoteID: "chat", title: "Media")
+        try await store.upsertConversation(chat)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1, 2, 3]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        func snapshot(payload: String = "video-1", attachments: Bool = true) -> Message {
+            Message(conversationID: chat.id, accountID: account.id, providerID: account.providerID,
+                    remoteID: "message", senderID: "peer", senderName: "Peer", body: "",
+                    attachments: attachments ? [MessageAttachment(filename: "clip.mp4", mimeType: "video/mp4", byteSize: 3, remotePayload: payload)] : [])
+        }
+        let original = snapshot()
+        try await store.upsertMessages([original])
+        let attachment = original.attachments[0].updatingLocalPath(file.path, thumbnailPath: file.path)
+        try await store.updateMessageAttachments(messageID: original.id, attachments: [attachment])
+        for _ in 0..<3 {
+            try await store.upsertMessages([snapshot()])
+            let saved = try #require(try await store.fetchMessages(conversationID: chat.id).first)
+            #expect(saved.attachments[0].id == attachment.id)
+            #expect(saved.attachments[0].localPath == file.path)
+            #expect(saved.attachments[0].thumbnailPath == file.path)
+        }
+        try FileManager.default.removeItem(at: file)
+        try await store.upsertMessages([snapshot()])
+        let evicted = try #require(try await store.fetchMessages(conversationID: chat.id).first)
+        #expect(evicted.attachments[0].id == attachment.id)
+        #expect(evicted.attachments[0].localPath == nil)
+        let replacement = snapshot(payload: "video-2")
+        try await store.upsertMessages([replacement])
+        let replaced = try #require(try await store.fetchMessages(conversationID: chat.id).first)
+        #expect(replaced.attachments[0].id == replacement.attachments[0].id)
+        #expect(replaced.attachments[0].localPath == nil)
+        try await store.upsertMessages([snapshot(attachments: false)])
+        #expect(try await store.fetchMessages(conversationID: chat.id).first?.attachments.isEmpty == true)
+    }
+
     @Test("Supports multiple accounts of same messenger and per-account notification toggle")
     func multiAccountAndNotificationToggle() async throws {
         let store = try SQLiteStore(path: ":memory:")

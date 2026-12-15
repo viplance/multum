@@ -2137,7 +2137,9 @@ public final class AppState {
     }
 
     public func downloadAttachment(message: Message, attachment: MessageAttachment) async -> String? {
-        if let existing = attachment.localPath,
+        // A row/prefetch task may still hold the pre-download message snapshot.
+        let currentAttachment = messages.first(where: { $0.id == message.id })?.attachments.first(where: { $0.id == attachment.id }) ?? attachment
+        if let existing = currentAttachment.localPath,
            !existing.isEmpty,
            FileManager.default.fileExists(atPath: existing) {
             return existing
@@ -2401,7 +2403,7 @@ public final class AppState {
             guard !Task.isCancelled, selectedConversationID == message.conversationID else { return }
             let isImage = AttachmentBubbleCard.isImageFile(attachment)
             let isVideo = AttachmentBubbleCard.isVideoFile(attachment)
-                && maxVideoBytes > 0 && attachment.byteSize <= maxVideoBytes
+                && maxVideoBytes > 0 && attachment.byteSize > 0 && attachment.byteSize <= maxVideoBytes
             guard isImage || isVideo,
                   attachment.remotePayload?.isEmpty == false,
                   attachmentErrorByID[attachment.id] == nil else { continue }
