@@ -156,6 +156,7 @@ public final class AppState {
     public private(set) var historyEndNoteByConversation: [UUID: String] = [:]
     public private(set) var downloadingAttachmentIDs: Set<UUID> = []
     public private(set) var attachmentErrorByID: [UUID: String] = [:]
+    public private(set) var refreshingAccountIDs: Set<UUID> = []
     public var isSyncing: Bool = false
     public var syncStatusMessage: String?
     public private(set) var syncingAccounts: [UUID: SyncingAccountNotice] = [:]
@@ -265,6 +266,7 @@ public final class AppState {
                 try? await Task.sleep(for: .seconds(4))
                 guard !Task.isCancelled, let self else { break }
                 guard let conv = self.selectedConversation,
+                      !self.refreshingAccountIDs.contains(conv.accountID),
                       conv.providerID == .teams,
                       let acc = self.account(for: conv.accountID),
                       !acc.isDemo,
@@ -523,6 +525,8 @@ public final class AppState {
                                 }
                             }
                         } catch {
+                            guard self.selectedConversationID == id,
+                                  self.conversationSelectionGeneration == generation else { return }
                             self.lastSyncBanner = "\(desc.displayName) messages error: \(error.localizedDescription)"
                         }
                     }
@@ -1318,6 +1322,117 @@ public final class AppState {
         await reloadAll()
     }
 
+    public func refreshAccount(id: UUID) async {
+        guard let store, let account = account(for: id), !account.isDemo,
+              !refreshingAccountIDs.contains(id),
+              callCoordinator.activeSession?.accountID != id,
+              let descriptor = registry.descriptor(for: account.providerID),
+              let provider = registry.provider(for: account.providerID) else { return }
+        refreshingAccountIDs.insert(id)
+        beginAccountSync(accountID: id, providerID: account.providerID, detail: "Refreshing local chat history…")
+        defer {
+            refreshingAccountIDs.remove(id)
+            endAccountSync(accountID: id)
+            if selectedConversation?.accountID == id { isLoadingMessages = false }
+        }
+        await syncCoordinator?.setAccountRefreshInProgress(accountID: id, active: true)
+        do {
+            if let preparing = provider as? any AccountHistoryRefreshPreparing {
+                await preparing.prepareForHistoryRefresh(account: account)
+            }
+            let native = descriptor.authStrategy == .qrOrPhone
+            let web = shouldUseWebBridge(for: account, descriptor: descriptor)
+            if native, nativeProtocols.isConnectedByAccount[id] != true {
+                throw ProviderError.networkFailure("Connect the account before refreshing history.")
+            }
+            let credentials = keychain.load(for: id)
+            // Check access before removing local data. Native transports reuse their live session.
+            let fetchedConversations: [Conversation]
+            if native {
+                fetchedConversations = []
+            } else if web {
+                let result: WebSyncResult = await withCheckedContinuation { continuation in
+                    webBridge.syncConversations(account: account, descriptor: descriptor, cookies: credentials.cookies) {
+                        continuation.resume(returning: $0)
+                    }
+                }
+                if let note = result.statusNote { throw ProviderError.networkFailure(note) }
+                fetchedConversations = result.conversations
+            } else {
+                fetchedConversations = try await provider.syncConversations(account: account, credentials: credentials)
+            }
+            let previous = try await store.fetchConversations(accountID: id)
+            var anchors: [UUID: Message] = [:]
+            if native {
+                for conversation in previous {
+                    if let latest = try await store.fetchMessages(conversationID: conversation.id, limit: 1).last {
+                        anchors[conversation.id] = latest
+                    }
+                }
+            }
+            await pendingNativePersistence?.value
+            try await store.clearAccountHistory(accountID: id)
+            let previousIDs = Set(previous.map(\.id))
+            historyEndNoteByConversation = historyEndNoteByConversation.filter { !previousIDs.contains($0.key) }
+            lastOlderLoadByConversation = lastOlderLoadByConversation.filter { !previousIDs.contains($0.key) }
+            pendingLatestHistorySyncUntil = pendingLatestHistorySyncUntil.filter { !$0.key.hasPrefix(id.uuidString + "|") }
+            if selectedConversation?.accountID == id {
+                conversationSelectionGeneration = UUID()
+                prefetchTask?.cancel()
+                messages = []
+                isLoadingMessages = true
+                smartReplies = []
+                replyTarget = nil
+                activeSummary = nil
+                isLoadingOlderMessages = false
+                activeOlderLoadToken = nil
+            }
+            for conversation in fetchedConversations { try await store.upsertConversation(conversation) }
+            await reloadAll()
+            if native {
+                // WhatsApp's on-demand history API starts before a known message; retain
+                // that single newest anchor while the phone delivers the preceding history.
+                if account.providerID == .whatsapp { try await store.upsertMessages(Array(anchors.values)) }
+                try await nativeProtocols.refreshHistory(account: account, conversations: previous, anchors: anchors)
+                await pendingNativePersistence?.value
+            } else {
+                let chats = try await store.fetchConversations(accountID: id)
+                var failures: [String] = []
+                for conversation in chats where !conversation.hasSubchats {
+                    do {
+                        let loaded: [Message]
+                        if web {
+                            let result: WebMessagesResult = await withCheckedContinuation { continuation in
+                                webBridge.syncMessages(account: account, conversation: conversation, descriptor: descriptor) {
+                                    continuation.resume(returning: $0)
+                                }
+                            }
+                            if let note = result.note { throw ProviderError.networkFailure(note) }
+                            loaded = result.messages
+                        } else {
+                            loaded = try await provider.syncMessages(account: account, conversation: conversation, credentials: credentials)
+                        }
+                        try await store.upsertMessages(loaded)
+                        if selectedConversationID == conversation.id { await reloadAll() }
+                    } catch {
+                        failures.append(error.localizedDescription)
+                        // Avoid repeatedly hitting the same failing account or its request limits.
+                        break
+                    }
+                }
+                if let failure = failures.first { throw ProviderError.networkFailure(failure) }
+            }
+            await reloadAll()
+            await performSearch()
+            lastSyncBanner = nil
+        } catch {
+            await reloadAll()
+            await performSearch()
+            lastSyncBanner = "Refresh \(descriptor.displayName): \(error.localizedDescription)"
+        }
+        await syncCoordinator?.setAccountRefreshInProgress(accountID: id, active: false)
+    }
+
     public func syncNow() async {
         guard let syncCoordinator else { return }
         isSyncing = true
@@ -1397,71 +1512,21 @@ public final class AppState {
         await pendingNativePersistence?.value
     }
 
-    private func resolvedGroupSafeTitle(for update: NativeConversationUpdate, store: SQLiteStore) async -> String {
-        let incoming = update.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard update.isGroup else {
-            return incoming.isEmpty ? update.remoteID : incoming
+    private func resolvedNativeTitle(for update: NativeConversationUpdate) -> String {
+        let title = update.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let descriptor = account(for: update.accountID).flatMap { registry.descriptor(for: $0.providerID) }
+        if title.isEmpty || title == "Group" || title == descriptor?.displayName || title == descriptor?.shortName {
+            return update.remoteID
         }
-
-        var existing = conversations.first(where: { $0.accountID == update.accountID && $0.remoteID == update.remoteID })
-        if existing == nil {
-            existing = (try? await store.fetchConversations(accountID: update.accountID))?.first(where: { $0.remoteID == update.remoteID })
-        }
-
-        guard let existing else {
-            return incoming.isEmpty ? "Group" : incoming
-        }
-
-        let existingTitle = existing.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let existingIsValid = !existingTitle.isEmpty
-            && existingTitle != "Group"
-            && !existingTitle.contains("@")
-            && !existingTitle.allSatisfy(\.isNumber)
-            && existingTitle != update.remoteID
-
-        if existingIsValid {
-            if update.remoteID.contains("@g.us") && (incoming.isEmpty || incoming == "Group" || incoming.contains("@") || incoming.allSatisfy(\.isNumber) || incoming == update.remoteID) {
-                return existingTitle
-            }
-            if update.remoteID.contains("@g.us"),
-               let recent = try? await store.fetchMessages(conversationID: existing.id, limit: 30) {
-                let existingMatchesSender = recent.contains {
-                    !$0.isOutgoing && $0.senderName.trimmingCharacters(in: .whitespacesAndNewlines) == existingTitle
-                }
-                if existingMatchesSender && !incoming.isEmpty && !incoming.allSatisfy(\.isNumber) {
-                    let incomingMatchesSender = recent.contains {
-                        !$0.isOutgoing && $0.senderName.trimmingCharacters(in: .whitespacesAndNewlines) == incoming
-                    }
-                    if !incomingMatchesSender {
-                        return incoming
-                    }
-                }
-            }
-            if update.remoteID.contains("@g.us") {
-                return existingTitle
-            }
-            if incoming.isEmpty || incoming == "Group" || incoming.contains("@") || incoming == update.remoteID {
-                return existingTitle
-            }
-            if incoming != existingTitle,
-               let recent = try? await store.fetchMessages(conversationID: existing.id, limit: 30) {
-                let matchesSender = recent.contains {
-                    !$0.isOutgoing && $0.senderName.trimmingCharacters(in: .whitespacesAndNewlines) == incoming
-                }
-                if matchesSender {
-                    return existingTitle
-                }
-            }
-        }
-
-        return incoming.isEmpty ? "Group" : incoming
+        // SQLite keeps an established contact/group name stable across partial updates.
+        return title
     }
 
     private func persistNativeConversation(_ update: NativeConversationUpdate, store: SQLiteStore) async {
         let acc = self.account(for: update.accountID)
         let providerID = acc?.providerID ?? (update.remoteID.hasPrefix("tg-") ? .telegram : .whatsapp)
         let accLabel = acc?.displayName ?? providerID.rawValue
-        let resolvedTitle = await resolvedGroupSafeTitle(for: update, store: store)
+        let resolvedTitle = resolvedNativeTitle(for: update)
         let selectedConv = self.selectedConversation
         let isVisibleOpenChat = selectedConv?.accountID == update.accountID
             && selectedConv?.remoteID == update.remoteID
@@ -1534,7 +1599,7 @@ public final class AppState {
                 let latest = items.max(by: { $0.timestamp < $1.timestamp })
                 let isGroup = convRemoteID.contains("@g.us") || convRemoteID.hasPrefix("tg-peer:-")
                 let accLabel = self.account(for: accountID)?.displayName ?? providerID.rawValue
-                let placeholderTitle = isGroup ? "Group" : (latest?.senderName ?? convRemoteID)
+                let placeholderTitle = convRemoteID
                 let created = Conversation(
                     accountID: accountID,
                     providerID: providerID,
@@ -1935,6 +2000,7 @@ public final class AppState {
             defer { self.endAccountSync(accountID: account.id) }
             do {
                 let synced = try await provider.syncConversations(account: account, credentials: credentials)
+                guard !self.refreshingAccountIDs.contains(account.id) else { return }
                 for conv in synced {
                     try await store.upsertConversation(conv)
                 }

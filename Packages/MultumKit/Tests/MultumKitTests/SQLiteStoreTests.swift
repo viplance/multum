@@ -199,4 +199,81 @@ struct SQLiteStoreTests {
         #expect(fetchedTopic?.parentRemoteID == "tg-peer:-1001673115145")
         #expect(fetchedTopic?.hasSubchats == false)
     }
+
+    @Test("Stable contact, group and forum names survive partial sync updates")
+    func stableConversationNames() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: ProviderID(rawValue: "custom"), displayName: "Work", accountIdentifier: "me")
+        try await store.upsertAccount(account)
+        for (remoteID, name, group) in [("contact", "Alex", false), ("group", "Project Team", true), ("forum", "Forum", true)] {
+            let initial = Conversation(accountID: account.id, providerID: account.providerID,
+                                       remoteID: remoteID, title: name, isGroup: group)
+            try await store.upsertConversation(initial)
+            for replacement in ["Message sender", "Microsoft Teams", "", remoteID] {
+                let update = Conversation(accountID: account.id, providerID: account.providerID,
+                                          remoteID: remoteID, title: replacement, isGroup: group,
+                                          lastMessagePreview: "New message")
+                try await store.upsertConversation(update)
+                let saved = try #require(try await store.fetchConversations(accountID: account.id).first { $0.remoteID == remoteID })
+                #expect(saved.title == name)
+                #expect(saved.id == initial.id)
+                #expect(saved.lastMessagePreview == "New message")
+            }
+        }
+    }
+
+    @Test("A technical chat name can be resolved once, but never replaced by a service label")
+    func resolvesPlaceholderName() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: .teams, displayName: "Work", accountIdentifier: "me")
+        try await store.upsertAccount(account)
+        let placeholder = Conversation(accountID: account.id, providerID: .teams, remoteID: "thread", title: "thread")
+        try await store.upsertConversation(placeholder)
+        var update = placeholder
+        update.title = "Microsoft Teams"
+        update.subtitle = "Microsoft Teams"
+        try await store.upsertConversation(update)
+        #expect(try await store.fetchConversations().first?.title == "thread")
+        update.title = "Engineering"
+        try await store.upsertConversation(update)
+        #expect(try await store.fetchConversations().first?.title == "Engineering")
+        update.title = "A participant"
+        try await store.upsertConversation(update)
+        #expect(try await store.fetchConversations().first?.title == "Engineering")
+    }
+
+    @Test("Refreshing one account clears its messages and FTS while preserving all chat and account settings")
+    func clearsOnlyAccountHistory() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        var accounts: [Account] = []
+        var chats: [Conversation] = []
+        for label in ["Personal", "Work"] {
+            let account = Account(providerID: .teams, displayName: label, accountIdentifier: label, notificationsEnabled: false)
+            try await store.upsertAccount(account)
+            let chat = Conversation(accountID: account.id, providerID: .teams, remoteID: "same-remote",
+                                    title: label, unreadCount: 3, lastMessagePreview: "Needle",
+                                    isPinned: true, isArchived: true)
+            try await store.upsertConversation(chat)
+            try await store.upsertMessages([Message(conversationID: chat.id, accountID: account.id, providerID: .teams,
+                                                    remoteID: "message-" + label, senderID: "peer", senderName: "Peer", body: "Needle")])
+            accounts.append(account)
+            chats.append(chat)
+        }
+        let accountsBeforeRefresh = try await store.fetchAccounts()
+        try await store.clearAccountHistory(accountID: accounts[0].id)
+        #expect(try await store.fetchMessages(conversationID: chats[0].id).isEmpty)
+        #expect(try await store.fetchMessages(conversationID: chats[1].id).count == 1)
+        #expect(try await store.searchConversationIDs(query: "Needle") == Set([chats[1].id]))
+        #expect(Set(try await store.fetchAccounts()) == Set(accountsBeforeRefresh))
+        let refreshed = try #require(try await store.fetchConversations(accountID: accounts[0].id).first)
+        #expect(refreshed.id == chats[0].id)
+        #expect(refreshed.title == chats[0].title)
+        #expect(refreshed.isPinned && refreshed.isArchived)
+        #expect(refreshed.lastMessagePreview.isEmpty && refreshed.unreadCount == 0)
+        // Importing a new message after the reset rebuilds search for this account.
+        try await store.upsertMessages([Message(conversationID: refreshed.id, accountID: accounts[0].id, providerID: .teams,
+                                                remoteID: "new", senderID: "peer", senderName: "Peer", body: "Reloaded")])
+        #expect(try await store.searchConversationIDs(query: "Reloaded") == Set([refreshed.id]))
+    }
+
 }

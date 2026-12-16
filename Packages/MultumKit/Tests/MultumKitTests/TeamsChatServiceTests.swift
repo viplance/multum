@@ -361,4 +361,33 @@ struct TeamsChatServiceTests {
         #expect(convs[1].title == "Empty Channel")
         #expect(convs[1].lastMessageAt == Date(timeIntervalSince1970: 0))
     }
+
+    @Test("Teams group titles never come from the last message sender")
+    func groupNamesIgnoreSenders() throws {
+        for sender in ["Alex", "Microsoft Teams", "Me"] {
+            let payload: [String: Any] = ["conversations": [[
+                "id": "19:group@thread.v2",
+                "threadProperties": ["threadType": "topic"],
+                "lastMessage": ["imdisplayname": sender, "content": "Hello"]
+            ]]]
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let chat = try #require(TeamsChatServiceClient.parseConversationsJSON(data, accountID: UUID()).first)
+            #expect(chat.title == chat.remoteID)
+        }
+    }
+
+    @Test("Teams outgoing messages cannot rename a direct chat to our own name")
+    func directNameIgnoresSelf() throws {
+        let payload: [String: Any] = ["conversations": [[
+            "id": "19:self_peer@unq.gbl.spaces",
+            "threadProperties": ["threadType": "chat"],
+            "members": [["mri": "8:orgid:self", "displayName": "My Name"],
+                        ["mri": "8:orgid:peer", "displayName": "Contact Name"]],
+            "lastMessage": ["imdisplayname": "My Name", "from": "8:orgid:self", "content": "Hello"]
+        ]]]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let chat = try #require(TeamsChatServiceClient.parseConversationsJSON(data, accountID: UUID(), selfMRI: "8:orgid:self").first)
+        #expect(chat.title == "Contact Name")
+    }
+
 }

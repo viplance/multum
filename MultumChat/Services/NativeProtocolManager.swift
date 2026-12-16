@@ -149,6 +149,39 @@ public final class NativeProtocolManager {
         }
     }
 
+    /// Reloads native history without logging out or deleting protocol credentials.
+    public func refreshHistory(account: Account, conversations: [Conversation], anchors: [UUID: Message]) async throws {
+        switch account.providerID {
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Connect the account before refreshing history.")
+            }
+            try await Task.detached(priority: .userInitiated) {
+                try session.syncDialogs(limit: 100)
+                for conversation in conversations where !conversation.hasSubchats {
+                    try session.fetchHistory(chatRemoteID: conversation.remoteID, offsetMessageID: 0, limit: 100)
+                }
+            }.value
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("Connect the account before refreshing history.")
+            }
+            markWhatsAppSyncActivity(accountID: account.id, idleSeconds: 5)
+            try await Task.detached(priority: .userInitiated) {
+                for conversation in conversations {
+                    guard let anchor = anchors[conversation.id] else { continue }
+                    try session.requestOlderHistory(
+                        chatRemoteID: conversation.remoteID, oldestMessageID: anchor.remoteID,
+                        oldestSenderID: anchor.senderID, oldestIsFromMe: anchor.isOutgoing,
+                        oldestTimestamp: anchor.timestamp, count: 100
+                    )
+                }
+            }.value
+        default:
+            throw ProviderError.unsupportedCapability("Native history refresh is unavailable.")
+        }
+    }
+
     public func syncMessages(account: Account, conversation: Conversation) {
         guard account.providerID == .telegram,
               let session = telegramSessions[account.id],

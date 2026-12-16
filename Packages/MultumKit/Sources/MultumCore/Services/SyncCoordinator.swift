@@ -16,6 +16,21 @@ public actor SyncCoordinator {
     private let notifications: NotificationCoordinator
     private var syncTask: Task<Void, Never>?
     private var prioritizedConversationID: UUID?
+    private var refreshingAccountIDs: Set<UUID> = []
+    private var accountSyncEpochs: [UUID: UUID] = [:]
+
+    public func setAccountRefreshInProgress(accountID: UUID, active: Bool) {
+        if active {
+            refreshingAccountIDs.insert(accountID)
+            accountSyncEpochs[accountID] = UUID()
+        } else {
+            refreshingAccountIDs.remove(accountID)
+        }
+    }
+
+    private func canPersistSync(accountID: UUID, epoch: UUID?) -> Bool {
+        !refreshingAccountIDs.contains(accountID) && accountSyncEpochs[accountID] == epoch
+    }
 
     public func setPrioritizedConversation(_ conversationID: UUID?) {
         prioritizedConversationID = conversationID
@@ -70,7 +85,9 @@ public actor SyncCoordinator {
         var msgCount = 0
         var errors: [String] = []
 
-        for account in accounts where !account.isDemo {
+        accountLoop: for account in accounts where !account.isDemo {
+            guard !refreshingAccountIDs.contains(account.id) else { continue }
+            let epoch = accountSyncEpochs[account.id]
             guard let provider = registry.provider(for: account.providerID) else { continue }
             let credentials = keychain.load(for: account.id)
             do {
@@ -82,6 +99,7 @@ public actor SyncCoordinator {
 
                 let conversations = try await provider.syncConversations(account: account, credentials: credentials)
                 for conv in conversations {
+                    guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
                     try await store.upsertConversation(conv)
                     convCount += 1
                 }
@@ -126,7 +144,9 @@ public actor SyncCoordinator {
                 for persisted in targets {
                     let existing = try await store.fetchMessages(conversationID: persisted.id)
                     let existingRemoteIDs = Set(existing.map(\.remoteID))
+                    guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
                     let fetched = try await provider.syncMessages(account: account, conversation: persisted, credentials: credentials)
+                    guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
                     if !fetched.isEmpty {
                         try await store.upsertMessages(fetched)
                     }
@@ -142,6 +162,7 @@ public actor SyncCoordinator {
                 }
                 syncedCount += 1
             } catch {
+                guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
                 errors.append("\(account.displayName): \(error.localizedDescription)")
             }
         }

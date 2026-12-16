@@ -372,8 +372,8 @@ public enum TeamsChatServiceClient: Sendable {
         let peerMRI: String?
     }
 
-    public static func parseConversationsJSON(_ data: Data, accountID: UUID) -> [Conversation] {
-        parseConversationsWithMetadata(data, accountID: accountID, selfMRI: nil).map(\.conversation)
+    public static func parseConversationsJSON(_ data: Data, accountID: UUID, selfMRI: String? = nil) -> [Conversation] {
+        parseConversationsWithMetadata(data, accountID: accountID, selfMRI: selfMRI).map(\.conversation)
     }
 
     private static func parseConversationsJSONWithMetadata(
@@ -410,14 +410,6 @@ public enum TeamsChatServiceClient: Sendable {
 
             let topic = (threadProps?["topic"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let lastSender = (lastMsg?["imdisplayname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let title: String
-            if !topic.isEmpty {
-                title = topic
-            } else if !lastSender.isEmpty {
-                title = lastSender
-            } else {
-                title = "Teams Chat"
-            }
 
             let rawContent = (lastMsg?["content"] as? String) ?? ""
             let lastMsgType = (lastMsg?["messagetype"] as? String) ?? ""
@@ -452,6 +444,13 @@ public enum TeamsChatServiceClient: Sendable {
                 || threadType == "topic"
                 || threadType == "space"
                 || threadType == "meeting"
+
+            let members = (item["members"] as? [[String: Any]]) ?? []
+            let title = conversationTitle(
+                topic: topic, remoteID: rawID, isGroup: isGroup,
+                members: members, selfMRI: selfMRI,
+                lastSender: lastSender, lastSenderMRI: lastMsg?["from"] as? String
+            )
 
             let unreadCount = isConversationUnread(lastMessage: lastMsg, properties: props, selfMRI: selfMRI) ? 1 : 0
 
@@ -780,6 +779,32 @@ public enum TeamsChatServiceClient: Sendable {
             ))
         }
         return result
+    }
+
+    static func conversationTitle(
+        topic: String, remoteID: String, isGroup: Bool,
+        members: [[String: Any]], selfMRI: String?,
+        lastSender: String = "", lastSenderMRI: String? = nil
+    ) -> String {
+        func validName(_ raw: String) -> String? {
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty || ["microsoft teams", "teams chat", "you", "me"].contains(name.lowercased()) ? nil : name
+        }
+        if let topic = validName(topic) { return topic }
+        let ownMRI = selfMRI.map { extractMRI(from: $0).lowercased() }
+        let names = members.compactMap { member -> String? in
+            let rawMRI = (member["mri"] as? String) ?? (member["id"] as? String) ?? ""
+            if member["isSelf"] as? Bool == true { return nil }
+            if let ownMRI, !rawMRI.isEmpty, extractMRI(from: rawMRI).lowercased() == ownMRI { return nil }
+            return validName((member["displayName"] as? String) ?? (member["displayname"] as? String) ?? "")
+        }
+        if !names.isEmpty { return names.joined(separator: ", ") }
+        // A group's last sender is not its name. Neither is our own outgoing name.
+        if !isGroup, let name = validName(lastSender) {
+            let senderMRI = lastSenderMRI.map { extractMRI(from: $0).lowercased() }
+            if ownMRI == nil || (senderMRI != nil && senderMRI != ownMRI) { return name }
+        }
+        return remoteID
     }
 
     private static func inferPeerMRI(

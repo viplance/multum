@@ -344,21 +344,6 @@ struct ChatSidebarView: View {
                     .hoverTooltip(appState.engineStatusText)
             }
 
-            Button {
-                Task { await appState.syncNow() }
-            } label: {
-                Group {
-                    if appState.isSyncing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                    }
-                }
-                .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.borderless)
-            .fixedSize()
-            .hoverTooltip("Sync all live accounts")
 
             Button {
                 appState.isSettingsPresented = true

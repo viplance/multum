@@ -8,7 +8,7 @@ import MultumCore
 /// Groups conversations by normalized sender address (`EmailThreadingEngine.canonicalSenderKey`)
 /// and preserves RFC 5322 `Message-ID`, `In-Reply-To`, and `References` headers so emails
 /// within each sender's conversation are linked into reply trees.
-public struct EmailProvider: MessengerProvider {
+public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
     public let descriptor = ProviderDescriptor(
         id: .email,
         displayName: "Email (IMAP / SMTP)",
@@ -77,6 +77,10 @@ public struct EmailProvider: MessengerProvider {
                 avatarURL: Self.gravatarURL(for: senderAddress)
             )
         }
+    }
+
+    public func prepareForHistoryRefresh(account: Account) async {
+        await EmailInboxCache.shared.invalidate(accountID: account.id)
     }
 
     public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
@@ -298,6 +302,7 @@ private actor EmailInboxCache {
     }
 
     private var entries: [UUID: Entry] = [:]
+    func invalidate(accountID: UUID) { entries.removeValue(forKey: accountID) }
     private let ttl: TimeInterval = 12
 
     func fetchRecentInbox(

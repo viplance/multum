@@ -54,7 +54,7 @@ public struct TeamsProvider: MessengerProvider {
             return try await TeamsChatServiceClient.syncConversations(account: account, credentials: credentials)
         }
         guard let token = credentials.secrets["accessToken"], !token.isEmpty else { return [] }
-        var req = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/me/chats?$top=25")!)
+        var req = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/me/chats?$top=25&$expand=members")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, _) = try await URLSession.shared.data(for: req)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -63,13 +63,23 @@ public struct TeamsProvider: MessengerProvider {
         }
         return values.compactMap { chat in
             guard let id = chat["id"] as? String else { return nil }
-            let topic = (chat["topic"] as? String) ?? "Teams Chat"
+            let topic = (chat["topic"] as? String) ?? ""
+            let ownID = TeamsChatServiceClient.selfMRI(from: credentials)?.components(separatedBy: ":").last
+            let members = ((chat["members"] as? [[String: Any]]) ?? []).filter { member in
+                if let ownID, member["userId"] as? String == ownID { return false }
+                if let email = member["email"] as? String,
+                   email.caseInsensitiveCompare(account.accountIdentifier) == .orderedSame { return false }
+                return true
+            }
             let chatType = (chat["chatType"] as? String) ?? "oneOnOne"
             return Conversation(
                 accountID: account.id,
                 providerID: .teams,
                 remoteID: id,
-                title: topic,
+                title: TeamsChatServiceClient.conversationTitle(
+                    topic: topic, remoteID: id, isGroup: chatType != "oneOnOne",
+                    members: members, selfMRI: TeamsChatServiceClient.selfMRI(from: credentials)
+                ),
                 subtitle: "Microsoft Teams",
                 isGroup: chatType != "oneOnOne",
                 lastMessageAt: Date(),

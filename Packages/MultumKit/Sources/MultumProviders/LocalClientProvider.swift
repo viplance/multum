@@ -17,3 +17,8 @@ public protocol OlderMessagesLoading: MessengerProvider {
     ) async throws -> [Message]
 }
 
+
+/// Optional hook to invalidate account-local caches before an explicit history refresh.
+public protocol AccountHistoryRefreshPreparing: MessengerProvider {
+    func prepareForHistoryRefresh(account: Account) async
+}

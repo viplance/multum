@@ -352,6 +352,30 @@ public actor SQLiteStore {
         }
     }
 
+    /// Clears only this account's local history. Account credentials, chat identity,
+    /// names, pinned/archive state and the other accounts remain intact.
+    public func clearAccountHistory(accountID: UUID) throws {
+        try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            for sql in [
+                "DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages WHERE account_id = ?);",
+                "DELETE FROM messages WHERE account_id = ?;",
+                "UPDATE conversations SET last_message_preview = '', last_message_at = 0, unread_count = 0 WHERE account_id = ?;"
+            ] {
+                let stmt = try prepare(sql)
+                defer { sqlite3_finalize(stmt) }
+                sqlite3_bind_text(stmt, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+                guard sqlite3_step(stmt) == SQLITE_DONE else {
+                    throw SQLiteStoreError.stepFailed(lastErrorMessage())
+                }
+            }
+            try Self.executeRaw(db: db, sql: "COMMIT;")
+        } catch {
+            try? Self.executeRaw(db: db, sql: "ROLLBACK;")
+            throw error
+        }
+    }
+
     public func clearDemoData() throws {
         let sql = "DELETE FROM accounts WHERE is_demo = 1;"
         try Self.executeRaw(db: db, sql: sql)
@@ -364,7 +388,14 @@ public actor SQLiteStore {
         INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
-            title = CASE WHEN excluded.title != '' AND excluded.title != excluded.remote_id THEN excluded.title ELSE conversations.title END,
+            title = CASE
+                WHEN TRIM(excluded.title) = '' OR excluded.title = excluded.remote_id
+                    OR excluded.title = excluded.subtitle THEN conversations.title
+                WHEN TRIM(conversations.title) = '' OR conversations.title = conversations.remote_id
+                    OR conversations.title = conversations.subtitle
+                    OR conversations.title IN ('Group', 'Chat', 'Conversation') THEN excluded.title
+                ELSE conversations.title
+            END,
             subtitle = COALESCE(excluded.subtitle, conversations.subtitle),
             sender_address = COALESCE(excluded.sender_address, conversations.sender_address),
             is_group = excluded.is_group,

@@ -70,6 +70,13 @@ private final class LinkedInNativeSession: @unchecked Sendable {
 public actor LinkedInNativeService {
     public static let shared = LinkedInNativeService()
     private var sessions: [UUID: LinkedInNativeSession] = [:]
+    private struct MessageLoadKey: Hashable {
+        let accountID: UUID
+        let conversationID: UUID
+        let sessionSignature: String
+    }
+    private var latestMessageLoads: [MessageLoadKey: Task<[Message], Error>] = [:]
+
 
     private func perform<T: Sendable>(account: Account, credentials: AccountCredentials,
                                      _ operation: @escaping @Sendable (LinkedInNativeSession) throws -> T) async throws -> T {
@@ -99,10 +106,22 @@ public actor LinkedInNativeService {
         return try LinkedInNativeMapper.conversations(json: json, accountID: account.id)
     }
     public func messages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
-        let json = try await perform(account: account, credentials: credentials) { session in
-            try session.latestMessages(conversation.remoteID)
+        let key = MessageLoadKey(accountID: account.id, conversationID: conversation.id,
+                                 sessionSignature: LinkedInNativeSession.signature(credentials))
+        if let pending = latestMessageLoads[key] {
+            return try await pending.value
         }
-        return try LinkedInNativeMapper.messages(json: json, account: account, conversation: conversation)
+        // Selecting a chat and periodic sync can request the same history at once.
+        // Share the pending request (including its rate-limit retries) per session.
+        let pending = Task {
+            let json = try await self.perform(account: account, credentials: credentials) { session in
+                try session.latestMessages(conversation.remoteID)
+            }
+            return try LinkedInNativeMapper.messages(json: json, account: account, conversation: conversation)
+        }
+        latestMessageLoads[key] = pending
+        defer { latestMessageLoads[key] = nil }
+        return try await pending.value
     }
     public func olderMessages(account: Account, conversation: Conversation, before oldestMessage: Message?, credentials: AccountCredentials) async throws -> [Message] {
         let beforeTimestamp = oldestMessage?.timestamp.timeIntervalSince1970 ?? 0
@@ -155,6 +174,12 @@ public actor LinkedInNativeService {
         try data.write(to: file, options: .atomic)
         return file.path
     }
+    public func prepareForHistoryRefresh(accountID: UUID) async {
+        let pending = latestMessageLoads.filter { $0.key.accountID == accountID }.map(\.value)
+        for task in pending { _ = try? await task.value }
+        sessions.removeValue(forKey: accountID)
+    }
+
     public func disconnect(accountID: UUID) { sessions.removeValue(forKey: accountID) }
 }
 

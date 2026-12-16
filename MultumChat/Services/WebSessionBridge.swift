@@ -510,7 +510,7 @@ public final class WebSessionBridge {
             case .timeout:
                 completion(WebSyncResult(
                     conversations: [],
-                    statusNote: "\(spec.displayName) Web is still loading for \(account.displayName). Tap Sync in a moment."
+                    statusNote: "\(spec.displayName) Web is still loading for \(account.displayName). Use Refresh in Accounts in a moment."
                 ))
                 return
             case .loading, .ready:
@@ -546,14 +546,16 @@ public final class WebSessionBridge {
                     }
                     completion(WebSyncResult(
                         conversations: [],
-                        statusNote: "Could not read \(spec.displayName) chat list yet. Try Sync again."
+                        statusNote: "Could not read \(spec.displayName) chat list yet. Use Refresh in Accounts again."
                     ))
                     return
                 }
                 let now = Date()
                 let convs: [Conversation] = rawItems.enumerated().compactMap { index, dict in
                     guard let title = (dict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !title.isEmpty else { return nil }
+                          !title.isEmpty,
+                          title.caseInsensitiveCompare(spec.displayName) != .orderedSame,
+                          title.caseInsensitiveCompare(ProviderRegistry.shared.descriptor(for: account.providerID)?.displayName ?? "") != .orderedSame else { return nil }
                     let rawID = (dict["id"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let preview = (dict["preview"] as? String) ?? ""
                     let unread = (dict["unread"] as? Int) ?? 0

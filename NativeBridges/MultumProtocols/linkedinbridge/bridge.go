@@ -74,6 +74,9 @@ type clientAPI interface {
 }
 
 type Session struct {
+	historyGate     chan struct{}
+	historyRetryAt  time.Time
+	historyRetry    historyRetryPolicy
 	mu              sync.Mutex
 	client          clientAPI
 	jar             *li.StringCookieJar
@@ -147,6 +150,10 @@ func apiError(err error) error {
 	if err == nil {
 		return nil
 	}
+	var exhausted *historyRetryExhausted
+	if errors.As(err, &exhausted) {
+		return errors.New(exhausted.Error())
+	}
 	var response *li.ResponseError
 	if errors.As(err, &response) {
 		if response.StatusCode == http.StatusUnauthorized {
@@ -161,7 +168,7 @@ func apiError(err error) error {
 		return errors.New("LinkedIn session expired. Sign in again in Settings")
 	}
 	if errors.Is(err, li.ErrMissingGraphQLData) {
-		return errors.New("LinkedIn returned an unsupported API response; no history was imported")
+		return errors.New("LinkedIn returned no expected API data; try synchronizing again later")
 	}
 	var syntax *json.SyntaxError
 	if errors.As(err, &syntax) {
@@ -353,7 +360,7 @@ func (s *Session) SyncConversationsJSON() (string, error) {
 	return string(data), err
 }
 func (s *Session) SyncLatestMessagesJSON(remoteID string) (string, error) {
-	ctx, cancel := context.WithTimeout(s.context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(s.context(), historyTimeout)
 	defer cancel()
 	client, _, err := s.ensureStarted(ctx)
 	if err != nil {
@@ -363,7 +370,9 @@ func (s *Session) SyncLatestMessagesJSON(remoteID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	page, err := client.GetMessagesBefore(ctx, urn, time.Now().Add(time.Second), 50)
+	page, err := s.fetchHistoryPage(ctx, func() (*li.CollectionResponse[li.MessageMetadata, li.Message], error) {
+		return client.GetMessagesBefore(ctx, urn, time.Now().Add(time.Second), 50)
+	})
 	if err != nil {
 		return "", apiError(err)
 	}
@@ -380,7 +389,7 @@ func (s *Session) SyncLatestMessagesJSON(remoteID string) (string, error) {
 	return s.encodeMessagesLocked(remoteID, page.Elements)
 }
 func (s *Session) SyncOlderMessagesJSON(remoteID string, beforeTimestamp float64) (string, error) {
-	ctx, cancel := context.WithTimeout(s.context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(s.context(), historyTimeout)
 	defer cancel()
 	client, _, err := s.ensureStarted(ctx)
 	if err != nil {
@@ -397,9 +406,13 @@ func (s *Session) SyncOlderMessagesJSON(remoteID string, beforeTimestamp float64
 
 	var page *li.CollectionResponse[li.MessageMetadata, li.Message]
 	if cursor != "" {
-		page, err = client.GetMessagesWithPrevCursor(ctx, urn, cursor, 50)
+		page, err = s.fetchHistoryPage(ctx, func() (*li.CollectionResponse[li.MessageMetadata, li.Message], error) {
+			return client.GetMessagesWithPrevCursor(ctx, urn, cursor, 50)
+		})
 	} else if beforeTimestamp > 0 {
-		page, err = client.GetMessagesBefore(ctx, urn, time.UnixMilli(int64(beforeTimestamp*1000)), 50)
+		page, err = s.fetchHistoryPage(ctx, func() (*li.CollectionResponse[li.MessageMetadata, li.Message], error) {
+			return client.GetMessagesBefore(ctx, urn, time.UnixMilli(int64(beforeTimestamp*1000)), 50)
+		})
 	} else {
 		return "[]", nil
 	}
@@ -448,7 +461,7 @@ func (s *Session) encodeMessagesLocked(remoteID string, elements []li.Message) (
 	return string(data), err
 }
 func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
-	ctx, cancel := context.WithTimeout(s.context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(s.context(), historyTimeout)
 	defer cancel()
 	client, _, err := s.ensureStarted(ctx)
 	if err != nil {
@@ -458,7 +471,9 @@ func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	page, err := client.GetMessagesBefore(ctx, urn, time.Now().Add(time.Second), 100)
+	page, err := s.fetchHistoryPage(ctx, func() (*li.CollectionResponse[li.MessageMetadata, li.Message], error) {
+		return client.GetMessagesBefore(ctx, urn, time.Now().Add(time.Second), 100)
+	})
 	if err != nil {
 		return "", apiError(err)
 	}
@@ -477,7 +492,9 @@ func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
 			return "", errors.New("LinkedIn repeated a history cursor; history was not truncated silently")
 		}
 		cursors[cursor] = true
-		page, err = client.GetMessagesWithPrevCursor(ctx, urn, cursor, 100)
+		page, err = s.fetchHistoryPage(ctx, func() (*li.CollectionResponse[li.MessageMetadata, li.Message], error) {
+			return client.GetMessagesWithPrevCursor(ctx, urn, cursor, 100)
+		})
 		if err != nil {
 			return "", apiError(err)
 		}

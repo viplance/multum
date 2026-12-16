@@ -225,6 +225,20 @@ struct SettingsView: View {
             }
 
             Button {
+                Task { await appState.refreshAccount(id: account.id) }
+            } label: {
+                if appState.refreshingAccountIDs.contains(account.id) {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+            }
+            .buttonStyle(.borderless)
+            .disabled(account.isDemo || appState.refreshingAccountIDs.contains(account.id)
+                      || appState.callCoordinator.activeSession?.accountID == account.id)
+            .hoverTooltip("Clear local chat history and reload this account. Messages on the service are kept.")
+
+            Button {
                 editingAccount = account
             } label: {
                 Image(systemName: "pencil")
@@ -241,6 +255,7 @@ struct SettingsView: View {
             .hoverTooltip("Remove \(account.displayName) account")
         }
         .padding(.vertical, 4)
+        .disabled(appState.refreshingAccountIDs.contains(account.id))
     }
 
     private var configTab: some View {
