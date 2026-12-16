@@ -102,9 +102,22 @@ struct MessageBubbleView: View {
         return img
     }
 
-    /// Ensures text-presentation emojis like bare U+2764 (`❤`) render as color emoji (`❤️`).
+    /// Ensures text-presentation emojis like bare U+2764 (`❤`) render as color emoji (`❤️`)
+    /// and strips internal Teams custom emoji suffixes like `catjam;0-eus-d18-...`.
     private static func normalizedReactionEmoji(_ raw: String) -> String {
-        raw == "\u{2764}" ? "\u{2764}\u{FE0F}" : raw
+        if raw == "\u{2764}" { return "\u{2764}\u{FE0F}" }
+        let lower = raw.lowercased()
+        let base = lower.range(of: "-tone").map { String(lower[..<$0.lowerBound]) } ?? lower
+        if base == "yes" || base == "like" || base == "thumbsup" { return "👍" }
+        if base == "handsinair" || base == "raisinghands" { return "🙌" }
+        if let semiIdx = raw.firstIndex(of: ";") {
+            let suffix = raw[raw.index(after: semiIdx)...]
+            if suffix.contains("-"), suffix.count > 10 {
+                let name = String(raw[..<semiIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return ":\(name):" }
+            }
+        }
+        return raw
     }
 
     private var groupedReactions: [(emoji: String, count: Int, isMine: Bool)] {
@@ -336,7 +349,7 @@ struct MessageBubbleView: View {
                 }
 
                 if !groupedReactions.isEmpty {
-                    HStack(spacing: 4) {
+                    let reactionsRow = HStack(spacing: 4) {
                         ForEach(groupedReactions, id: \.emoji) { entry in
                             Button {
                                 if !entry.isMine {
@@ -369,6 +382,14 @@ struct MessageBubbleView: View {
                         }
                     }
                     .padding(.horizontal, 4)
+
+                    ViewThatFits(in: .horizontal) {
+                        reactionsRow
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            reactionsRow
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 

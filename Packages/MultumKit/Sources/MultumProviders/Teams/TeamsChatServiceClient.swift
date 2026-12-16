@@ -1443,10 +1443,19 @@ public enum TeamsChatServiceClient: Sendable {
             "salute": "🫡",
             "shrug": "🤷",
             "facepalm": "🤦",
-            "rocket": "🚀"
+            "rocket": "🚀",
+            "handsinair": "🙌",
+            "raisinghands": "🙌"
         ]
 
-        if let direct = namedMap[lower] {
+        let baseLower: String
+        if let toneRange = lower.range(of: "-tone") {
+            baseLower = String(lower[..<toneRange.lowerBound])
+        } else {
+            baseLower = lower
+        }
+
+        if let direct = namedMap[baseLower] {
             return direct
         }
 
@@ -1462,6 +1471,17 @@ public enum TeamsChatServiceClient: Sendable {
             }
             if !scalars.isEmpty {
                 return String(String.UnicodeScalarView(scalars))
+            }
+        }
+
+        if let semiIdx = lower.firstIndex(of: ";") {
+            let shortName = String(key[key.startIndex..<key.index(key.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: semiIdx))])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let mapped = namedMap[shortName.lowercased()] {
+                return mapped
+            }
+            if !shortName.isEmpty {
+                return ":\(shortName):"
             }
         }
 
