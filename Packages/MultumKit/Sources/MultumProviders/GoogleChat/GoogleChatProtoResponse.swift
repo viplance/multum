@@ -24,7 +24,7 @@ enum GoogleChatProtoResponse {
         "message": [1:.message("messageID"),2:.message("user"),3:.integer,8:.integer,10:.text,17:.integer],
         "receiptSet": [1:.integer,2:.repeated("receipt")], "receipt": [2:.integer,3:.message("user")],
         "createdTopic": [1:.message("topic")], "createdMessage": [1:.message("message")],
-        "markedRead": [1:.message("readState")]
+        "markedRead": [1:.message("readState")], "updatedReaction": [1:.message("revision")]
     ]
     static func decode(_ input: Data, tag: String) throws -> [Any] {
         let schema: String
@@ -36,6 +36,7 @@ enum GoogleChatProtoResponse {
         case "dfe.t.ct": schema = "createdTopic"
         case "dfe.m.cm": schema = "createdMessage"
         case "dfe.g.mgrs": schema = "markedRead"
+        case "dfe.r.ur": schema = "updatedReaction"
         default: throw ProviderError.protocolError("Unsupported Google Chat response type.")
         }
         do { return try message(input, schema: schema, depth: 0) }

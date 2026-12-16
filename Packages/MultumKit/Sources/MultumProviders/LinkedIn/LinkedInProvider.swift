@@ -26,7 +26,8 @@ public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading
             maxImageSizeBytes: 20_000_000,
             maxFilesPerBatch: 10,
             maxBatchTotalBytes: 20_000_000
-        )
+        ),
+        supportedReactions: ["👍", "❤️", "👏", "😂", "😮", "😢", "🙏", "🎉", "🔥", "💯"]
     )
 
     public init() {}

@@ -28,7 +28,8 @@ public struct WhatsAppProvider: MessengerProvider {
             maxImageSizeBytes: 16_000_000,
             maxFilesPerBatch: 30,
             maxBatchTotalBytes: 100_000_000
-        )
+        ),
+        supportedReactions: ReactionUsageStore.defaultReactions
     )
 
     public init() {}

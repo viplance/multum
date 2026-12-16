@@ -103,6 +103,11 @@ struct ChatDetailView: View {
         descriptor?.capabilities.contains(.emailThreading) ?? (conversation.providerID == .email)
     }
 
+    private var supportsReactions: Bool {
+        (descriptor?.capabilities.contains(.reactions) ?? false)
+            && !(descriptor?.supportedReactions.isEmpty ?? true)
+    }
+
     var body: some View {
         GeometryReader { proxy in
             VStack(spacing: 0) {
@@ -133,6 +138,7 @@ struct ChatDetailView: View {
                         )
                     } else {
                         standardMessageStream
+                            .environment(\.supportedReactions, descriptor?.supportedReactions ?? [])
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -472,9 +478,9 @@ struct ChatDetailView: View {
                                 onReply: {
                                     appState.replyTarget = msg
                                 },
-                                onReact: { emoji in
+                                onReact: supportsReactions ? { emoji in
                                     Task { await appState.toggleReaction(emoji: emoji, on: msg) }
-                                },
+                                } : nil,
                                 onDelete: {
                                     Task { await appState.deleteMessage(msg) }
                                 },

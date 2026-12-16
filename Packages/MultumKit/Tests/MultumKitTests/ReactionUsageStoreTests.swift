@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import MultumCore
+@testable import MultumProviders
 
 @Suite("ReactionUsageStore")
 struct ReactionUsageStoreTests {
@@ -70,6 +71,47 @@ struct ReactionUsageStoreTests {
 
         for emoji in ReactionUsageStore.defaultReactions {
             #expect(ReactionUsageStore.isDisplayableEmoji(emoji))
+        }
+    }
+
+    @Test("Filters and orders per-provider allowed reaction lists")
+    @MainActor
+    func filtersPerProviderAllowedReactions() {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = ReactionUsageStore(defaults: defaults)
+        store.recordUsage(of: "🐳")
+        store.recordUsage(of: "🐳")
+        store.recordUsage(of: "😡")
+
+        let teamsAllowed = ["👍", "❤️", "😂", "😮", "😢", "😡"]
+        let topTeams = store.topReactions(limit: 6, allowed: teamsAllowed)
+        #expect(topTeams.count == 6)
+        #expect(topTeams.first == "😡")
+        #expect(topTeams.contains("🐳") == false)
+    }
+
+    @Test("All providers match reaction capabilities with supportedReactions")
+    func providerDescriptorsMatchReactionCapabilities() {
+        let providers: [any MessengerProvider] = [
+            TelegramProvider(),
+            WhatsAppProvider(),
+            GoogleChatProvider(),
+            TeamsProvider(),
+            LinkedInProvider(),
+            FacebookProvider(),
+            ZoomProvider(),
+            EmailProvider()
+        ]
+        for provider in providers {
+            let desc = provider.descriptor
+            if desc.capabilities.contains(.reactions) {
+                #expect(!desc.supportedReactions.isEmpty)
+                #expect(desc.supportedReactions.first == "👍")
+            } else {
+                #expect(desc.supportedReactions.isEmpty)
+            }
         }
     }
 }

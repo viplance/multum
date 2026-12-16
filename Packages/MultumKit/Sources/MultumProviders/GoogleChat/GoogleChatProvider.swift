@@ -18,7 +18,7 @@ public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing,
             AuthFieldDescriptor(key: "clientID", label: "OAuth Client ID (optional)", placeholder: "Client that issued the refresh token", isSecret: true, isRequired: false),
             AuthFieldDescriptor(key: "clientSecret", label: "OAuth Client Secret (if required)", placeholder: "OAuth client secret", isSecret: true, isRequired: false)
         ],
-        capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls],
+        capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions],
         unofficialProtocolNote: "Uses Google Chat Dynamite protocol directly from Google sign-in cookies (Personal Gmail & Workspace), or optional Workspace REST API accessToken.",
         webLoginURL: URL(string: "https://chat.google.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Google Chat Personal)",
@@ -29,7 +29,13 @@ public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing,
             maxImageSizeBytes: 20_000_000,
             maxFilesPerBatch: 10,
             maxBatchTotalBytes: 200_000_000
-        )
+        ),
+        supportedReactions: [
+            "👍", "❤️", "😂", "😮", "😢", "🙏",
+            "🔥", "🎉", "👏", "💯", "👎", "😍",
+            "🥳", "🤔", "🤯", "😡", "👌", "👀",
+            "🤝", "🚀", "🙌", "😊", "🤩", "😎"
+        ]
     )
 
     private let oauth: OAuthSession
@@ -293,6 +299,58 @@ public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing,
     public func markConversationRead(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws {
         guard Self.trimmedToken(from: credentials) == nil else { return }
         try await GoogleChatNativeAPI.shared.markRead(account: account, conversation: conversation, messages: messages, cookies: credentials.cookies)
+    }
+
+    public func toggleReaction(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        emoji: String,
+        credentials: AccountCredentials
+    ) async throws {
+        guard Self.trimmedToken(from: credentials) != nil else {
+            try await GoogleChatNativeAPI.shared.updateReaction(
+                account: account,
+                conversation: conversation,
+                message: message,
+                emoji: emoji,
+                cookies: credentials.cookies
+            )
+            return
+        }
+
+        let trimmedEmoji = emoji.trimmingCharacters(in: .whitespacesAndNewlines)
+        let messagePath = Self.spacePath(from: message.remoteID)
+        guard !messagePath.isEmpty else {
+            throw ProviderError.protocolError("Invalid Google Chat REST message identifier for reaction.")
+        }
+
+        if trimmedEmoji.isEmpty {
+            guard let listURL = URL(string: "https://chat.googleapis.com/v1/\(messagePath)/reactions") else {
+                throw URLError(.badURL)
+            }
+            let list = try await requestJSON(url: listURL, method: "GET", account: account, credentials: credentials)
+            let reactions = (list["reactions"] as? [[String: Any]]) ?? []
+            let previousEmoji = message.reactions.first(where: \.isFromMe)?.emoji ?? ""
+            if let match = reactions.first(where: { entry in
+                let unicode = (entry["emoji"] as? [String: Any])?["unicode"] as? String
+                return previousEmoji.isEmpty || unicode == previousEmoji
+            }), let reactionName = match["name"] as? String,
+               let deleteURL = URL(string: "https://chat.googleapis.com/v1/\(reactionName)") {
+                _ = try await requestJSON(url: deleteURL, method: "DELETE", account: account, credentials: credentials)
+            }
+        } else {
+            guard let createURL = URL(string: "https://chat.googleapis.com/v1/\(messagePath)/reactions") else {
+                throw URLError(.badURL)
+            }
+            _ = try await requestJSON(
+                url: createURL,
+                method: "POST",
+                account: account,
+                credentials: credentials,
+                body: ["emoji": ["unicode": trimmedEmoji]]
+            )
+        }
     }
 
     public func initiateCall(account: Account, conversation: Conversation, mediaKind: CallMediaKind, credentials: AccountCredentials) async throws -> CallSession {

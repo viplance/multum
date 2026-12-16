@@ -32,6 +32,7 @@ struct MessageBubbleView: View {
     var onForwardAttachment: ((MessageAttachment) -> Void)? = nil
     var dragPayloadString: (() -> String)? = nil
     var attachmentDragPayloadString: ((MessageAttachment) -> String)? = nil
+    @Environment(\.supportedReactions) private var supportedReactions
     @State private var reactionUsageVersion = 0
 
     @MainActor
@@ -395,9 +396,10 @@ struct MessageBubbleView: View {
     private var reactionContextMenuRow: some View {
         if let onReact {
             let _ = reactionUsageVersion
-            let topEmojis = ReactionUsageStore.shared.topReactions(limit: 6)
+            let allowed = supportedReactions.isEmpty ? nil : supportedReactions
+            let topEmojis = ReactionUsageStore.shared.topReactions(limit: 6, allowed: allowed)
             let topSet = Set(topEmojis)
-            let moreEmojis = ReactionUsageStore.shared.orderedAllReactions().filter { !topSet.contains($0) }
+            let moreEmojis = ReactionUsageStore.shared.orderedAllReactions(allowed: allowed).filter { !topSet.contains($0) }
             let emojiRows = stride(from: 0, to: moreEmojis.count, by: 5).map {
                 Array(moreEmojis[$0..<min($0 + 5, moreEmojis.count)])
             }
@@ -412,24 +414,26 @@ struct MessageBubbleView: View {
                     }
                     .accessibilityLabel(emoji)
                 }
-                Menu {
-                    ForEach(Array(emojiRows.enumerated()), id: \.offset) { _, row in
-                        ControlGroup {
-                            ForEach(row, id: \.self) { emoji in
-                                Button {
-                                    ReactionUsageStore.shared.recordUsage(of: emoji)
-                                    reactionUsageVersion += 1
-                                    onReact(emoji)
-                                } label: {
-                                    Self.reactionEmojiImage(emoji)
+                if !emojiRows.isEmpty {
+                    Menu {
+                        ForEach(Array(emojiRows.enumerated()), id: \.offset) { _, row in
+                            ControlGroup {
+                                ForEach(row, id: \.self) { emoji in
+                                    Button {
+                                        ReactionUsageStore.shared.recordUsage(of: emoji)
+                                        reactionUsageVersion += 1
+                                        onReact(emoji)
+                                    } label: {
+                                        Self.reactionEmojiImage(emoji)
+                                    }
+                                    .accessibilityLabel(emoji)
                                 }
-                                .accessibilityLabel(emoji)
                             }
+                            .controlGroupStyle(.palette)
                         }
-                        .controlGroupStyle(.palette)
+                    } label: {
+                        Image(systemName: "chevron.down")
                     }
-                } label: {
-                    Image(systemName: "chevron.down")
                 }
             }
             .controlGroupStyle(.palette)

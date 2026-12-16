@@ -26,7 +26,8 @@ public struct TeamsProvider: MessengerProvider {
             maxImageSizeBytes: 25_000_000,
             maxFilesPerBatch: 10,
             maxBatchTotalBytes: 250_000_000
-        )
+        ),
+        supportedReactions: ["👍", "❤️", "😂", "😮", "😢", "😡"]
     )
 
     public typealias CredentialResolver = @Sendable (Account, AccountCredentials, Bool) async throws -> AccountCredentials

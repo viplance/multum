@@ -26,7 +26,8 @@ public struct TelegramProvider: MessengerProvider {
             maxImageSizeBytes: 10_000_000,
             maxFilesPerBatch: 10,
             maxBatchTotalBytes: 2_000_000_000
-        )
+        ),
+        supportedReactions: ReactionUsageStore.defaultReactions
     )
 
     public init() {}

@@ -4,6 +4,17 @@ import MultumCore
 import AppKit
 #endif
 
+private struct SupportedReactionsKey: EnvironmentKey {
+    static let defaultValue: [String] = ReactionUsageStore.defaultReactions
+}
+
+extension EnvironmentValues {
+    var supportedReactions: [String] {
+        get { self[SupportedReactionsKey.self] }
+        set { self[SupportedReactionsKey.self] = newValue }
+    }
+}
+
 enum ContextMenuItemSpec {
     case action(title: String, systemImage: String, isDestructive: Bool = false, action: () -> Void)
     case divider
@@ -37,6 +48,7 @@ extension View {
 
 #if os(macOS)
 private struct RightClickMenuOverlay: NSViewRepresentable {
+    @Environment(\.supportedReactions) private var supportedReactions
     let priority: Int
     let onReact: ((String) -> Void)?
     let onReactionUsed: (() -> Void)?
@@ -50,6 +62,7 @@ private struct RightClickMenuOverlay: NSViewRepresentable {
 
     func updateNSView(_ nsView: MenuCaptureNSView, context: Context) {
         nsView.priority = priority
+        nsView.supportedReactions = supportedReactions
         nsView.onReact = onReact
         nsView.onReactionUsed = onReactionUsed
         nsView.macItemsProvider = macItems
@@ -61,6 +74,7 @@ private final class MenuCaptureNSView: NSView {
     private static let activeViews = NSHashTable<MenuCaptureNSView>.weakObjects()
 
     var priority: Int = 0
+    var supportedReactions: [String] = ReactionUsageStore.defaultReactions
     var onReact: ((String) -> Void)?
     var onReactionUsed: (() -> Void)?
     var macItemsProvider: (() -> [ContextMenuItemSpec])?
@@ -114,6 +128,7 @@ private final class MenuCaptureNSView: NSView {
         activeMenuController?.dismissPanel()
         let controller = ReactionMenuController()
         let menu = controller.buildMenu(
+            supportedReactions: supportedReactions,
             onReact: onReact,
             onReactionUsed: onReactionUsed,
             specs: macItemsProvider?() ?? []
@@ -143,6 +158,7 @@ private final class ReactionMenuController: NSObject, NSMenuDelegate {
     private let panelController = ReactionExpandedPanelController()
 
     func buildMenu(
+        supportedReactions: [String],
         onReact: ((String) -> Void)?,
         onReactionUsed: (() -> Void)?,
         specs: [ContextMenuItemSpec]
@@ -152,11 +168,17 @@ private final class ReactionMenuController: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         self.menu = menu
 
+        let allowed = supportedReactions.isEmpty ? nil : supportedReactions
+        panelController.allowedReactions = allowed
+
         if let onReact {
-            let topEmojis = ReactionUsageStore.shared.topReactions(limit: 6)
+            let topEmojis = ReactionUsageStore.shared.topReactions(limit: 6, allowed: allowed)
+            let topSet = Set(topEmojis)
+            let hasMore = ReactionUsageStore.shared.orderedAllReactions(allowed: allowed).contains { !topSet.contains($0) }
             let paletteItem = NSMenuItem()
             let paletteView = ReactionPaletteMenuItemView(
                 topEmojis: topEmojis,
+                hasMore: hasMore,
                 panelController: panelController,
                 onSelectEmoji: { [weak menu] emoji in
                     ReactionUsageStore.shared.recordUsage(of: emoji)
@@ -296,6 +318,7 @@ private final class ReactionPaletteMenuItemView: NSView {
 
     init(
         topEmojis: [String],
+        hasMore: Bool,
         panelController: ReactionExpandedPanelController,
         onSelectEmoji: @escaping (String) -> Void
     ) {
@@ -304,8 +327,8 @@ private final class ReactionPaletteMenuItemView: NSView {
         let count = CGFloat(topEmojis.count)
         let width = Self.horizontalPadding * 2
             + count * Self.emojiButtonWidth
-            + Self.chevronWidth
-            + max(0, count) * Self.spacing
+            + (hasMore ? Self.chevronWidth : 0)
+            + max(0, hasMore ? count : count - 1) * Self.spacing
         let height = Self.verticalPadding * 2 + Self.buttonHeight
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
         autoresizingMask = [.width]
@@ -338,37 +361,39 @@ private final class ReactionPaletteMenuItemView: NSView {
             stack.addArrangedSubview(btn)
         }
 
-        let chevron = ReactionHoverButton(
-            frame: NSRect(x: 0, y: 0, width: Self.chevronWidth, height: Self.buttonHeight)
-        )
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-        let chevronImg = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "More reactions")?
-            .withSymbolConfiguration(config)
-        chevron.image = chevronImg
-        chevron.imagePosition = .imageOnly
-        chevron.contentTintColor = .secondaryLabelColor
-        let chevronTap = MenuActionTrampoline { [weak self, weak chevron] in
-            guard let self, let chevron else { return }
-            self.panelController.toggle(relativeTo: chevron, onSelectEmoji: self.onSelectEmoji)
-        }
-        trampolines.append(chevronTap)
-        chevron.target = chevronTap
-        chevron.action = #selector(MenuActionTrampoline.invoke(_:))
-        chevron.onHoverChanged = { [weak self, weak chevron] hovering in
-            guard let self, let chevron else { return }
-            self.panelController.handleChevronHover(
-                hovering,
-                anchor: chevron,
-                onSelectEmoji: self.onSelectEmoji
+        if hasMore {
+            let chevron = ReactionHoverButton(
+                frame: NSRect(x: 0, y: 0, width: Self.chevronWidth, height: Self.buttonHeight)
             )
+            let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            let chevronImg = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "More reactions")?
+                .withSymbolConfiguration(config)
+            chevron.image = chevronImg
+            chevron.imagePosition = .imageOnly
+            chevron.contentTintColor = .secondaryLabelColor
+            let chevronTap = MenuActionTrampoline { [weak self, weak chevron] in
+                guard let self, let chevron else { return }
+                self.panelController.toggle(relativeTo: chevron, onSelectEmoji: self.onSelectEmoji)
+            }
+            trampolines.append(chevronTap)
+            chevron.target = chevronTap
+            chevron.action = #selector(MenuActionTrampoline.invoke(_:))
+            chevron.onHoverChanged = { [weak self, weak chevron] hovering in
+                guard let self, let chevron else { return }
+                self.panelController.handleChevronHover(
+                    hovering,
+                    anchor: chevron,
+                    onSelectEmoji: self.onSelectEmoji
+                )
+            }
+            chevron.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                chevron.widthAnchor.constraint(equalToConstant: Self.chevronWidth),
+                chevron.heightAnchor.constraint(equalToConstant: Self.buttonHeight)
+            ])
+            self.chevronButton = chevron
+            stack.addArrangedSubview(chevron)
         }
-        chevron.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            chevron.widthAnchor.constraint(equalToConstant: Self.chevronWidth),
-            chevron.heightAnchor.constraint(equalToConstant: Self.buttonHeight)
-        ])
-        self.chevronButton = chevron
-        stack.addArrangedSubview(chevron)
 
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -442,6 +467,7 @@ private final class ReactionExpandedPanelController {
     private var trampolines: [MenuActionTrampoline] = []
     private var gridEntries: [(button: ReactionHoverButton, emoji: String)] = []
     private var activeOnSelect: ((String) -> Void)?
+    var allowedReactions: [String]?
     private var pollTimer: Timer?
     private var wasLeftButtonDown = false
 
@@ -479,8 +505,8 @@ private final class ReactionExpandedPanelController {
 
         activeOnSelect = onSelectEmoji
 
-        let topSet = Set(ReactionUsageStore.shared.topReactions(limit: 6))
-        let gridEmojis = ReactionUsageStore.shared.orderedAllReactions().filter { !topSet.contains($0) }
+        let topSet = Set(ReactionUsageStore.shared.topReactions(limit: 6, allowed: allowedReactions))
+        let gridEmojis = ReactionUsageStore.shared.orderedAllReactions(allowed: allowedReactions).filter { !topSet.contains($0) }
         let rows = max(1, Int(ceil(Double(gridEmojis.count) / Double(Self.columns))))
         let width = Self.padding * 2
             + CGFloat(Self.columns) * Self.cellSize

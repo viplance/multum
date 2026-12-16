@@ -289,6 +289,42 @@ public actor GoogleChatNativeAPI {
         _ = try await rpc("mark_group_readstate", tag: "dfe.g.mgrs", body: body, account: account, cookies: cookies, readOnly: false)
     }
 
+    public func updateReaction(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        emoji: String,
+        cookies: [String: String]
+    ) async throws {
+        let trimmedEmoji = emoji.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isRemoval = trimmedEmoji.isEmpty
+        let targetEmoji = isRemoval
+            ? (message.reactions.first(where: \.isFromMe)?.emoji.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : trimmedEmoji
+        guard !targetEmoji.isEmpty else { return }
+
+        let rawMsgID = message.remoteID.hasPrefix("gchat-")
+            ? String(message.remoteID.dropFirst(6))
+            : message.remoteID
+        guard !rawMsgID.isEmpty else {
+            throw ProviderError.protocolError("Invalid Google Chat message identifier for reaction.")
+        }
+
+        let group = try GoogleChatWire.group(conversation.remoteID)
+        var topic = GoogleChatWire.bytes(3, group)
+        if let thread = message.threadID, !thread.isEmpty {
+            topic += GoogleChatWire.string(2, thread)
+        }
+        let messageID = GoogleChatWire.bytes(1, GoogleChatWire.bytes(4, topic)) + GoogleChatWire.string(2, rawMsgID)
+        let emojiPayload = GoogleChatWire.string(1, targetEmoji)
+        let option: UInt64 = isRemoval ? 2 : 1
+        let body = GoogleChatWire.bytes(100, GoogleChatWire.header)
+            + GoogleChatWire.bytes(1, messageID)
+            + GoogleChatWire.bytes(2, emojiPayload)
+            + GoogleChatWire.number(3, option)
+        _ = try await rpc("update_reaction", tag: "dfe.r.ur", body: body, account: account, cookies: cookies, readOnly: false)
+    }
+
     static func parseMessages(_ root: [Any], account: Account, conversation: Conversation, selfID: String) -> [Message] {
         var messages: [Message] = [], seen: Set<String> = []
         for topic in GoogleChatWire.array(root,1).compactMap({ $0 as? [Any] }) {

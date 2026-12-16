@@ -13,7 +13,7 @@ public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading
         authFields: [
             AuthFieldDescriptor(key: "username", label: "Facebook Profile / Email", placeholder: "alex.rivera", isSecret: false, isRequired: false, isPrimaryIdentifier: true)
         ],
-        capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
+        capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .attachments],
         unofficialProtocolNote: "Uses the unofficial Messenger client protocol locally. Web sign-in supplies the session; encrypted history keys stay in Keychain.",
         webLoginURL: URL(string: "https://www.facebook.com/messages/"),
         accountLabelPlaceholder: "Account Label (e.g. Facebook Personal)",

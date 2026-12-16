@@ -5,7 +5,7 @@ public final class ReactionUsageStore {
     public static let shared = ReactionUsageStore()
     public static let storageKey = "multum.reactionUsageCounts"
 
-    public static let defaultReactions: [String] = [
+    public nonisolated static let defaultReactions: [String] = [
         "👍", "❤️", "😂", "😮", "😢", "🙏",
         "🔥", "🎉", "👏", "💯", "👎", "😍", "🥰", "😁", "🤣", "🥳",
         "🤔", "🤯", "😱", "🤬", "😡", "🤩", "🤮", "💩", "👌", "🕊",
@@ -93,15 +93,29 @@ public final class ReactionUsageStore {
         counts[Self.normalizedEmoji(emoji), default: 0]
     }
 
-    public func orderedAllReactions() -> [String] {
+    public func orderedAllReactions(allowed: [String]? = nil) -> [String] {
+        let baseList: [String]
+        if let allowed {
+            var seen: Set<String> = []
+            baseList = allowed.compactMap { raw in
+                let normalized = Self.normalizedEmoji(raw)
+                guard Self.isDisplayableEmoji(normalized), seen.insert(normalized).inserted else { return nil }
+                return normalized
+            }
+        } else {
+            baseList = Self.defaultReactions
+        }
+
         var defaultIndexByEmoji: [String: Int] = [:]
-        for (idx, emoji) in Self.defaultReactions.enumerated() {
+        for (idx, emoji) in baseList.enumerated() {
             defaultIndexByEmoji[emoji] = idx
         }
 
-        var combined = Self.defaultReactions
-        for emoji in counts.keys where defaultIndexByEmoji[emoji] == nil {
-            combined.append(emoji)
+        var combined = baseList
+        if allowed == nil {
+            for emoji in counts.keys where defaultIndexByEmoji[emoji] == nil {
+                combined.append(emoji)
+            }
         }
 
         return combined.sorted { lhs, rhs in
@@ -119,7 +133,7 @@ public final class ReactionUsageStore {
         }
     }
 
-    public func topReactions(limit: Int = 6) -> [String] {
-        Array(orderedAllReactions().prefix(max(0, limit)))
+    public func topReactions(limit: Int = 6, allowed: [String]? = nil) -> [String] {
+        Array(orderedAllReactions(allowed: allowed).prefix(max(0, limit)))
     }
 }

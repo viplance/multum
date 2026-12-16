@@ -123,6 +123,7 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
     public let identifierFieldLabel: String
     public let identifierRequired: Bool
     public let attachmentLimits: ProviderAttachmentLimits
+    public let supportedReactions: [String]
 
     public init(
         id: ProviderID,
@@ -138,7 +139,8 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
         accountLabelPlaceholder: String = "Account Label",
         identifierFieldLabel: String = "Account Identifier",
         identifierRequired: Bool = true,
-        attachmentLimits: ProviderAttachmentLimits = .default
+        attachmentLimits: ProviderAttachmentLimits = .default,
+        supportedReactions: [String] = []
     ) {
         self.id = id
         self.displayName = displayName
@@ -154,5 +156,6 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
         self.identifierFieldLabel = identifierFieldLabel
         self.identifierRequired = identifierRequired
         self.attachmentLimits = attachmentLimits
+        self.supportedReactions = supportedReactions
     }
 }
