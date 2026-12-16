@@ -63,20 +63,20 @@ public final class TeamsSessionRenewal {
             guard let host = webView.url?.host, ["teams.cloud.microsoft", "teams.microsoft.com", "teams.live.com"].contains(host), !webView.isLoading else { continue }
             let tokens = await TeamsWebSessionTokens.extract(in: webView, rejectingSkypeToken: TeamsChatServiceClient.skypeToken(from: original))
             guard let skype = tokens.skypeToken, !Self.needsRenewal(skype), skype != TeamsChatServiceClient.skypeToken(from: original) else { continue }
-            var updated = keychain.load(for: account.id)
-            // Never overwrite a session that was removed or replaced while the page loaded.
-            guard TeamsChatServiceClient.skypeToken(from: updated) == TeamsChatServiceClient.skypeToken(from: original) else { throw CancellationError() }
             let cookies = await configuration.websiteDataStore.httpCookieStore.allCookies()
-            for cookie in cookies where cookie.domain.contains("teams.") || cookie.domain.hasSuffix(".microsoft.com") {
-                updated.cookies[cookie.name] = cookie.value
+            let updated = try keychain.update(for: account.id) { updated in
+                // Never overwrite keys or a sign-in replaced while the page loaded.
+                guard TeamsChatServiceClient.skypeToken(from: updated) == TeamsChatServiceClient.skypeToken(from: original) else { throw CancellationError() }
+                for cookie in cookies where cookie.domain.contains("teams.") || cookie.domain.hasSuffix(".microsoft.com") {
+                    updated.cookies[cookie.name] = cookie.value
+                }
+                updated.cookies["_teams_skypetoken"] = skype
+                if let value = tokens.chatsvcURL { updated.cookies["_teams_chatsvc_url"] = value }
+                if let value = tokens.userMRI { updated.cookies["_teams_user_mri"] = value }
+                if let value = tokens.mtToken { updated.cookies["_teams_mt_token"] = value }
+                if let value = tokens.mtURL { updated.cookies["_teams_mt_url"] = value }
+                if let value = tokens.graphToken { updated.cookies["_teams_graph_token"] = value }
             }
-            updated.cookies["_teams_skypetoken"] = skype
-            if let value = tokens.chatsvcURL { updated.cookies["_teams_chatsvc_url"] = value }
-            if let value = tokens.userMRI { updated.cookies["_teams_user_mri"] = value }
-            if let value = tokens.mtToken { updated.cookies["_teams_mt_token"] = value }
-            if let value = tokens.mtURL { updated.cookies["_teams_mt_url"] = value }
-            if let value = tokens.graphToken { updated.cookies["_teams_graph_token"] = value }
-            try keychain.save(updated, for: account.id)
             logger.info("Teams silent session renewal succeeded")
             return updated
         }

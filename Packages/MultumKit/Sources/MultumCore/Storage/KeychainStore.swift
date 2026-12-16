@@ -8,7 +8,11 @@ public final class KeychainStore: @unchecked Sendable {
 
     private let service: String
     private let inMemoryOnly: Bool
-    private let lock = NSLock()
+    private final class SharedState: @unchecked Sendable {
+        let lock = NSRecursiveLock()
+        var vaults: [String: [UUID: AccountCredentials]] = [:]
+    }
+    private static let state = SharedState()
     private var memoryVault: [UUID: AccountCredentials] = [:]
 
     public init(service: String = "enotix.MultumChat.accounts", inMemoryOnly: Bool = false) {
@@ -17,10 +21,10 @@ public final class KeychainStore: @unchecked Sendable {
     }
 
     public func save(_ credentials: AccountCredentials, for accountID: UUID) throws {
-        lock.lock()
-        memoryVault[accountID] = credentials
-        lock.unlock()
+        Self.state.lock.lock()
+        defer { Self.state.lock.unlock() }
         if inMemoryOnly {
+            memoryVault[accountID] = credentials
             return
         }
 
@@ -36,25 +40,35 @@ public final class KeychainStore: @unchecked Sendable {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
 
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
             var newItem = query
             newItem[kSecValueData as String] = data
             newItem[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            SecItemAdd(newItem as CFDictionary, nil)
+            status = SecItemAdd(newItem as CFDictionary, nil)
         }
+        guard status == errSecSuccess else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Could not save account credentials in Keychain (\(status))."])
+        }
+        Self.state.vaults[service, default: [:]][accountID] = credentials
+    }
+
+    /// Atomic within this process: preserve concurrently updated cookies and device keys.
+    @discardableResult
+    public func update(for accountID: UUID, _ transform: (inout AccountCredentials) throws -> Void) throws -> AccountCredentials {
+        Self.state.lock.lock()
+        defer { Self.state.lock.unlock() }
+        var credentials = load(for: accountID)
+        try transform(&credentials)
+        try save(credentials, for: accountID)
+        return credentials
     }
 
     public func load(for accountID: UUID) -> AccountCredentials {
-        lock.lock()
-        if let cached = memoryVault[accountID] {
-            lock.unlock()
-            return cached
-        }
-        lock.unlock()
-        if inMemoryOnly {
-            return .empty
-        }
+        Self.state.lock.lock()
+        defer { Self.state.lock.unlock() }
+        if inMemoryOnly { return memoryVault[accountID] ?? .empty }
+        if let cached = Self.state.vaults[service]?[accountID] { return cached }
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -74,19 +88,19 @@ public final class KeychainStore: @unchecked Sendable {
         } else {
             resolved = .empty
         }
-        lock.lock()
-        memoryVault[accountID] = resolved
-        lock.unlock()
+        // Do not cache a transient Keychain failure as an empty account.
+        if status == errSecSuccess { Self.state.vaults[service, default: [:]][accountID] = resolved }
         return resolved
     }
 
     public func delete(for accountID: UUID) {
-        lock.lock()
-        memoryVault.removeValue(forKey: accountID)
-        lock.unlock()
+        Self.state.lock.lock()
+        defer { Self.state.lock.unlock() }
         if inMemoryOnly {
+            memoryVault.removeValue(forKey: accountID)
             return
         }
+        Self.state.vaults[service]?[accountID] = nil
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

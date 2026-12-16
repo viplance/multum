@@ -52,12 +52,13 @@ type mediaDescriptor struct {
 }
 
 type savedState struct {
-	Version   int                        `json:"version"`
-	AccountID string                     `json:"accountID"`
-	UserID    string                     `json:"userID"`
-	DeviceDB  []byte                     `json:"deviceDB"`
-	History   *securehistory.Device      `json:"history,omitempty"`
-	Media     map[string]mediaDescriptor `json:"media,omitempty"`
+	Cookies   map[cookies.MetaCookieName]string `json:"cookies,omitempty"`
+	Version   int                               `json:"version"`
+	AccountID string                            `json:"accountID"`
+	UserID    string                            `json:"userID"`
+	DeviceDB  []byte                            `json:"deviceDB"`
+	History   *securehistory.Device             `json:"history,omitempty"`
+	Media     map[string]mediaDescriptor        `json:"media,omitempty"`
 }
 
 type conversationDTO struct {
@@ -212,7 +213,7 @@ func (s *Session) persist() error {
 		return err
 	}
 	s.mu.RLock()
-	state, err := json.Marshal(savedState{Version: 1, AccountID: s.accountID, UserID: s.userID, DeviceDB: data, History: s.history, Media: s.media})
+	state, err := json.Marshal(savedState{Cookies: s.client.GetCookies().GetAll(), Version: 1, AccountID: s.accountID, UserID: s.userID, DeviceDB: data, History: s.history, Media: s.media})
 	s.mu.RUnlock()
 	if err != nil {
 		return err

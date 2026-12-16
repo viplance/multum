@@ -659,18 +659,16 @@ public enum GoogleChatDynamiteClient: Sendable {
         let (data, response) = try await URLSession.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         if status >= 400 {
-            let rawSnippet = (String(data: stripXSSI(data), encoding: .utf8) ?? "")
-                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let snippet = String(rawSnippet.prefix(300))
-            logger.error("\(endpoint, privacy: .public) failed with HTTP \(status, privacy: .public): \(snippet, privacy: .public)")
+            logger.error("\(endpoint, privacy: .public) failed with HTTP \(status, privacy: .public)")
             throw NSError(
                 domain: "GoogleChatDynamiteClient",
                 code: status,
                 userInfo: [
-                    NSLocalizedDescriptionKey: (status == 401 || status == 403)
-                        ? "Google Chat session expired. Re-sign via Settings -> globe icon."
-                        : "Google Chat sync error (HTTP \(status))."
+                    NSLocalizedDescriptionKey: status == 401
+                        ? "Google Chat rejected the session. Open Google sign-in in Settings to continue."
+                        : status == 403
+                            ? "Google Chat denied this request. Check account permissions or organization policy (HTTP 403)."
+                            : "Google Chat sync error (HTTP \(status))."
                 ]
             )
         }

@@ -96,6 +96,29 @@ struct WebBridgeHostView: UIViewRepresentable {
 /// main-queue timers and completion handlers.
 @MainActor
 public final class WebSessionBridge {
+    private final class GoogleCookieObserver: NSObject, WKHTTPCookieStoreObserver {
+        let accountID: UUID
+        init(accountID: UUID) { self.accountID = accountID }
+        nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+            Task { @MainActor [accountID] in
+                do {
+                    _ = try await GoogleChatWebSession.cookies(accountID: accountID, fallback: [:])
+                } catch is CancellationError {
+                    // Sign-in replaced the snapshot while the browser was updating.
+                } catch {
+                    webBridgeLogger.error("Could not persist Google Chat session cookies")
+                }
+            }
+        }
+    }
+    private var googleCookieObservers: [UUID: GoogleCookieObserver] = [:]
+
+    private func observeGoogleCookies(account: Account, webView: WKWebView) {
+        guard account.providerID == .googleChat, googleCookieObservers[account.id] == nil else { return }
+        let observer = GoogleCookieObserver(accountID: account.id)
+        googleCookieObservers[account.id] = observer
+        webView.configuration.websiteDataStore.httpCookieStore.add(observer)
+    }
     public let hostContainerView = NonInteractiveHostView(frame: CGRect(x: 0, y: 0, width: 1280, height: 860))
     private var webViews: [UUID: WKWebView] = [:]
     private var activeTimers: [UUID: Timer] = [:]
@@ -122,6 +145,9 @@ public final class WebSessionBridge {
         messageTimers.removeValue(forKey: accountID)?.invalidate()
         if let pendingMsg = messageTimerCompletions.removeValue(forKey: accountID) {
             pendingMsg(false)
+        }
+        if let observer = googleCookieObservers.removeValue(forKey: accountID) {
+            webViews[accountID]?.configuration.websiteDataStore.httpCookieStore.remove(observer)
         }
         webViews[accountID]?.stopLoading()
         webViews[accountID]?.removeFromSuperview()
@@ -243,6 +269,7 @@ public final class WebSessionBridge {
 
     private func ensureWebView(for account: Account, url: URL, cookies: [String: String] = [:]) -> WKWebView {
         if let existing = webViews[account.id] {
+            observeGoogleCookies(account: account, webView: existing)
             if existing.superview !== hostContainerView {
                 existing.removeFromSuperview()
                 hostContainerView.addSubview(existing)
@@ -275,14 +302,18 @@ public final class WebSessionBridge {
                 ])
             }
             Task { @MainActor [weak self, weak webView] in
-                for cookie in httpCookies {
-                    await cookieStore.setCookie(cookie)
+                // Seed legacy sessions only into an empty store. Existing browser
+                // cookies may have rotated since the original sign-in snapshot.
+                if await cookieStore.allCookies().isEmpty {
+                    for cookie in httpCookies { await cookieStore.setCookie(cookie) }
                 }
                 if let self, let webView {
+                    self.observeGoogleCookies(account: account, webView: webView)
                     self.load(url: url, in: webView)
                 }
             }
         } else {
+            observeGoogleCookies(account: account, webView: webView)
             load(url: url, in: webView)
         }
         return webView

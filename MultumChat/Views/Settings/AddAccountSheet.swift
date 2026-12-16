@@ -21,6 +21,8 @@ struct AddAccountSheet: View {
     @State private var identifier: String = ""
     @State private var notificationsEnabled: Bool = true
     @State private var fieldValues: [String: String] = [:]
+    @State private var initialSecrets: [String: String] = [:]
+    @State private var didCaptureWebSession = false
     @State private var capturedCookies: [String: String] = [:]
     @State private var capturedWebView: WKWebView?
     @State private var showWebLogin = false
@@ -180,6 +182,7 @@ struct AddAccountSheet: View {
                         accountIdentifier: effectiveIdentifier.isEmpty ? "New Account" : effectiveIdentifier
                     )
                     WebAuthSheet(account: previewAccount, descriptor: desc, loginURL: url) { cookies, detectedID, webView in
+                        didCaptureWebSession = true
                         capturedCookies = cookies
                         capturedWebView = webView
                         if identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -202,6 +205,8 @@ struct AddAccountSheet: View {
             identifier = ""
             fieldValues = [:]
             capturedCookies = [:]
+            initialSecrets = [:]
+            didCaptureWebSession = false
             capturedWebView = nil
             isNativeAuthenticated = false
         }
@@ -263,6 +268,7 @@ struct AddAccountSheet: View {
         }
         fieldValues = merged
         capturedCookies = creds.cookies
+        initialSecrets = creds.secrets
     }
 
     private var resolvedIdentifierForSave: String {
@@ -290,6 +296,12 @@ struct AddAccountSheet: View {
             } else {
                 val = fieldValues[field.key] ?? field.defaultValue ?? ""
             }
+            if editingAccount != nil, field.isSecret {
+                // Only submit edits, so an open Settings sheet cannot roll back
+                // tokens rotated by a background request after the sheet opened.
+                if val != (initialSecrets[field.key] ?? "") { secrets[field.key] = val }
+                continue
+            }
             guard !val.isEmpty else { continue }
             if field.isSecret {
                 secrets[field.key] = val
@@ -303,10 +315,14 @@ struct AddAccountSheet: View {
                 if let capturedWebView {
                     appState.webBridge.adopt(webView: capturedWebView, for: existing.id)
                 }
-                if !capturedCookies.isEmpty {
-                    var creds = appState.keychain.load(for: existing.id)
-                    creds.cookies.merge(capturedCookies) { _, new in new }
-                    try? appState.keychain.save(creds, for: existing.id)
+                if didCaptureWebSession, !capturedCookies.isEmpty {
+                    do {
+                        try appState.keychain.update(for: existing.id) { $0.cookies.merge(capturedCookies) { _, new in new } }
+                    } catch {
+                        appState.lastSyncBanner = "Could not save account session: \(error.localizedDescription)"
+                        isSaving = false
+                        return
+                    }
                 }
                 await appState.updateAccount(
                     id: existing.id,

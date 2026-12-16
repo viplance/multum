@@ -36,39 +36,58 @@ private final class FacebookDiagnosticJournal: NSObject, MessengerbridgeDiagnost
     }
 }
 
-private final class FacebookKeychainState: NSObject, MessengerbridgeStateStoreProtocol, @unchecked Sendable {
+final class FacebookKeychainState: NSObject, MessengerbridgeStateStoreProtocol, @unchecked Sendable {
     let accountID: UUID
     let userID: String
     private let lock = NSLock()
+    private var savedSignature: String
+    private let keychain: KeychainStore
+    var cookieSignature: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return savedSignature
+    }
 
-    init(accountID: UUID, userID: String) {
+    init(accountID: UUID, credentials: AccountCredentials, keychain: KeychainStore = .shared) {
         self.accountID = accountID
-        self.userID = userID
+        self.keychain = keychain
+        self.userID = credentials.cookies["c_user"] ?? ""
+        self.savedSignature = FacebookNativeSession.signature(credentials)
     }
 
     func save(_ stateJSON: String?) throws {
         guard let stateJSON else { throw ProviderError.protocolError("Empty Messenger device state.") }
         lock.lock()
         defer { lock.unlock() }
-        var credentials = KeychainStore.shared.load(for: accountID)
-        guard credentials.cookies["c_user"] == userID else {
-            throw ProviderError.authenticationFailed("Messenger account changed; reconnect before saving device keys.")
+        let object = try JSONSerialization.jsonObject(with: Data(stateJSON.utf8)) as? [String: Any]
+        guard object?["accountID"] as? String == accountID.uuidString,
+              object?["userID"] as? String == userID,
+              object?["version"] as? Int == 1 else {
+            throw ProviderError.authenticationFailed("Messenger device snapshot belongs to a different account or is invalid.")
         }
-        credentials.secrets["facebookNativeState"] = stateJSON
-        try KeychainStore.shared.save(credentials, for: accountID)
+        let cookies = object?["cookies"] as? [String: String] ?? [:]
+        let updated = try keychain.update(for: accountID) { credentials in
+            guard credentials.cookies["c_user"] == userID,
+                  FacebookNativeSession.signature(credentials) == savedSignature,
+                  cookies["c_user"] == nil || cookies["c_user"] == userID else {
+                throw ProviderError.authenticationFailed("Messenger session changed; refusing to overwrite cookies or device keys.")
+            }
+            credentials.cookies.merge(cookies) { _, new in new }
+            credentials.secrets["facebookNativeState"] = stateJSON
+        }
+        savedSignature = FacebookNativeSession.signature(updated)
     }
 }
 
 private final class FacebookNativeSession: @unchecked Sendable {
     let client: MessengerbridgeSession
     let stateStore: FacebookKeychainState
-    let cookieSignature: String
+    var cookieSignature: String { stateStore.cookieSignature }
     private let liveLock = NSLock()
     private var liveSink: FacebookLiveMessageSink?
 
     init(accountID: UUID, credentials: AccountCredentials) throws {
-        stateStore = FacebookKeychainState(accountID: accountID, userID: credentials.cookies["c_user"] ?? "")
-        cookieSignature = Self.signature(credentials)
+        stateStore = FacebookKeychainState(accountID: accountID, credentials: credentials)
         let cookies = credentials.cookies.filter { !$0.key.hasPrefix("_") }
         let json = String(decoding: try JSONEncoder().encode(cookies), as: UTF8.self)
         var error: NSError?
@@ -143,6 +162,8 @@ public actor FacebookNativeService {
     private var liveConfigurations: [UUID: LiveConfiguration] = [:]
 
     private func session(account: Account, credentials: AccountCredentials) async throws -> FacebookNativeSession {
+        let savedCredentials = KeychainStore.shared.load(for: account.id)
+        let credentials = savedCredentials == .empty ? credentials : savedCredentials
         if let pending = pendingSessions[account.id] {
             _ = try await pending.value
             return try await session(account: account, credentials: credentials)
@@ -155,10 +176,9 @@ public actor FacebookNativeService {
             defer { pendingSessions.removeValue(forKey: account.id) }
             if let previous { try await runFacebookNative { previous.stop() } }
             // A stopped session may have saved fresher ratchet/history keys.
-            var current = credentials
             let saved = KeychainStore.shared.load(for: account.id)
-            if saved.cookies["c_user"] == credentials.cookies["c_user"],
-               let state = saved.secrets["facebookNativeState"] { current.secrets["facebookNativeState"] = state }
+            guard saved.cookies["c_user"] == credentials.cookies["c_user"] else { throw CancellationError() }
+            let current = saved
             let created = try FacebookNativeSession(accountID: account.id, credentials: current)
             sessions[account.id] = created
             if let configuration = liveConfigurations[account.id] {

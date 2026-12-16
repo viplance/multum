@@ -19,7 +19,7 @@ public enum ProviderBootstrap {
         } else {
             registry.register(TeamsProvider())
         }
-        registry.register(ZoomProvider())
-        registry.register(GoogleChatProvider())
+        registry.register(ZoomProvider(keychain: keychain))
+        registry.register(GoogleChatProvider(keychain: keychain))
     }
 }

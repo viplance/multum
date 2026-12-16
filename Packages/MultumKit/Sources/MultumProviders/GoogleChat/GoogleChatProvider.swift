@@ -13,7 +13,10 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
         authStrategy: .webSession,
         authFields: [
             AuthFieldDescriptor(key: "email", label: "Google / Gmail Address", placeholder: "you@gmail.com", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
-            AuthFieldDescriptor(key: "accessToken", label: "Workspace OAuth Token (REST API)", placeholder: "ya29... (Workspace only, leave empty for Gmail)", isSecret: true, isRequired: false)
+            AuthFieldDescriptor(key: "accessToken", label: "Workspace OAuth Token (REST API)", placeholder: "ya29... (Workspace only, leave empty for Gmail)", isSecret: true, isRequired: false),
+            AuthFieldDescriptor(key: "refreshToken", label: "OAuth Refresh Token (optional)", placeholder: "For automatic API token renewal", isSecret: true, isRequired: false),
+            AuthFieldDescriptor(key: "clientID", label: "OAuth Client ID (optional)", placeholder: "Client that issued the refresh token", isSecret: true, isRequired: false),
+            AuthFieldDescriptor(key: "clientSecret", label: "OAuth Client Secret (if required)", placeholder: "OAuth client secret", isSecret: true, isRequired: false)
         ],
         capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
         unofficialProtocolNote: "Uses Google Chat Dynamite protocol directly from Google sign-in cookies (Personal Gmail & Workspace), or optional Workspace REST API accessToken.",
@@ -29,7 +32,11 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
         )
     )
 
-    public init() {}
+    private let oauth: OAuthSession
+
+    public init(keychain: KeychainStore? = nil) {
+        oauth = OAuthSession(configuration: .google, keychain: keychain)
+    }
 
     public func authenticate(account: Account, credentials: AccountCredentials) async throws -> AuthResult {
         AuthResult(
@@ -41,11 +48,11 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
     }
 
     public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
-        guard let token = Self.trimmedToken(from: credentials) else {
+        guard Self.trimmedToken(from: credentials) != nil else {
             return []
         }
         let spacesURL = URL(string: "https://chat.googleapis.com/v1/spaces?pageSize=50")!
-        let json = try await Self.requestJSON(url: spacesURL, method: "GET", token: token)
+        let json = try await requestJSON(url: spacesURL, method: "GET", account: account, credentials: credentials)
         guard let spaces = json["spaces"] as? [[String: Any]] else {
             return []
         }
@@ -65,7 +72,7 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
             var dmSenderTitle = ""
 
             if let latestURL = URL(string: "https://chat.googleapis.com/v1/\(name)/messages?pageSize=1&orderBy=createTime%20desc"),
-               let msgJSON = try? await Self.requestJSON(url: latestURL, method: "GET", token: token),
+               let msgJSON = try? await requestJSON(url: latestURL, method: "GET", account: account, credentials: credentials),
                let msgs = msgJSON["messages"] as? [[String: Any]],
                let firstMsg = msgs.first {
                 preview = Self.extractMessageText(firstMsg)
@@ -104,7 +111,7 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
     }
 
     public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
-        guard let token = Self.trimmedToken(from: credentials) else {
+        guard Self.trimmedToken(from: credentials) != nil else {
             return []
         }
         let space = Self.spacePath(from: conversation.remoteID)
@@ -113,7 +120,7 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
             return []
         }
 
-        let json = try await Self.requestJSON(url: url, method: "GET", token: token)
+        let json = try await requestJSON(url: url, method: "GET", account: account, credentials: credentials)
         guard let rawMessages = json["messages"] as? [[String: Any]] else {
             return []
         }
@@ -159,8 +166,9 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
     }
 
     public func refreshMessageReceipts(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws -> [Message] {
-        try await GoogleChatDynamiteClient.refreshReadReceipts(account: account, conversation: conversation,
-                                                              messages: messages, cookies: credentials.cookies)
+        let cookies = try await GoogleChatWebSession.cookies(accountID: account.id, fallback: credentials.cookies)
+        return try await GoogleChatDynamiteClient.refreshReadReceipts(account: account, conversation: conversation,
+                                                                     messages: messages, cookies: cookies)
     }
 
     public func sendMessage(
@@ -171,7 +179,7 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
         subject: String?,
         credentials: AccountCredentials
     ) async throws -> Message {
-        guard let token = Self.trimmedToken(from: credentials) else {
+        guard Self.trimmedToken(from: credentials) != nil else {
             // Handled by WebSessionBridge when no Workspace REST token is configured.
             return Message(
                 conversationID: conversation.id,
@@ -197,10 +205,10 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
             )
         }
 
-        let created = try await Self.requestJSON(
+        let created = try await requestJSON(
             url: url,
             method: "POST",
-            token: token,
+            account: account, credentials: credentials,
             body: ["text": body]
         )
 
@@ -253,21 +261,21 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
         return plain.date(from: raw)
     }
 
-    private static func requestJSON(
+    private func requestJSON(
         url: URL,
         method: String,
-        token: String,
+        account: Account,
+        credentials: AccountCredentials,
         body: [String: Any]? = nil
     ) async throws -> [String: Any] {
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
             req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await oauth.request(req, account: account, credentials: credentials)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
 

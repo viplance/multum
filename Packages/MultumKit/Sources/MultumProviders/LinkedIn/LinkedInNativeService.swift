@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import CryptoKit
 import UniformTypeIdentifiers
 import MultumCore
@@ -6,7 +7,7 @@ import MultumProtocols
 
 private final class LinkedInNativeSession: @unchecked Sendable {
     let client: LinkedinbridgeSession
-    let signature: String
+    var signature: String
 
     init(account: Account, credentials: AccountCredentials) throws {
         var cookies = credentials.cookies.filter { !$0.key.hasPrefix("_") || $0.key == "_linkedin_user_agent" }
@@ -88,6 +89,8 @@ public actor LinkedInNativeService {
 
     private func perform<T: Sendable>(account: Account, credentials: AccountCredentials,
                                      _ operation: @escaping @Sendable (LinkedInNativeSession) throws -> T) async throws -> T {
+        let savedCredentials = KeychainStore.shared.load(for: account.id)
+        let credentials = savedCredentials == .empty ? credentials : savedCredentials
         let session: LinkedInNativeSession
         if let cached = sessions[account.id], cached.signature == LinkedInNativeSession.signature(credentials) { session = cached }
         else {
@@ -96,11 +99,19 @@ public actor LinkedInNativeService {
             sessions[account.id] = session
         }
         let result = try await Task.detached(priority: .userInitiated) { try operation(session) }.value
-        if let cookies = try? await Task.detached(operation: { try session.cookies() }).value {
-            var saved = KeychainStore.shared.load(for: account.id)
-            if LinkedInNativeSession.signature(saved) == session.signature {
-                saved.cookies.merge(cookies) { _, new in new }
-                try? KeychainStore.shared.save(saved, for: account.id)
+        let expectedSignature = session.signature
+        if let cookies = try? await Task.detached(operation: { try session.cookies() }).value,
+           sessions[account.id] === session, session.signature == expectedSignature {
+            do {
+                let saved = try KeychainStore.shared.update(for: account.id) { current in
+                    guard LinkedInNativeSession.signature(current) == expectedSignature else { throw CancellationError() }
+                    current.cookies.merge(cookies) { _, new in new }
+                }
+                session.signature = LinkedInNativeSession.signature(saved)
+            } catch is CancellationError {
+                // A new sign-in replaced this session while the API request was running.
+            } catch {
+                Logger(subsystem: "enotix.MultumChat", category: "LinkedInSession").error("Could not persist updated LinkedIn cookies")
             }
         }
         return result

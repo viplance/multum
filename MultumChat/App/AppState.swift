@@ -1281,8 +1281,8 @@ public final class AppState {
         let creds = AccountCredentials(secrets: secrets, cookies: cookies)
         let keychainStore = self.keychain
         do {
-            await Task.detached(priority: .userInitiated) {
-                try? keychainStore.save(creds, for: account.id)
+            try await Task.detached(priority: .userInitiated) {
+                try keychainStore.save(creds, for: account.id)
             }.value
 
             try await store.upsertAccount(account)
@@ -2118,31 +2118,24 @@ public final class AppState {
         secrets: [String: String]
     ) async {
         guard let store, var acc = account(for: id) else { return }
-        var creds = keychain.load(for: id)
-        if let desc = registry.descriptor(for: acc.providerID) {
-            for field in desc.authFields where field.isSecret {
-                if let updated = secrets[field.key]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !updated.isEmpty {
-                    creds.secrets[field.key] = updated
-                } else {
-                    creds.secrets.removeValue(forKey: field.key)
-                }
-            }
-        }
-        for (key, value) in secrets where !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            creds.secrets[key] = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
         let keychainStore = self.keychain
-        await Task.detached(priority: .userInitiated) {
-            try? keychainStore.save(creds, for: id)
-        }.value
-
         acc.displayName = displayName
         acc.accountIdentifier = identifier
         acc.notificationsEnabled = notificationsEnabled
         acc.config = config
         do {
+            let creds = try await Task.detached(priority: .userInitiated) {
+                try keychainStore.update(for: id) { current in
+                    for (key, value) in secrets {
+                        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if key == "accessToken", value != current.secrets[key] {
+                            current.secrets.removeValue(forKey: "accessTokenExpiresAt")
+                        }
+                        if value.isEmpty { current.secrets.removeValue(forKey: key) }
+                        else { current.secrets[key] = value }
+                    }
+                }
+            }.value
             try await store.upsertAccount(acc)
             await reloadAll()
 

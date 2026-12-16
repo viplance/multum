@@ -136,3 +136,19 @@ func TestWebHistoryDeviceValidation(t *testing.T) {
 		t.Fatal("incomplete web keys accepted")
 	}
 }
+
+func TestSnapshotPersistsRotatedCookies(t *testing.T) {
+	store := &memoryState{}
+	s := newTestSession(t, "", store)
+	s.client.GetCookies().Set("xs", "rotated-xs")
+	if err := s.persist(); err != nil {
+		t.Fatal(err)
+	}
+	var state savedState
+	if err := json.Unmarshal([]byte(store.data), &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Cookies["xs"] != "rotated-xs" || state.Cookies["c_user"] != "123" || len(state.DeviceDB) == 0 {
+		t.Fatal("rotated cookies or device keys missing from snapshot")
+	}
+}
