@@ -8,36 +8,18 @@ struct RootSplitView: View {
     var body: some View {
         @Bindable var state = appState
 
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            ChatSidebarView()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
-        } detail: {
-            Group {
-                if let conversation = appState.selectedConversation {
-                    ChatDetailView(conversation: conversation)
-                        .id(conversation.id)
-                } else if !appState.hasCompletedInitialLoad {
-                    ProgressView("Loading chats...")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if appState.accounts.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Accounts Connected", systemImage: "person.crop.circle.badge.plus")
-                    } description: {
-                        Text("Add your Email, Telegram, WhatsApp, Teams, Zoom, LinkedIn, Facebook, or Google Chat accounts to get started.")
-                    } actions: {
-                        Button("Add First Account") {
-                            appState.isSettingsPresented = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                } else {
-                    ContentUnavailableView(
-                        "Select chat on left panel",
-                        systemImage: "bubble.left.and.bubble.right.fill"
-                    )
-                }
+        Group {
+            #if os(macOS)
+            // The window's minimum size belongs to the workspace, not the selected chat.
+            // GeometryReader consumes the available space without forwarding a child's
+            // changing ideal/minimum height to the scene's window constraints.
+            GeometryReader { _ in
+                navigationContent
             }
-            .navigationTitle("")
+            .frame(minWidth: 760, minHeight: 480)
+            #else
+            navigationContent
+            #endif
         }
         .sheet(isPresented: $state.isSettingsPresented) {
             SettingsView()
@@ -86,4 +68,39 @@ struct RootSplitView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
     }
+
+    private var navigationContent: some View {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            ChatSidebarView()
+                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
+        } detail: {
+            Group {
+                if let conversation = appState.selectedConversation {
+                    ChatDetailView(conversation: conversation)
+                        .id(conversation.id)
+                } else if !appState.hasCompletedInitialLoad {
+                    ProgressView("Loading chats...")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if appState.accounts.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Accounts Connected", systemImage: "person.crop.circle.badge.plus")
+                    } description: {
+                        Text("Add your Email, Telegram, WhatsApp, Teams, Zoom, LinkedIn, Facebook, or Google Chat accounts to get started.")
+                    } actions: {
+                        Button("Add First Account") {
+                            appState.isSettingsPresented = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "Select chat on left panel",
+                        systemImage: "bubble.left.and.bubble.right.fill"
+                    )
+                }
+            }
+            .navigationTitle("")
+        }
+    }
+
 }
