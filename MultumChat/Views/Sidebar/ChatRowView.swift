@@ -81,6 +81,15 @@ struct ChatRowView: View {
     }
 }
 
+// Platform images are immutable after loading and only rendered on the main actor.
+private struct LoadedAvatar: @unchecked Sendable {
+    #if os(macOS)
+    let image: NSImage
+    #else
+    let image: UIImage
+    #endif
+}
+
 private enum AvatarImageCache {
     #if os(macOS)
     nonisolated(unsafe) static let cache: NSCache<NSString, NSImage> = {
@@ -146,6 +155,8 @@ struct ConversationAvatarView: View {
     let brandColorHex: String
     let size: CGFloat
 
+    @State private var localAvatar: LoadedAvatar?
+
     var body: some View {
         Group {
             if let raw = avatarURL, !raw.isEmpty {
@@ -160,7 +171,7 @@ struct ConversationAvatarView: View {
                             fallbackAvatar
                         }
                     }
-                } else if let platformImage = AvatarImageCache.loadLocalOrData(raw) {
+                } else if let platformImage = localAvatar?.image {
                     #if os(macOS)
                     Image(nsImage: platformImage)
                         .resizable()
@@ -179,6 +190,16 @@ struct ConversationAvatarView: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        .task(id: avatarURL) {
+            localAvatar = nil
+            guard let raw = avatarURL, !raw.isEmpty,
+                  !raw.hasPrefix("http://"), !raw.hasPrefix("https://") else { return }
+            let loaded = await Task.detached(priority: .utility) {
+                AvatarImageCache.loadLocalOrData(raw).map { LoadedAvatar(image: $0) }
+            }.value
+            guard !Task.isCancelled else { return }
+            localAvatar = loaded
+        }
     }
 
     private var fallbackAvatar: some View {

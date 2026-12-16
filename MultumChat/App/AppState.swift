@@ -107,7 +107,9 @@ public struct SyncingAccountNotice: Identifiable, Equatable, Sendable {
 @Observable
 public final class AppState {
     public private(set) var accounts: [Account] = []
-    public private(set) var conversations: [Conversation] = []
+    public private(set) var conversations: [Conversation] = [] {
+        didSet { rebuildSidebarConversations() }
+    }
     private var conversationSelectionGeneration = UUID()
     public var selectedConversationID: UUID?
     private var storedMessages: [Message] = []
@@ -125,15 +127,22 @@ public final class AppState {
         }
         set { storedMessages = newValue }
     }
-    public private(set) var ftsMatchIDs: Set<UUID>?
+    public private(set) var ftsMatchIDs: Set<UUID>? {
+        didSet { rebuildSidebarConversations() }
+    }
 
     public var searchText: String = "" {
         didSet {
+            rebuildSidebarConversations()
             Task { await performSearch() }
         }
     }
-    public var selectedProviderFilter: ProviderID? = nil
-    public var showOnlyUnread: Bool = false
+    public var selectedProviderFilter: ProviderID? = nil {
+        didSet { rebuildSidebarConversations() }
+    }
+    public var showOnlyUnread: Bool = false {
+        didSet { rebuildSidebarConversations() }
+    }
 
     public var replyTarget: Message?
     public var pendingStagedDraft: StagedForwardDraft? = nil
@@ -298,31 +307,32 @@ public final class AppState {
             }
     }
 
-    public var filteredConversations: [Conversation] {
-        conversations.filter { conv in
-            if let filter = selectedProviderFilter, conv.providerID != filter {
-                return false
+    public private(set) var filteredConversations: [Conversation] = []
+    public private(set) var activeConversations: [Conversation] = []
+    public private(set) var archivedConversations: [Conversation] = []
+
+    // Build once when the data or filters change, never for each List row update.
+    private func rebuildSidebarConversations() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var filtered: [Conversation] = []
+        var active: [Conversation] = []
+        var archived: [Conversation] = []
+        for conversation in conversations {
+            if let filter = selectedProviderFilter, conversation.providerID != filter { continue }
+            if showOnlyUnread && conversation.unreadCount == 0 { continue }
+            if !query.isEmpty,
+               !conversation.title.localizedCaseInsensitiveContains(query),
+               !conversation.lastMessagePreview.localizedCaseInsensitiveContains(query),
+               !(ftsMatchIDs?.contains(conversation.id) ?? false) { continue }
+            filtered.append(conversation)
+            if conversation.parentRemoteID == nil {
+                if conversation.isArchived { archived.append(conversation) }
+                else { active.append(conversation) }
             }
-            if showOnlyUnread && conv.unreadCount == 0 {
-                return false
-            }
-            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !q.isEmpty {
-                let inTitle = conv.title.localizedCaseInsensitiveContains(q)
-                let inPreview = conv.lastMessagePreview.localizedCaseInsensitiveContains(q)
-                let inFTS = ftsMatchIDs?.contains(conv.id) ?? false
-                return inTitle || inPreview || inFTS
-            }
-            return true
         }
-    }
-
-    public var activeConversations: [Conversation] {
-        filteredConversations.filter { $0.parentRemoteID == nil && !$0.isArchived }
-    }
-
-    public var archivedConversations: [Conversation] {
-        filteredConversations.filter { $0.parentRemoteID == nil && $0.isArchived }
+        filteredConversations = filtered
+        activeConversations = active
+        archivedConversations = archived
     }
 
     public func subchats(for parent: Conversation) -> [Conversation] {
@@ -382,6 +392,7 @@ public final class AppState {
     }
 
     public func selectConversation(_ id: UUID?) async {
+        guard selectedConversationID != id else { return }
         let generation = UUID()
         conversationSelectionGeneration = generation
         selectedConversationID = id

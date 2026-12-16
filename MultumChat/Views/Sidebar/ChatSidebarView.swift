@@ -156,7 +156,6 @@ struct ChatSidebarView: View {
                         .font(.subheadline.weight(.medium))
                     }
                     .buttonStyle(.borderless)
-                    .hoverTooltip("Back")
 
                     Spacer()
 
@@ -183,7 +182,6 @@ struct ChatSidebarView: View {
                         .font(.subheadline.weight(.medium))
                     }
                     .buttonStyle(.borderless)
-                    .hoverTooltip("Back to all active chats")
 
                     Spacer()
 
@@ -385,7 +383,8 @@ struct ChatSidebarView: View {
                 : nil
         )
 
-        Group {
+        // Give List a constant row count without inspecting every row body.
+        HStack(spacing: 0) {
             if conv.hasSubchats {
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
@@ -402,6 +401,7 @@ struct ChatSidebarView: View {
                     .tag(conv.id)
             }
         }
+        .tag(conv.id)
         .contextMenu {
             Button {
                 Task { await appState.setConversationPinned(conv, pinned: !conv.isPinned) }
