@@ -1,0 +1,85 @@
+import Foundation
+import Testing
+@testable import MultumCore
+@testable import MultumProviders
+
+@Suite("Teams Session Renewal")
+struct TeamsSessionRenewalTests {
+    private func jwt(expiry: Double) -> String {
+        let data = try! JSONSerialization.data(withJSONObject: ["exp": expiry])
+        return "header." + data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") + ".signature"
+    }
+
+    @Test("Renewal starts five minutes before expiry and handles invalid JWTs")
+    func expiration() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(!TeamsSessionRenewal.needsRenewal(jwt(expiry: 1_000_301), now: now))
+        #expect(TeamsSessionRenewal.needsRenewal(jwt(expiry: 1_000_300), now: now))
+        #expect(TeamsSessionRenewal.needsRenewal(jwt(expiry: 999_999), now: now))
+        #expect(TeamsSessionRenewal.needsRenewal("malformed", now: now))
+        #expect(TeamsSessionRenewal.needsRenewal(nil, now: now))
+    }
+
+    private let account = Account(providerID: .teams, displayName: "Test", accountIdentifier: "test")
+
+    @Test("A rejected read retries once with renewed credentials")
+    func retry401() async throws {
+        let provider = TeamsProvider { _, credentials, force in
+            var result = credentials
+            result.cookies["test"] = force ? "renewed" : "initial"
+            return result
+        }
+        let result: String = try await provider.readWithRenewal(account: account, credentials: .empty) { credentials in
+            guard credentials.cookies["test"] == "renewed" else {
+                throw ProviderError.authenticationFailed("Teams HTTP 401")
+            }
+            return "success"
+        }
+        #expect(result == "success")
+    }
+
+    @Test("Repeated 401 stops after the single renewal attempt")
+    func boundsRetry() async {
+        actor Counter {
+            var count = 0
+            func increment() { count += 1 }
+        }
+        let calls = Counter()
+        let provider = TeamsProvider { _, credentials, _ in
+            await calls.increment()
+            return credentials
+        }
+        do {
+            let _: String = try await provider.readWithRenewal(account: account, credentials: .empty) { _ in
+                throw ProviderError.authenticationFailed("Teams HTTP 401")
+            }
+            Issue.record("Expected authentication failure")
+        } catch {}
+        #expect(await calls.count == 2) // preflight + one forced renewal
+    }
+
+    @Test("403 permission errors do not force session renewal")
+    func doesNotRetry403() async {
+        let provider = TeamsProvider { _, credentials, force in
+            #expect(!force)
+            return credentials
+        }
+        do {
+            let _: String = try await provider.readWithRenewal(account: account, credentials: .empty) { _ in
+                throw ProviderError.authenticationFailed("Teams HTTP 403")
+            }
+            Issue.record("Expected permission failure")
+        } catch {}
+    }
+
+    @Test("Concurrent callers reuse the latest saved token without opening a browser")
+    @MainActor func usesSavedToken() async throws {
+        let keychain = KeychainStore(inMemoryOnly: true)
+        let fresh = AccountCredentials(cookies: ["_teams_skypetoken": jwt(expiry: Date().timeIntervalSince1970 + 3600)])
+        try keychain.save(fresh, for: account.id)
+        let old = AccountCredentials(cookies: ["_teams_skypetoken": jwt(expiry: 1)])
+        let updated = try await TeamsSessionRenewal.shared.credentials(account: account, supplied: old, force: true, keychain: keychain)
+        #expect(updated == fresh)
+    }
+}

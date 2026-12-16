@@ -1196,8 +1196,11 @@ public enum TeamsChatServiceClient: Sendable {
         let (data, response) = try await URLSession.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         if status == 401 || status == 403 {
-            logger.error("Teams chatsvc auth error HTTP \(status, privacy: .public) for \(url.path, privacy: .public)")
-            throw ProviderError.authenticationFailed("Microsoft Teams session expired (HTTP \(status)). Please re-link in Settings.")
+            logger.error("Teams chatsvc auth error HTTP \(status, privacy: .public)")
+            if status == 403 {
+                throw ProviderError.authenticationFailed("Microsoft Teams denied this request (HTTP 403). Check account permissions or organization policy.")
+            }
+            throw ProviderError.authenticationFailed("Microsoft Teams rejected the session token (HTTP 401). Open Teams sign-in in Settings if automatic renewal cannot restore access.")
         }
         if status >= 400 {
             throw ProviderError.networkFailure("Teams chatsvc HTTP \(status)")

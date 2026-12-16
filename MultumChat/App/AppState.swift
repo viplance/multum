@@ -210,6 +210,7 @@ public final class AppState {
     public func bootstrap() async {
         guard !didBootstrap else { return }
         didBootstrap = true
+        ProviderBootstrap.registerAll(into: registry, keychain: keychain)
 
         do {
             let dbPath = Self.databasePath(fileName: storageProfile.databaseFileName)

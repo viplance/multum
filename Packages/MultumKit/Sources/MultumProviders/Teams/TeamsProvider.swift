@@ -29,7 +29,27 @@ public struct TeamsProvider: MessengerProvider {
         )
     )
 
-    public init() {}
+    public typealias CredentialResolver = @Sendable (Account, AccountCredentials, Bool) async throws -> AccountCredentials
+    private let credentialResolver: CredentialResolver?
+
+    public init(credentialResolver: CredentialResolver? = nil) {
+        self.credentialResolver = credentialResolver
+    }
+
+    private func resolved(_ account: Account, _ credentials: AccountCredentials) async throws -> AccountCredentials {
+        try await credentialResolver?(account, credentials, false) ?? credentials
+    }
+
+    func readWithRenewal<T: Sendable>(account: Account, credentials: AccountCredentials,
+        operation: @Sendable (AccountCredentials) async throws -> T) async throws -> T {
+        let current = try await resolved(account, credentials)
+        do { return try await operation(current) }
+        catch ProviderError.authenticationFailed(let reason) where reason.contains("HTTP 401") {
+            guard let credentialResolver else { throw ProviderError.authenticationFailed(reason) }
+            let renewed = try await credentialResolver(account, current, true)
+            return try await operation(renewed)
+        }
+    }
 
     public func authenticate(account: Account, credentials: AccountCredentials) async throws -> AuthResult {
         if let token = credentials.secrets["accessToken"], !token.isEmpty {
@@ -51,7 +71,9 @@ public struct TeamsProvider: MessengerProvider {
 
     public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
         if TeamsChatServiceClient.hasNativeToken(credentials) {
-            return try await TeamsChatServiceClient.syncConversations(account: account, credentials: credentials)
+            return try await readWithRenewal(account: account, credentials: credentials) { current in
+                try await TeamsChatServiceClient.syncConversations(account: account, credentials: current)
+            }
         }
         guard let token = credentials.secrets["accessToken"], !token.isEmpty else { return [] }
         var req = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/me/chats?$top=25&$expand=members")!)
@@ -90,11 +112,9 @@ public struct TeamsProvider: MessengerProvider {
 
     public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
         if TeamsChatServiceClient.hasNativeToken(credentials) {
-            return try await TeamsChatServiceClient.syncMessages(
-                account: account,
-                conversation: conversation,
-                credentials: credentials
-            )
+            return try await readWithRenewal(account: account, credentials: credentials) { current in
+                try await TeamsChatServiceClient.syncMessages(account: account, conversation: conversation, credentials: current)
+            }
         }
         return []
     }
@@ -107,6 +127,7 @@ public struct TeamsProvider: MessengerProvider {
         subject: String?,
         credentials: AccountCredentials
     ) async throws -> Message {
+        let credentials = try await resolved(account, credentials)
         if TeamsChatServiceClient.hasNativeToken(credentials), !account.isDemo {
             return try await TeamsChatServiceClient.sendMessage(
                 account: account,
@@ -167,6 +188,7 @@ public struct TeamsProvider: MessengerProvider {
         emoji: String,
         credentials: AccountCredentials
     ) async throws {
+        let credentials = try await resolved(account, credentials)
         guard !account.isDemo else { return }
         guard TeamsChatServiceClient.hasNativeToken(credentials) else {
             throw ProviderError.missingCredentials("Microsoft Teams session token is missing. Reconnect the account in Settings.")
@@ -185,6 +207,7 @@ public struct TeamsProvider: MessengerProvider {
         messages: [Message],
         credentials: AccountCredentials
     ) async throws {
+        let credentials = try await resolved(account, credentials)
         guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
         for message in messages {
             try await TeamsChatServiceClient.deleteMessage(
@@ -201,6 +224,7 @@ public struct TeamsProvider: MessengerProvider {
         messages: [Message],
         credentials: AccountCredentials
     ) async throws {
+        let credentials = try await resolved(account, credentials)
         guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
         try await TeamsChatServiceClient.markConversationRead(
             account: account,
@@ -217,6 +241,7 @@ public struct TeamsProvider: MessengerProvider {
         pinned: Bool,
         credentials: AccountCredentials
     ) async throws {
+        let credentials = try await resolved(account, credentials)
         guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
         try await TeamsChatServiceClient.pinMessage(
             message,
