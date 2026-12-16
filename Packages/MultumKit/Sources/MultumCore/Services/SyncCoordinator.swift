@@ -103,6 +103,12 @@ public actor SyncCoordinator {
                     try await store.upsertConversation(conv)
                     convCount += 1
                 }
+                // Live receivers commit messages and dispatch notifications at arrival.
+                // Their in-memory snapshots must not be treated as complete history.
+                if provider is any LiveMessageReceiving {
+                    syncedCount += 1
+                    continue accountLoop
+                }
                 let persistedRows = try await store.fetchConversations(accountID: account.id)
                 let persistedByRemoteID = Dictionary(
                     persistedRows.map { ($0.remoteID, $0) },

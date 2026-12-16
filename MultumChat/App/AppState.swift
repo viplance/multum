@@ -182,6 +182,8 @@ public final class AppState {
     private var store: SQLiteStore?
     private var syncCoordinator: SyncCoordinator?
     private var didBootstrap = false
+    @ObservationIgnored private var liveReceiverTasks: [UUID: Task<Void, Never>] = [:]
+    private var failedMessageLoadConversationID: UUID?
     private var lastOlderLoadByConversation: [UUID: Date] = [:]
     private var activeOlderLoadToken: UUID?
     private var pendingNativePersistence: Task<Void, Never>?
@@ -242,6 +244,7 @@ public final class AppState {
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
                 syncWebAccounts()
+                for account in accounts where !account.isDemo { startLiveReceiverIfNeeded(account: account) }
                 startActiveTeamsChatPolling()
             }
 
@@ -505,7 +508,8 @@ public final class AppState {
                             let fetched = try await provider.syncMessages(account: acc, conversation: conv, credentials: creds)
                             if !fetched.isEmpty {
                                 try await store.upsertMessages(fetched)
-                                if let minTs = fetched.map(\.timestamp).min(),
+                                if !(provider is any LiveMessageReceiving),
+                                   let minTs = fetched.map(\.timestamp).min(),
                                    let maxTs = fetched.map(\.timestamp).max() {
                                     _ = try? await store.reconcileMessagesInRange(
                                         conversationID: conv.id,
@@ -527,6 +531,7 @@ public final class AppState {
                         } catch {
                             guard self.selectedConversationID == id,
                                   self.conversationSelectionGeneration == generation else { return }
+                            self.failedMessageLoadConversationID = id
                             self.lastSyncBanner = "\(desc.displayName) messages error: \(error.localizedDescription)"
                         }
                     }
@@ -1307,6 +1312,7 @@ public final class AppState {
     public func deleteAccount(id: UUID) async {
         guard let store else { return }
         endAccountSync(accountID: id)
+        liveReceiverTasks.removeValue(forKey: id)?.cancel()
         clearBufferedNativeEvents(for: id)
         nativeProtocols.logout(accountID: id)
         webBridge.evict(accountID: id)
@@ -1976,6 +1982,46 @@ public final class AppState {
         }
     }
 
+    private func startLiveReceiverIfNeeded(account: Account) {
+        guard !account.isDemo, liveReceiverTasks[account.id] == nil, let store,
+              let provider = registry.provider(for: account.providerID) as? any LiveMessageReceiving else { return }
+        let credentials = keychain.load(for: account.id)
+        let notifyAfter = Date()
+        liveReceiverTasks[account.id] = Task { @MainActor [weak self] in
+            do {
+                try await provider.startReceivingMessages(account: account, credentials: credentials, store: store) { [weak self] conversationID, fresh in
+                    Task { @MainActor [weak self] in
+                        await self?.didSaveLiveMessages(accountID: account.id, conversationID: conversationID, fresh: fresh, notifyAfter: notifyAfter)
+                    }
+                }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.liveReceiverTasks.removeValue(forKey: account.id)
+                self.lastSyncBanner = "\(provider.descriptor.displayName) connection: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func didSaveLiveMessages(accountID: UUID, conversationID: UUID, fresh: [Message], notifyAfter: Date) async {
+        guard let store, let account = account(for: accountID) else { return }
+        if failedMessageLoadConversationID == conversationID {
+            failedMessageLoadConversationID = nil
+            lastSyncBanner = nil
+        }
+        if selectedConversationID == conversationID {
+            isLoadingMessages = false
+            if isSelectedChatNearBottom { try? await store.markConversationRead(conversationID: conversationID) }
+        } else if let conversation = try? await store.fetchConversations(accountID: accountID).first(where: { $0.id == conversationID }) {
+            // Initial inbox snapshots may contain old messages. Save them, but do
+            // not produce a burst of historical notifications when reconnecting.
+            for message in fresh where message.timestamp >= notifyAfter {
+                await notificationCoordinator.notifyIfAllowed(account: account, conversation: conversation, message: message,
+                    providerName: registry.descriptor(for: account.providerID)?.displayName ?? account.providerID.rawValue)
+            }
+        }
+        scheduleDebouncedReload()
+    }
+
     private func shouldUseWebBridge(for account: Account, descriptor: ProviderDescriptor) -> Bool {
         if registry.provider(for: account.providerID) is any LocalClientProvider { return false }
         guard descriptor.webLoginURL != nil else { return false }
@@ -1995,6 +2041,7 @@ public final class AppState {
         credentials: AccountCredentials
     ) {
         guard let store else { return }
+        startLiveReceiverIfNeeded(account: account)
         beginAccountSync(accountID: account.id, providerID: account.providerID, label: descriptor.displayName)
         Task {
             defer { self.endAccountSync(accountID: account.id) }

@@ -458,10 +458,11 @@ public actor SQLiteStore {
         }
     }
 
-    public func fetchConversations(accountID: UUID? = nil, providerID: ProviderID? = nil) throws -> [Conversation] {
+    public func fetchConversations(accountID: UUID? = nil, providerID: ProviderID? = nil, remoteID: String? = nil) throws -> [Conversation] {
         var clauses: [String] = []
         if accountID != nil { clauses.append("account_id = ?") }
         if providerID != nil { clauses.append("provider_id = ?") }
+        if remoteID != nil { clauses.append("remote_id = ?") }
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let sql = """
         SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats
@@ -478,7 +479,9 @@ public actor SQLiteStore {
         }
         if let providerID {
             sqlite3_bind_text(stmt, bindIdx, providerID.rawValue, -1, SQLITE_TRANSIENT)
+            bindIdx += 1
         }
+        if let remoteID { sqlite3_bind_text(stmt, bindIdx, remoteID, -1, SQLITE_TRANSIENT) }
 
         var results: [Conversation] = []
         let decoder = JSONDecoder()
@@ -585,6 +588,34 @@ public actor SQLiteStore {
     }
 
     // MARK: - Messages & FTS5
+
+    /// Atomically import a live batch and identify genuinely new messages for notifications.
+    public func upsertIncomingMessages(_ incoming: [Message]) throws -> [Message] {
+        try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            let exists = try prepare("SELECT 1 FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;")
+            defer { sqlite3_finalize(exists) }
+            var fresh: [Message] = []
+            var seen = Set<String>()
+            for message in incoming {
+                sqlite3_reset(exists)
+                sqlite3_clear_bindings(exists)
+                sqlite3_bind_text(exists, 1, message.accountID.uuidString, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(exists, 2, message.remoteID, -1, SQLITE_TRANSIENT)
+                let result = sqlite3_step(exists)
+                guard result == SQLITE_ROW || result == SQLITE_DONE else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+                if result == SQLITE_DONE, seen.insert(message.accountID.uuidString + "|" + message.remoteID).inserted {
+                    fresh.append(message)
+                }
+            }
+            try upsertMessages(incoming, manageTransaction: false)
+            try Self.executeRaw(db: db, sql: "COMMIT;")
+            return fresh
+        } catch {
+            try? Self.executeRaw(db: db, sql: "ROLLBACK;")
+            throw error
+        }
+    }
 
     public func upsertMessages(_ messages: [Message]) throws {
         try upsertMessages(messages, manageTransaction: true)

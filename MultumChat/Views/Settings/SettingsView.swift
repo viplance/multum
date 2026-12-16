@@ -231,6 +231,7 @@ struct SettingsView: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Label("Refresh", systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
                 }
             }
             .buttonStyle(.borderless)

@@ -33,7 +33,6 @@ import (
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	"go.mau.fi/whatsmeow/proto/waMediaTransport"
-	"go.mau.fi/whatsmeow/proto/waMsgApplication"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	waTypes "go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -94,6 +93,14 @@ type messageDTO struct {
 
 // Session is isolated by both the Multum account UUID and Meta's c_user ID.
 type Session struct {
+	deferredEncrypted map[deliveryKey]bool
+	sinkMu            sync.RWMutex
+	deliveryMu        sync.Mutex
+	sink              MessageSink
+	pendingDelivery   map[deliveryKey]uint64
+	deliveryVersion   uint64
+	diagnosticMu      sync.RWMutex
+	diagnosticLogger  DiagnosticLogger
 	opMu              sync.Mutex
 	mu                sync.RWMutex
 	stateMu           sync.Mutex
@@ -214,12 +221,14 @@ func (s *Session) persist() error {
 }
 
 func (s *Session) start() error {
+	defer s.deliverPending()
 	if s.stopped {
 		return errors.New("Messenger session is closed")
 	}
 	if s.started {
-		return nil
+		return s.ensureE2EE()
 	}
+	s.diagnostic("inbox_connect_started", 0, "", nil)
 	ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
 	defer cancel()
 	_, tbl, err := s.client.LoadMessagesPage(ctx)
@@ -237,7 +246,8 @@ func (s *Session) start() error {
 		return errors.New("Messenger native connection timed out")
 	}
 	s.started = true
-	return nil
+	s.diagnostic("inbox_connected", 0, "", map[string]any{"encrypted_transport_initialized": s.e2ee != nil})
+	return s.ensureE2EE()
 }
 
 func (s *Session) handleEvent(_ context.Context, evt any) {
@@ -254,7 +264,7 @@ func (s *Session) ingest(tbl *table.LSTable) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() { s.mu.Unlock(); s.deliverPending() }()
 	for _, c := range tbl.LSDeleteThenInsertContact {
 		s.contacts[c.Id] = c.Name
 	}
@@ -262,9 +272,11 @@ func (s *Session) ingest(tbl *table.LSTable) {
 		s.contacts[c.ContactId] = c.Name
 	}
 	for _, t := range tbl.LSDeleteThenInsertThread {
+		s.diagnostic("chat_metadata_updated", t.ThreadKey, "", map[string]any{"encrypted": t.ThreadType.IsWhatsApp(), "unread": t.LastActivityTimestampMs > t.LastReadWatermarkTimestampMs})
 		s.threads[t.ThreadKey] = t
 	}
 	for _, t := range tbl.LSUpdateOrInsertThread {
+		s.diagnostic("chat_metadata_updated", t.ThreadKey, "", map[string]any{"encrypted": t.ThreadType.IsWhatsApp(), "unread": t.LastActivityTimestampMs > t.LastReadWatermarkTimestampMs})
 		s.threads[t.ThreadKey] = &table.LSDeleteThenInsertThread{ThreadKey: t.ThreadKey, ThreadName: t.ThreadName, ThreadType: t.ThreadType, ThreadPictureUrl: t.ThreadPictureUrl, Snippet: t.Snippet, LastActivityTimestampMs: t.LastActivityTimestampMs, LastReadWatermarkTimestampMs: t.LastReadWatermarkTimestampMs}
 	}
 	for _, t := range tbl.LSVerifyThreadExists {
@@ -273,13 +285,15 @@ func (s *Session) ingest(tbl *table.LSTable) {
 		}
 	}
 	for _, t := range tbl.LSVerifyHybridThreadExists {
-		s.hybrid[t.ThreadKey] = t.ThreadJID
+		s.diagnostic("thread_mapping_received", t.ThreadKey, "", map[string]any{"messages_under_transport_id": len(s.messages[t.ThreadJID])})
+		s.bindHybridLocked(t.ThreadKey, t.ThreadJID)
 		if s.threads[t.ThreadKey] == nil {
 			s.threads[t.ThreadKey] = &table.LSDeleteThenInsertThread{ThreadKey: t.ThreadKey, ThreadType: t.ThreadType, ThreadName: s.contacts[t.ThreadJID], LastActivityTimestampMs: t.LastActivityTimestampMS, LastReadWatermarkTimestampMs: t.LastReadWatermarkTimestampMS}
 		}
 	}
 	for _, t := range tbl.LSUpdateThreadAuthorityAndMappingWithOTIDFromJID {
-		s.hybrid[t.ThreadKey] = t.ThreadJID
+		s.diagnostic("thread_mapping_updated", t.ThreadKey, "", map[string]any{"messages_under_transport_id": len(s.messages[t.ThreadJID])})
+		s.bindHybridLocked(t.ThreadKey, t.ThreadJID)
 	}
 
 	for _, m := range tbl.LSInsertMessage {
@@ -313,11 +327,7 @@ func parseThread(raw string) (int64, error) {
 	return id, nil
 }
 func (s *Session) put(m messageDTO) {
-	id, _ := parseThread(m.ConversationRemoteID)
-	if s.messages[id] == nil {
-		s.messages[id] = map[string]messageDTO{}
-	}
-	s.messages[id][m.RemoteID] = m
+	s.mergeMessageLocked(m)
 }
 
 func (s *Session) SyncConversationsJSON() (string, error) {
@@ -341,7 +351,7 @@ func (s *Session) SyncConversationsJSON() (string, error) {
 			}
 		}
 		if title == "" {
-			title = "Messenger"
+			title = threadID(t.ThreadKey)
 		}
 		unread := 0
 		if t.LastActivityTimestampMs > t.LastReadWatermarkTimestampMs {
@@ -356,8 +366,10 @@ func (s *Session) SyncConversationsJSON() (string, error) {
 
 func (s *Session) ensureE2EE() error {
 	if s.e2ee != nil {
+		s.diagnostic("encrypted_transport_reused", 0, "", map[string]any{"connected": s.e2ee.IsConnected()})
 		return nil
 	}
+	s.diagnostic("encrypted_transport_starting", 0, "", nil)
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
 	device, err := s.container.GetFirstDevice(ctx)
@@ -369,6 +381,7 @@ func (s *Session) ensureE2EE() error {
 	}
 	s.client.SetDevice(device)
 	if device.ID == nil {
+		s.diagnostic("encrypted_device_registration_started", 0, "", nil)
 		uid, _ := strconv.ParseInt(s.userID, 10, 64)
 		if err = s.client.RegisterE2EE(ctx, uid); err != nil {
 			return fmt.Errorf("register Messenger encrypted device: %w", err)
@@ -385,21 +398,29 @@ func (s *Session) ensureE2EE() error {
 		return err
 	}
 	e2ee.AddEventHandler(func(evt any) {
+		switch evt.(type) {
+		case *events.Connected:
+			s.diagnostic("encrypted_transport_connected", 0, "", nil)
+		case *events.Disconnected:
+			s.diagnostic("encrypted_transport_disconnected", 0, "", nil)
+		case *events.LoggedOut:
+			s.diagnostic("encrypted_transport_logged_out", 0, "", nil)
+		case *events.UndecryptableMessage:
+			s.diagnostic("message_decryption_failed", 0, "", nil)
+		}
 		if m, ok := evt.(*events.FBMessage); ok {
 			s.ingestFB(m)
-			go func() {
-				s.opMu.Lock()
-				defer s.opMu.Unlock()
-				if !s.stopped {
-					_ = s.persist()
-				}
-			}()
+			if err := s.persist(); err != nil {
+				s.diagnostic("device_state_save_failed", 0, "", nil)
+			}
 		}
 	})
 	if err = e2ee.Connect(); err != nil {
+		s.diagnostic("encrypted_transport_connect_failed", 0, "", nil)
 		return fmt.Errorf("connect Messenger encrypted transport: %w", err)
 	}
 	s.e2ee = e2ee
+	s.diagnostic("encrypted_transport_connect_requested", 0, "", nil)
 	return s.persist()
 }
 
@@ -484,16 +505,24 @@ func (s *Session) ImportWebHistoryDevice(userID, deviceJSON, verificationThread 
 	if len(messages) == 0 {
 		return 0, errors.New("Messenger web keys could not decrypt native history")
 	}
+	s.mu.Lock()
 	s.history = &device
+	s.mu.Unlock()
 	if err := s.persist(); err != nil {
 		return 0, err
 	}
 	return len(messages), nil
 }
 
-func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
+func (s *Session) SyncMessagesJSON(remoteID string) (resultJSON string, syncErr error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer func() {
+		if syncErr != nil {
+			thread, _ := parseThread(remoteID)
+			s.diagnostic("message_sync_failed", thread, "", nil)
+		}
+	}()
 	if err := s.start(); err != nil {
 		return "", err
 	}
@@ -507,52 +536,14 @@ func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
 	if thread == nil {
 		return "", errors.New("Messenger thread is absent from the native inbox; sync the account first")
 	}
+	s.diagnostic("message_sync_started", id, "", map[string]any{"encrypted": thread.ThreadType.IsWhatsApp(), "history_keys_present": s.history != nil && s.history.ID != ""})
 	ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
 	defer cancel()
 	if thread.ThreadType.IsWhatsApp() {
 		if err = s.ensureE2EE(); err != nil {
 			return "", err
 		}
-		if err = s.requireHistory(); err != nil {
-			s.mu.RLock()
-			hasMessages := false
-			for _, message := range s.messages[id] {
-				if message.Body != "" || len(message.Attachments) > 0 {
-					hasMessages = true
-					break
-				}
-			}
-			s.mu.RUnlock()
-			if !hasMessages {
-				return "", err
-			}
-		} else {
-			page, e := s.client.GetSecureHistoryClient().FetchMessages(ctx, s.history, s.jidForThread(id, thread.ThreadType).User, true, time.Now().UnixMilli()+1, 50)
-			if e != nil {
-				return "", fmt.Errorf("Messenger encrypted history: %w", e)
-			}
-			uid, _ := strconv.ParseInt(s.userID, 10, 64)
-			for _, m := range page.Decrypt(ctx, s.history, s.jidForThread(id, thread.ThreadType).User, uid, !thread.ThreadType.IsOneToOne()) {
-				if m == nil || m.Message == nil || m.Message.Message == nil {
-					continue
-				}
-				backup := m.Message.Message
-				var app waMsgApplication.MessageApplication
-				if proto.Unmarshal(backup.GetEncryptedTransportMessage(), &app) != nil {
-					continue
-				}
-				decoded, e := whatsmeow.DecodeFBApplication(&app)
-				if e != nil {
-					continue
-				}
-				meta := backup.GetMetadata()
-				decoded.Info = waTypes.MessageInfo{MessageSource: waTypes.MessageSource{Chat: s.jidForThread(id, thread.ThreadType), Sender: waTypes.NewJID(meta.GetSenderID(), waTypes.MessengerServer), IsFromMe: meta.GetSenderID() == s.userID}, ID: meta.GetMessageID(), Timestamp: time.UnixMilli(m.Message.TimestampMS)}
-				s.ingestFB(&decoded)
-			}
-			if err = s.persist(); err != nil {
-				return "", err
-			}
-		}
+		s.diagnostic("archive_skipped_live_delivery_active", id, "", nil)
 	} else {
 		tbl, e := s.client.ExecuteTasks(ctx, &socket.FetchMessagesTask{ThreadKey: id, Direction: 0, ReferenceTimestampMs: time.Now().UnixMilli() + 1, SyncGroup: 1})
 		if e != nil {
@@ -575,6 +566,7 @@ func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
 		}
 		return result[i].Timestamp < result[j].Timestamp
 	})
+	s.diagnostic("message_sync_completed", id, "", map[string]any{"messages": len(result)})
 	data, err := json.Marshal(result)
 	return string(data), err
 }
@@ -599,6 +591,7 @@ func chatJID(id int64, kind table.ThreadType) waTypes.JID {
 func (s *Session) ingestFB(evt *events.FBMessage) {
 	app := evt.GetConsumerApplication()
 	if app == nil {
+		s.diagnostic("message_application_unsupported", 0, evt.Info.ID, nil)
 		return
 	}
 	content := app.GetPayload().GetContent()
@@ -612,13 +605,16 @@ func (s *Session) ingestFB(evt *events.FBMessage) {
 	}
 	sender := evt.Info.Sender.User
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() { s.mu.Unlock(); s.deliverPending() }()
+	mapped := false
 	for key, jid := range s.hybrid {
 		if jid == id {
 			id = key
+			mapped = true
 			break
 		}
 	}
+	s.diagnostic("decrypted_message_received", id, evt.Info.ID, map[string]any{"mapped_to_inbox": mapped})
 	attachments := []attachmentDTO{}
 	add := func(t *waMediaTransport.WAMediaTransport, kind, filename string) {
 		if t == nil || t.GetIntegral() == nil {
@@ -657,9 +653,20 @@ func (s *Session) ingestFB(evt *events.FBMessage) {
 		}
 	}
 	if body == "" && len(attachments) == 0 {
+		s.diagnostic("message_content_unsupported", id, evt.Info.ID, nil)
 		return
 	}
+	s.diagnostic("message_cached", id, evt.Info.ID, map[string]any{"has_text": body != "", "attachments": len(attachments)})
 	uid, _ := strconv.ParseInt(sender, 10, 64)
+	if !mapped {
+		thread := s.threads[id]
+		if thread == nil || thread.ThreadType.IsOneToOne() || !thread.ThreadType.IsWhatsApp() {
+			if s.deferredEncrypted == nil {
+				s.deferredEncrypted = map[deliveryKey]bool{}
+			}
+			s.deferredEncrypted[deliveryKey{id, evt.Info.ID}] = true
+		}
+	}
 	s.put(messageDTO{RemoteID: evt.Info.ID, ConversationRemoteID: threadID(id), SenderID: sender, SenderName: s.contacts[uid], Body: body, Timestamp: evt.Info.Timestamp.Unix(), IsOutgoing: evt.Info.IsFromMe, DeliveryStatus: "sent", Attachments: attachments})
 }
 
@@ -684,7 +691,7 @@ func (s *Session) addAttachment(thread int64, messageID string, a attachmentDTO)
 		}
 	}
 	m.Attachments = append(m.Attachments, a)
-	messages[messageID] = m
+	s.put(m)
 }
 
 // DownloadMedia resolves encrypted media keys from Keychain-backed state, never from SQLite message payloads.

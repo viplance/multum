@@ -3,6 +3,38 @@ import CryptoKit
 import UniformTypeIdentifiers
 import MultumCore
 import MultumProtocols
+import OSLog
+
+// Native calls block while waiting for network I/O and can synchronously call
+// the SQLite sink. Keep them off Swift's cooperative executor so the sink's
+// database task always has a worker available, including on iOS devices.
+private func runFacebookNative<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+            continuation.resume(with: Result(catching: operation))
+        }
+    }
+}
+
+private final class FacebookDiagnosticJournal: NSObject, MessengerbridgeDiagnosticLoggerProtocol, @unchecked Sendable {
+    static let shared = FacebookDiagnosticJournal()
+    private let logger = Logger(subsystem: "enotix.MultumChat", category: "MessengerDelivery")
+
+    func log(_ eventJSON: String?) {
+        guard let eventJSON else { return }
+        // The bridge emits fixed event names, counts, flags and hashed references only.
+        logger.notice("\(eventJSON, privacy: .public)")
+    }
+
+    func recordMapping(accountID: UUID, remoteID: String, received: Int, mapped: Int) {
+        func reference(_ value: String) -> String {
+            SHA256.hash(data: Data(value.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+        }
+        let accountRef = reference(accountID.uuidString)
+        let threadRef = reference(accountID.uuidString + "\u{0}" + remoteID.replacingOccurrences(of: "fb:", with: ""))
+        logger.notice("message_mapping_completed account_ref=\(accountRef, privacy: .public) thread_ref=\(threadRef, privacy: .public) received=\(received) mapped=\(mapped)")
+    }
+}
 
 private final class FacebookKeychainState: NSObject, MessengerbridgeStateStoreProtocol, @unchecked Sendable {
     let accountID: UUID
@@ -31,6 +63,8 @@ private final class FacebookNativeSession: @unchecked Sendable {
     let client: MessengerbridgeSession
     let stateStore: FacebookKeychainState
     let cookieSignature: String
+    private let liveLock = NSLock()
+    private var liveSink: FacebookLiveMessageSink?
 
     init(accountID: UUID, credentials: AccountCredentials) throws {
         stateStore = FacebookKeychainState(accountID: accountID, userID: credentials.cookies["c_user"] ?? "")
@@ -42,11 +76,23 @@ private final class FacebookNativeSession: @unchecked Sendable {
             throw error ?? ProviderError.networkFailure("Could not initialize Messenger's native client.")
         }
         self.client = client
+        client.setDiagnosticLogger(FacebookDiagnosticJournal.shared)
     }
 
     static func signature(_ credentials: AccountCredentials) -> String {
         let identity = ["c_user", "xs", "datr"].map { credentials.cookies[$0] ?? "" }.joined(separator: "\u{0}")
         return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func startReceiving(account: Account, store: SQLiteStore, onMessagesSaved: @escaping @Sendable (UUID, [Message]) -> Void) throws {
+        liveLock.lock()
+        defer { liveLock.unlock() }
+        if liveSink == nil {
+            let sink = FacebookLiveMessageSink(account: account, store: store, onMessagesSaved: onMessagesSaved)
+            liveSink = sink
+            client.setMessageSink(sink)
+        }
+        try client.start()
     }
 
     func conversations() throws -> String {
@@ -89,6 +135,12 @@ public actor FacebookNativeService {
     public static let shared = FacebookNativeService()
     private var sessions: [UUID: FacebookNativeSession] = [:]
     private var pendingSessions: [UUID: Task<FacebookNativeSession, Error>] = [:]
+    private struct LiveConfiguration: Sendable {
+        let account: Account
+        let store: SQLiteStore
+        let onMessagesSaved: @Sendable (UUID, [Message]) -> Void
+    }
+    private var liveConfigurations: [UUID: LiveConfiguration] = [:]
 
     private func session(account: Account, credentials: AccountCredentials) async throws -> FacebookNativeSession {
         if let pending = pendingSessions[account.id] {
@@ -101,7 +153,7 @@ public actor FacebookNativeService {
         let previous = sessions.removeValue(forKey: account.id)
         let pending = Task<FacebookNativeSession, Error> {
             defer { pendingSessions.removeValue(forKey: account.id) }
-            if let previous { await Task.detached { previous.stop() }.value }
+            if let previous { try await runFacebookNative { previous.stop() } }
             // A stopped session may have saved fresher ratchet/history keys.
             var current = credentials
             let saved = KeychainStore.shared.load(for: account.id)
@@ -109,29 +161,48 @@ public actor FacebookNativeService {
                let state = saved.secrets["facebookNativeState"] { current.secrets["facebookNativeState"] = state }
             let created = try FacebookNativeSession(accountID: account.id, credentials: current)
             sessions[account.id] = created
+            if let configuration = liveConfigurations[account.id] {
+                try await runFacebookNative {
+                    try created.startReceiving(account: configuration.account, store: configuration.store,
+                                               onMessagesSaved: configuration.onMessagesSaved)
+                }
+            }
             return created
         }
         pendingSessions[account.id] = pending
         return try await pending.value
     }
 
+    public func startReceiving(account: Account, credentials: AccountCredentials, store: SQLiteStore,
+                               onMessagesSaved: @escaping @Sendable (UUID, [Message]) -> Void) async throws {
+        liveConfigurations[account.id] = LiveConfiguration(account: account, store: store, onMessagesSaved: onMessagesSaved)
+        let current = try await session(account: account, credentials: credentials)
+        try await runFacebookNative {
+            try current.startReceiving(account: account, store: store, onMessagesSaved: onMessagesSaved)
+        }
+    }
+
     public func conversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
         let session = try await session(account: account, credentials: credentials)
-        let json = try await Task.detached(priority: .userInitiated) { try session.conversations() }.value
+        let json = try await runFacebookNative { try session.conversations() }
         return try FacebookNativeMapper.conversations(json: json, accountID: account.id)
     }
 
     public func messages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
         let session = try await session(account: account, credentials: credentials)
-        let json = try await Task.detached(priority: .userInitiated) { try session.messages(remoteID: conversation.remoteID) }.value
-        return try FacebookNativeMapper.messages(json: json, account: account, conversation: conversation)
+        let json = try await runFacebookNative { try session.messages(remoteID: conversation.remoteID) }
+        let mapped = try FacebookNativeMapper.messages(json: json, account: account, conversation: conversation)
+        let received = (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [Any])?.count ?? 0
+        FacebookDiagnosticJournal.shared.recordMapping(accountID: account.id, remoteID: conversation.remoteID,
+                                                       received: received, mapped: mapped.count)
+        return mapped
     }
 
     public func send(account: Account, conversation: Conversation, body: String, replyTo: Message?, credentials: AccountCredentials) async throws -> Message {
         let session = try await session(account: account, credentials: credentials)
-        let remoteID = try await Task.detached(priority: .userInitiated) {
+        let remoteID = try await runFacebookNative {
             try session.send(remoteID: conversation.remoteID, body: body, replyID: replyTo?.remoteID ?? "")
-        }.value
+        }
         return Message(conversationID: conversation.id, accountID: account.id, providerID: .facebook, remoteID: remoteID,
                        senderID: credentials.cookies["c_user"] ?? "me", senderName: "You", body: body, timestamp: Date(),
                        isOutgoing: true, deliveryStatus: .sent, replyToMessageID: replyTo?.remoteID)
@@ -147,7 +218,7 @@ public actor FacebookNativeService {
         let ext = UTType(mimeType: attachment.mimeType)?.preferredFilenameExtension ?? "bin"
         let target = directory.appendingPathComponent(key).appendingPathExtension(ext)
         if FileManager.default.fileExists(atPath: target.path) { return target.path }
-        let data = try await Task.detached(priority: .userInitiated) { try session.download(payload: payload) }.value
+        let data = try await runFacebookNative { try session.download(payload: payload) }
         try data.write(to: target, options: .atomic)
         return target.path
     }
@@ -156,15 +227,16 @@ public actor FacebookNativeService {
         let credentials = KeychainStore.shared.load(for: account.id)
         guard credentials.cookies["c_user"] == userID else { throw ProviderError.authenticationFailed("Messenger recovery account mismatch.") }
         let session = try await session(account: account, credentials: credentials)
-        return try await Task.detached(priority: .userInitiated) {
+        return try await runFacebookNative {
             try session.restoreWeb(userID: userID, deviceJSON: deviceJSON, verificationThread: conversation?.remoteID ?? "")
-        }.value
+        }
     }
 
     public func disconnect(accountID: UUID) async {
+        liveConfigurations.removeValue(forKey: accountID)
         if let pending = pendingSessions[accountID] { _ = try? await pending.value }
         guard let session = sessions.removeValue(forKey: accountID) else { return }
-        await Task.detached { session.stop() }.value
+        _ = try? await runFacebookNative { session.stop() }
     }
 }
 

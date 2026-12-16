@@ -2,7 +2,7 @@ import Foundation
 import MultumCore
 
 /// Direct local Messenger client; the isolated Facebook web session is used for sign-in and encrypted-history recovery.
-public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading, WebAccountRecoveryProviding {
+public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading, WebAccountRecoveryProviding, LiveMessageReceiving {
     public let descriptor = ProviderDescriptor(
         id: .facebook,
         displayName: "Facebook Messenger",
@@ -36,6 +36,12 @@ public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading
             updatedSecrets: credentials.secrets,
             updatedCookies: credentials.cookies
         )
+    }
+
+    public func startReceivingMessages(account: Account, credentials: AccountCredentials, store: SQLiteStore,
+                                       onMessagesSaved: @escaping @Sendable (UUID, [Message]) -> Void) async throws {
+        try await FacebookNativeService.shared.startReceiving(account: account, credentials: credentials,
+                                                               store: store, onMessagesSaved: onMessagesSaved)
     }
 
     public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
