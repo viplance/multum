@@ -138,9 +138,108 @@ public enum TeamsChatServiceClient: Sendable {
                 }
             }
         }
+        let peerMRIs = Array(Set(parsed.compactMap { entry -> String? in
+            guard !entry.conversation.isGroup, let mri = entry.peerMRI, !mri.isEmpty else { return nil }
+            return mri
+        }))
+        if !peerMRIs.isEmpty {
+            let presences = await fetchPresences(
+                mris: peerMRIs,
+                skypeToken: token,
+                mtToken: bearer,
+                graphToken: graph
+            )
+            for idx in parsed.indices {
+                if !parsed[idx].conversation.isGroup,
+                   let mri = parsed[idx].peerMRI,
+                   let presence = presences[mri] {
+                    parsed[idx].conversation.presence = presence
+                }
+            }
+        }
+
         logger.info("Teams syncConversations: \(parsed.count) chats, \(loadedCount) avatars cached (mtToken=\(bearer != nil), graph=\(graph != nil), mtURL=\(mtURL != nil), region=\(region ?? "none", privacy: .public))")
 
         return parsed.map(\.conversation)
+    }
+
+    public static func fetchPresences(
+        mris: [String],
+        skypeToken: String,
+        mtToken: String?,
+        graphToken: String?
+    ) async -> [String: UserPresence] {
+        guard !mris.isEmpty else { return [:] }
+        let body = mris.map { ["mri": $0] }
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return [:] }
+
+        let endpoints = [
+            "https://presence.teams.microsoft.com/v1/presence/getpresence/",
+            "https://presence.teams.live.com/v1/presence/getpresence/"
+        ]
+        var authHeaders: [(String, String)] = []
+        if let mtToken, !mtToken.isEmpty {
+            authHeaders.append(("Authorization", "Bearer \(mtToken)"))
+        }
+        if let graphToken, !graphToken.isEmpty {
+            authHeaders.append(("Authorization", "Bearer \(graphToken)"))
+        }
+        authHeaders.append(("x-skypetoken", skypeToken))
+
+        for endpoint in endpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            for (headerName, headerValue) in authHeaders {
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.timeoutInterval = 10
+                req.httpBody = bodyData
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue(headerValue, forHTTPHeaderField: headerName)
+                guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                      let http = resp as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode) else {
+                    continue
+                }
+                let parsed = parsePresenceJSON(data)
+                if !parsed.isEmpty {
+                    return parsed
+                }
+            }
+        }
+        return [:]
+    }
+
+    public static func parsePresenceJSON(_ data: Data) -> [String: UserPresence] {
+        guard let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return [:]
+        }
+        var result: [String: UserPresence] = [:]
+        for item in items {
+            guard let mri = item["mri"] as? String, !mri.isEmpty else { continue }
+            let presenceObj = item["presence"] as? [String: Any]
+            let availability = (presenceObj?["availability"] as? String)
+                ?? (item["availability"] as? String)
+                ?? ""
+            if let mapped = mapTeamsAvailability(availability) {
+                result[mri] = mapped
+            }
+        }
+        return result
+    }
+
+    private static func mapTeamsAvailability(_ raw: String) -> UserPresence? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "available", "availableidle":
+            return .online
+        case "away", "berightback":
+            return .away
+        case "busy", "busyidle", "donotdisturb", "inacall", "inameeting", "presenting", "focusing":
+            return .busy
+        case "offline", "presenceunknown":
+            return .offline
+        default:
+            return nil
+        }
     }
 
     public static func syncMessages(

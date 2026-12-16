@@ -1,5 +1,13 @@
 import Foundation
 
+public enum UserPresence: String, Codable, Hashable, Sendable {
+    case unknown
+    case offline
+    case online
+    case away
+    case busy
+}
+
 public struct Conversation: Identifiable, Hashable, Codable, Sendable {
     public let id: UUID
     public let accountID: UUID
@@ -18,6 +26,7 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
     public var avatarURL: String?
     public var parentRemoteID: String?
     public var hasSubchats: Bool
+    public var presence: UserPresence
 
     public init(
         id: UUID = UUID(),
@@ -36,7 +45,8 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         isArchived: Bool = false,
         avatarURL: String? = nil,
         parentRemoteID: String? = nil,
-        hasSubchats: Bool = false
+        hasSubchats: Bool = false,
+        presence: UserPresence = .unknown
     ) {
         self.id = id
         self.accountID = accountID
@@ -55,6 +65,7 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         self.avatarURL = avatarURL
         self.parentRemoteID = parentRemoteID
         self.hasSubchats = hasSubchats
+        self.presence = presence
     }
 }
 

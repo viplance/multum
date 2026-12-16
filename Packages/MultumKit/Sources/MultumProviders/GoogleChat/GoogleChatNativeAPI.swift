@@ -167,6 +167,11 @@ public actor GoogleChatNativeAPI {
             Self.memberIDs(item).filter { $0 != ownID }
         })
         let names = allIDs.isEmpty ? [:] : try await memberNames(Array(allIDs), account: account, cookies: cookies)
+        let dmIDs = Array(Set(items.compactMap { item -> String? in
+            guard let remote = Self.groupID(GoogleChatWire.array(item, 1)), !remote.contains(":space/") else { return nil }
+            return Self.memberIDs(item).first { $0 != ownID }
+        }))
+        let presences = dmIDs.isEmpty ? [:] : await userPresences(dmIDs, account: account, cookies: cookies)
         var result: [Conversation] = []
         for item in items {
             guard let remote = Self.groupID(GoogleChatWire.array(item,1)) else { continue }
@@ -180,8 +185,9 @@ public actor GoogleChatNativeAPI {
             let preview = GoogleChatWire.string(latest,10)
             let timestamp = GoogleChatWire.integer(latest,3)
             let sort = GoogleChatWire.integer(item,3)
+            let presence: UserPresence = (!isGroup ? ids.first.flatMap { presences[$0] } : nil) ?? .unknown
             result.append(Conversation(accountID: account.id, providerID: .googleChat, remoteID: remote, title: title, subtitle: "Google Chat", isGroup: isGroup,
-                unreadCount: Int(GoogleChatWire.integer(GoogleChatWire.array(item,4),4)), lastMessageAt: Date(timeIntervalSince1970: Double(timestamp > 0 ? timestamp : sort)/1_000_000), lastMessagePreview: preview))
+                unreadCount: Int(GoogleChatWire.integer(GoogleChatWire.array(item,4),4)), lastMessageAt: Date(timeIntervalSince1970: Double(timestamp > 0 ? timestamp : sort)/1_000_000), lastMessagePreview: preview, presence: presence))
         }
         return result.sorted { $0.lastMessageAt > $1.lastMessageAt }
     }
@@ -198,6 +204,43 @@ public actor GoogleChatNativeAPI {
             if !id.isEmpty, !name.isEmpty { names[id] = name }
         }
         return names
+    }
+
+    private func userPresences(_ ids: [String], account: Account, cookies: [String: String]) async -> [String: UserPresence] {
+        var body = GoogleChatWire.bytes(100, GoogleChatWire.header)
+        for id in ids {
+            body += GoogleChatWire.bytes(1, GoogleChatWire.string(1, id))
+        }
+        body += GoogleChatWire.number(2, 1) + GoogleChatWire.number(3, 1)
+        do {
+            let root = try await rpc("get_user_presence", tag: "dfe.ust.gup", body: body, account: account, cookies: cookies)
+            return Self.parseUserPresences(root)
+        } catch {
+            logger.info("Google Chat presence lookup skipped: \(error.localizedDescription, privacy: .public)")
+            return [:]
+        }
+    }
+
+    static func parseUserPresences(_ root: [Any]) -> [String: UserPresence] {
+        var result: [String: UserPresence] = [:]
+        for entry in GoogleChatWire.array(root, 1).compactMap({ $0 as? [Any] }) {
+            let id = GoogleChatWire.string(GoogleChatWire.array(entry, 1), 1)
+            guard !id.isEmpty else { continue }
+            let presenceCode = GoogleChatWire.integer(entry, 2)
+            let dndCode = GoogleChatWire.integer(entry, 3)
+            let mapped: UserPresence
+            if dndCode == 2 {
+                mapped = .busy
+            } else if presenceCode == 1 {
+                mapped = .online
+            } else if presenceCode == 2 {
+                mapped = .away
+            } else {
+                mapped = .offline
+            }
+            result[id] = mapped
+        }
+        return result
     }
 
     static func memberIDs(_ item: [Any]) -> [String] {

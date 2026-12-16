@@ -1630,7 +1630,8 @@ public final class AppState {
             isArchived: update.isArchived ?? false,
             avatarURL: update.avatarURL,
             parentRemoteID: update.parentRemoteID,
-            hasSubchats: update.hasSubchats
+            hasSubchats: update.hasSubchats,
+            presence: update.presence
         )
         try? await store.upsertConversation(conv)
         if isVisibleOpenChat {

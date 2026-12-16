@@ -96,6 +96,7 @@ type conversationDTO struct {
 	AvatarURL            string `json:"avatarURL,omitempty"`
 	ParentRemoteID       string `json:"parentRemoteID,omitempty"`
 	HasSubchats          bool   `json:"hasSubchats,omitempty"`
+	Presence             string `json:"presence,omitempty"`
 }
 
 func parseTopicRemoteID(remoteID string) (string, int) {
@@ -1658,6 +1659,16 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 
 			pinnedFlag := dlg.GetPinned()
 			hasSubchats := false
+			presence := ""
+			if pu, isUserPeer := dlg.GetPeer().(*tg.PeerUser); isUserPeer {
+				if u := entities.Users[pu.UserID]; u != nil {
+					if _, online := u.Status.(*tg.UserStatusOnline); online {
+						presence = "online"
+					} else {
+						presence = "offline"
+					}
+				}
+			}
 			if pc, isChanPeer := dlg.GetPeer().(*tg.PeerChannel); isChanPeer {
 				if ch := entities.Channels[pc.ChannelID]; ch != nil && ch.Forum {
 					hasSubchats = true
@@ -1673,6 +1684,7 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 				IsArchived:           &archivedFlag,
 				IsPinned:             &pinnedFlag,
 				HasSubchats:          hasSubchats,
+				Presence:             presence,
 			})
 		}
 

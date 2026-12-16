@@ -155,4 +155,22 @@ struct GoogleChatNativeAPITests {
         let parsedDisabled = GoogleChatNativeAPI.parseMessages(decodedDisabled, account: account, conversation: conversation, selfID: "self-id")
         #expect(parsedDisabled.first?.deliveryStatus == .sent)
     }
+
+    @Test("Decodes user presence states from get_user_presence")
+    func decodesUserPresence() throws {
+        let active = GoogleChatWire.bytes(1, GoogleChatWire.string(1, "u1")) + GoogleChatWire.number(2, 1) + GoogleChatWire.number(3, 1)
+        let away = GoogleChatWire.bytes(1, GoogleChatWire.string(1, "u2")) + GoogleChatWire.number(2, 2) + GoogleChatWire.number(3, 1)
+        let busy = GoogleChatWire.bytes(1, GoogleChatWire.string(1, "u3")) + GoogleChatWire.number(2, 1) + GoogleChatWire.number(3, 2)
+        let offline = GoogleChatWire.bytes(1, GoogleChatWire.string(1, "u4")) + GoogleChatWire.number(2, 3) + GoogleChatWire.number(3, 1)
+        let payload = GoogleChatWire.bytes(1, active)
+            + GoogleChatWire.bytes(1, away)
+            + GoogleChatWire.bytes(1, busy)
+            + GoogleChatWire.bytes(1, offline)
+        let decoded = try GoogleChatProtoResponse.decode(payload, tag: "dfe.ust.gup")
+        let presences = GoogleChatNativeAPI.parseUserPresences(decoded)
+        #expect(presences["u1"] == .online)
+        #expect(presences["u2"] == .away)
+        #expect(presences["u3"] == .busy)
+        #expect(presences["u4"] == .offline)
+    }
 }

@@ -23,6 +23,12 @@ struct ChatRowView: View {
                     size: 40
                 )
                 .overlay {
+                    if let ringColor = presenceRingColor {
+                        Circle()
+                            .strokeBorder(ringColor, lineWidth: 2.5)
+                    }
+                }
+                .overlay {
                     if isDisconnected {
                         Circle()
                             .fill(Color.black.opacity(0.45))
@@ -90,6 +96,18 @@ struct ChatRowView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var presenceRingColor: Color? {
+        guard !isDisconnected, !conversation.isGroup else { return nil }
+        switch conversation.presence {
+        case .online, .away:
+            return .green
+        case .busy:
+            return .red
+        case .offline, .unknown:
+            return nil
+        }
     }
 }
 

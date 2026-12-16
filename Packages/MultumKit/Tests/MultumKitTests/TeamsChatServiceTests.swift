@@ -390,4 +390,24 @@ struct TeamsChatServiceTests {
         #expect(chat.title == "Contact Name")
     }
 
+    @Test("Maps Teams presence availability payloads to UserPresence")
+    func mapsTeamsPresencePayloads() throws {
+        let payload: [[String: Any]] = [
+            ["mri": "8:orgid:1", "presence": ["availability": "Available"]],
+            ["mri": "8:orgid:2", "presence": ["availability": "Away"]],
+            ["mri": "8:orgid:3", "presence": ["availability": "BeRightBack"]],
+            ["mri": "8:orgid:4", "presence": ["availability": "InACall"]],
+            ["mri": "8:orgid:5", "presence": ["availability": "DoNotDisturb"]],
+            ["mri": "8:orgid:6", "presence": ["availability": "Offline"]]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let parsed = TeamsChatServiceClient.parsePresenceJSON(data)
+        #expect(parsed["8:orgid:1"] == .online)
+        #expect(parsed["8:orgid:2"] == .away)
+        #expect(parsed["8:orgid:3"] == .away)
+        #expect(parsed["8:orgid:4"] == .busy)
+        #expect(parsed["8:orgid:5"] == .busy)
+        #expect(parsed["8:orgid:6"] == .offline)
+    }
+
 }
