@@ -131,4 +131,28 @@ struct GoogleChatNativeAPITests {
         #expect(saved.first?.lastMessagePreview == "Actual message")
         #expect(saved.first?.lastMessageAt == corrected.lastMessageAt)
     }
+
+    @Test("Marks outgoing messages read from peer receipt even when enabled flag is omitted or uses direct userID")
+    func decodesReadReceipts() throws {
+        let conversation = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:dm/test-group", title: "Contact")
+        let msg = GoogleChatWire.bytes(1, GoogleChatWire.string(2, "out-1"))
+            + GoogleChatWire.bytes(2, GoogleChatWire.bytes(1, GoogleChatWire.string(1, "self-id")) + GoogleChatWire.string(2, "Me"))
+            + GoogleChatWire.number(3, 2_000_000_000_000_000)
+            + GoogleChatWire.string(10, "Hello")
+        let topic = GoogleChatWire.bytes(1, GoogleChatWire.string(2, "topic-1")) + GoogleChatWire.bytes(7, msg)
+
+        let peerReceiptDirect = GoogleChatWire.bytes(1, GoogleChatWire.string(1, "peer-id"))
+            + GoogleChatWire.number(2, 2_000_000_000_000_500)
+        let omittedEnabledSet = GoogleChatWire.bytes(2, peerReceiptDirect)
+        let payloadOmitted = GoogleChatWire.bytes(1, topic) + GoogleChatWire.bytes(6, omittedEnabledSet)
+        let decodedOmitted = try GoogleChatProtoResponse.decode(payloadOmitted, tag: "dfe.t.lt")
+        let parsedOmitted = GoogleChatNativeAPI.parseMessages(decodedOmitted, account: account, conversation: conversation, selfID: "self-id")
+        #expect(parsedOmitted.first?.deliveryStatus == .read)
+
+        let disabledSet = GoogleChatWire.number(1, 0) + GoogleChatWire.bytes(2, peerReceiptDirect)
+        let payloadDisabled = GoogleChatWire.bytes(1, topic) + GoogleChatWire.bytes(6, disabledSet)
+        let decodedDisabled = try GoogleChatProtoResponse.decode(payloadDisabled, tag: "dfe.t.lt")
+        let parsedDisabled = GoogleChatNativeAPI.parseMessages(decodedDisabled, account: account, conversation: conversation, selfID: "self-id")
+        #expect(parsedDisabled.first?.deliveryStatus == .sent)
+    }
 }

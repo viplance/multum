@@ -270,6 +270,9 @@ public actor GoogleChatNativeAPI {
             createdTopic = GoogleChatWire.array(created,1)
             root = [[GoogleChatWire.array(created,1)]]
         }
+        if let sent = Self.parseMessages(root, account: account, conversation: conversation, selfID: selfID).first {
+            return sent
+        }
         if let topic = createdTopic {
             let id = GoogleChatWire.string(GoogleChatWire.array(topic,1),2)
             let time = GoogleChatWire.integer(topic,15)
@@ -277,10 +280,7 @@ public actor GoogleChatNativeAPI {
                 return Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat, remoteID: "gchat-\(id)", senderID: selfID, senderName: "You", body: text, timestamp: Date(timeIntervalSince1970: Double(time)/1_000_000), isOutgoing: true, threadID: id)
             }
         }
-        guard let sent = Self.parseMessages(root, account: account, conversation: conversation, selfID: selfID).first else {
-            throw ProviderError.protocolError("Google Chat did not return a confirmed sent message. Check the chat before retrying.")
-        }
-        return sent
+        throw ProviderError.protocolError("Google Chat did not return a confirmed sent message. Check the chat before retrying.")
     }
 
     public func markRead(account: Account, conversation: Conversation, messages: [Message], cookies: [String: String]) async throws {
@@ -339,12 +339,22 @@ public actor GoogleChatNativeAPI {
             }
         }
         // Read receipts are part of the same typed list_topics response (field 6).
-        let receipt = GoogleChatWire.array(root,6)
-        let readTime = GoogleChatWire.array(receipt,2).compactMap { $0 as? [Any] }.filter {
-            GoogleChatWire.string(GoogleChatWire.array(GoogleChatWire.array($0,3),1),1) != selfID
-        }.map { GoogleChatWire.integer($0,2) }.max() ?? 0
-        if (receipt.first as? Bool == true || receipt.first as? Int == 1), readTime > 0 {
-            for index in messages.indices where messages[index].isOutgoing && messages[index].timestamp.timeIntervalSince1970 <= Double(readTime)/1_000_000 { messages[index] = messages[index].updatingDeliveryStatus(.read) }
+        let receipt = GoogleChatWire.array(root, 6)
+        let enabledFlag = receipt.first
+        let explicitlyDisabled = (enabledFlag as? Bool == false)
+            || ((enabledFlag as? NSNumber).map { $0.intValue == 0 } ?? false)
+        let receiptEntries = GoogleChatWire.array(receipt, 2).compactMap { $0 as? [Any] }
+        let readTime = receiptEntries.filter { entry in
+            let userFieldID = GoogleChatWire.string(GoogleChatWire.array(GoogleChatWire.array(entry, 3), 1), 1)
+            let directUserID = GoogleChatWire.string(GoogleChatWire.array(entry, 1), 1)
+            let readerID = !userFieldID.isEmpty ? userFieldID : directUserID
+            return readerID != selfID
+        }.map { GoogleChatWire.integer($0, 2) }.max() ?? 0
+        if !explicitlyDisabled, readTime > 0 {
+            let readCutoff = Double(readTime) / 1_000_000
+            for index in messages.indices where messages[index].isOutgoing && messages[index].timestamp.timeIntervalSince1970 <= readCutoff {
+                messages[index] = messages[index].updatingDeliveryStatus(.read)
+            }
         }
         return messages.sorted { $0.timestamp < $1.timestamp }
     }

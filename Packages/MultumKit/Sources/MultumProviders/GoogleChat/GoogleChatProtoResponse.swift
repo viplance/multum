@@ -22,7 +22,7 @@ enum GoogleChatProtoResponse {
         "topicID": [2:.text,3:.message("group")], "parentID": [4:.message("topicID")],
         "messageID": [1:.message("parentID"),2:.text],
         "message": [1:.message("messageID"),2:.message("user"),3:.integer,8:.integer,10:.text,17:.integer],
-        "receiptSet": [1:.integer,2:.repeated("receipt")], "receipt": [2:.integer,3:.message("user")],
+        "receiptSet": [1:.integer,2:.repeated("receipt")], "receipt": [1:.message("userID"),2:.integer,3:.message("user")],
         "createdTopic": [1:.message("topic")], "createdMessage": [1:.message("message")],
         "markedRead": [1:.message("readState")], "updatedReaction": [1:.message("revision")]
     ]
