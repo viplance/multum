@@ -94,6 +94,13 @@ public protocol MessengerProvider: Sendable {
         emoji: String,
         credentials: AccountCredentials
     ) async throws
+    func editMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        newBody: String,
+        credentials: AccountCredentials
+    ) async throws
     func disconnect(account: Account) async
 }
 
@@ -128,6 +135,16 @@ public extension MessengerProvider {
         credentials: AccountCredentials
     ) async throws {
         throw ProviderError.unsupportedCapability("Reactions are not supported by this provider.")
+    }
+
+    func editMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        newBody: String,
+        credentials: AccountCredentials
+    ) async throws {
+        throw ProviderError.unsupportedCapability("Message editing is not supported by this provider.")
     }
 
     func sendAttachment(

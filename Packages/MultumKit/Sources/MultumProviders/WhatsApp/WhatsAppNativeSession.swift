@@ -13,6 +13,7 @@ public struct WhatsAppNativeCallbacks: Sendable {
     public var onReceipt: @Sendable (UUID, NativeReceiptPayload) -> Void
     public var onArchiveState: @Sendable (UUID, String, Bool) -> Void
     public var onPinState: @Sendable (UUID, String, Bool) -> Void
+    public var onPresence: @Sendable (UUID, String, UserPresence) -> Void
     public var onIncomingCall: @Sendable (UUID, String, String, String, Bool) -> Void
     public var onCallEnded: @Sendable (UUID, String) -> Void
 
@@ -27,6 +28,7 @@ public struct WhatsAppNativeCallbacks: Sendable {
         onReceipt: @escaping @Sendable (UUID, NativeReceiptPayload) -> Void = { _, _ in },
         onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in },
         onPinState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in },
+        onPresence: @escaping @Sendable (UUID, String, UserPresence) -> Void = { _, _, _ in },
         onIncomingCall: @escaping @Sendable (UUID, String, String, String, Bool) -> Void = { _, _, _, _, _ in },
         onCallEnded: @escaping @Sendable (UUID, String) -> Void = { _, _ in }
     ) {
@@ -40,6 +42,7 @@ public struct WhatsAppNativeCallbacks: Sendable {
         self.onReceipt = onReceipt
         self.onArchiveState = onArchiveState
         self.onPinState = onPinState
+        self.onPresence = onPresence
         self.onIncomingCall = onIncomingCall
         self.onCallEnded = onCallEnded
     }
@@ -112,6 +115,12 @@ private final class WhatsAppBridgeDelegate: NSObject, WhatsmeowbridgeEventHandle
     func onPinState(_ accountID: String?, chatRemoteID: String?, pinned: Bool) {
         guard let chatRemoteID, !chatRemoteID.isEmpty else { return }
         callbacks.onPinState(self.accountID, chatRemoteID, pinned)
+    }
+
+    func onPresence(_ accountID: String?, chatRemoteID: String?, presence: String?) {
+        guard let chatRemoteID, !chatRemoteID.isEmpty,
+              let presence, let parsed = UserPresence(rawValue: presence) else { return }
+        callbacks.onPresence(self.accountID, chatRemoteID, parsed)
     }
 
     func onIncomingCall(_ accountID: String?, chatRemoteID: String?, peerName: String?, callID: String?, isVideo: Bool) {
@@ -261,6 +270,18 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
             targetMessageID: targetMessageID,
             targetSenderID: targetSenderID,
             targetIsFromMe: targetIsFromMe
+        )
+    }
+
+    public func editMessage(
+        chatRemoteID: String,
+        targetMessageID: String,
+        newBody: String
+    ) throws {
+        try client.editMessage(
+            chatRemoteID,
+            targetMessageID: targetMessageID,
+            newBody: newBody
         )
     }
 

@@ -385,6 +385,30 @@ public enum TeamsChatServiceClient: Sendable {
         _ = try await performRequest(url: url, method: "DELETE", token: token)
     }
 
+    public static func editMessage(
+        _ message: Message,
+        in conversation: Conversation,
+        newBody: String,
+        credentials: AccountCredentials
+    ) async throws {
+        guard let token = skypeToken(from: credentials) else {
+            throw ProviderError.missingCredentials("Microsoft Teams session token is missing.")
+        }
+        let base = baseURL(from: credentials)
+        let convID = encodePathSegment(normalizeConversationID(conversation.remoteID))
+        let msgID = encodePathSegment(message.remoteID)
+        guard !convID.isEmpty, !msgID.isEmpty,
+              let url = URL(string: "\(base)/users/ME/conversations/\(convID)/messages/\(msgID)") else {
+            throw ProviderError.protocolError("Invalid Teams message identifier.")
+        }
+        let payload: [String: Any] = [
+            "content": newBody,
+            "messagetype": "Text",
+            "contenttype": "text"
+        ]
+        _ = try await performRequest(url: url, method: "PUT", token: token, jsonBody: payload)
+    }
+
     public static func markConversationRead(
         account: Account,
         conversation: Conversation,

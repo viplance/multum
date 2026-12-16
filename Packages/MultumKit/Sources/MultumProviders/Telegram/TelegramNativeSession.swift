@@ -13,6 +13,7 @@ public struct TelegramNativeCallbacks: Sendable {
     public var onInboxRead: @Sendable (UUID, String, Int) -> Void
     public var onMessageReactions: @Sendable (UUID, String, String, [NativeReactionPayload]) -> Void
     public var onArchiveState: @Sendable (UUID, String, Bool) -> Void
+    public var onPresence: @Sendable (UUID, String, UserPresence) -> Void
     public var onIncomingCall: @Sendable (UUID, String, String, String, Bool) -> Void
     public var onCallReady: @Sendable (UUID, TelegramCallReadyPayload) -> Void
     public var onCallSignalingData: @Sendable (UUID, String, String) -> Void
@@ -29,6 +30,7 @@ public struct TelegramNativeCallbacks: Sendable {
         onInboxRead: @escaping @Sendable (UUID, String, Int) -> Void = { _, _, _ in },
         onMessageReactions: @escaping @Sendable (UUID, String, String, [NativeReactionPayload]) -> Void = { _, _, _, _ in },
         onArchiveState: @escaping @Sendable (UUID, String, Bool) -> Void = { _, _, _ in },
+        onPresence: @escaping @Sendable (UUID, String, UserPresence) -> Void = { _, _, _ in },
         onIncomingCall: @escaping @Sendable (UUID, String, String, String, Bool) -> Void = { _, _, _, _, _ in },
         onCallReady: @escaping @Sendable (UUID, TelegramCallReadyPayload) -> Void = { _, _ in },
         onCallSignalingData: @escaping @Sendable (UUID, String, String) -> Void = { _, _, _ in },
@@ -44,6 +46,7 @@ public struct TelegramNativeCallbacks: Sendable {
         self.onInboxRead = onInboxRead
         self.onMessageReactions = onMessageReactions
         self.onArchiveState = onArchiveState
+        self.onPresence = onPresence
         self.onIncomingCall = onIncomingCall
         self.onCallReady = onCallReady
         self.onCallSignalingData = onCallSignalingData
@@ -114,6 +117,12 @@ private final class TelegramBridgeDelegate: NSObject, TelegrambridgeTelegramEven
     func onArchiveState(_ accountID: String?, chatRemoteID: String?, archived: Bool) {
         guard let chatRemoteID, !chatRemoteID.isEmpty else { return }
         callbacks.onArchiveState(self.accountID, chatRemoteID, archived)
+    }
+
+    func onPresence(_ accountID: String?, chatRemoteID: String?, presence: String?) {
+        guard let chatRemoteID, !chatRemoteID.isEmpty,
+              let presence, let parsed = UserPresence(rawValue: presence) else { return }
+        callbacks.onPresence(self.accountID, chatRemoteID, parsed)
     }
 
     func onIncomingCall(_ accountID: String?, chatRemoteID: String?, peerName: String?, callID: String?, isVideo: Bool) {
@@ -240,6 +249,16 @@ public final class TelegramNativeSession: @unchecked Sendable {
             throw ProviderError.networkFailure("Invalid Telegram message ID for reaction.")
         }
         try client.sendReaction(chatRemoteID, messageID: msgInt, emoji: emoji)
+    }
+
+    public func editMessage(chatRemoteID: String, messageRemoteID: String, newBody: String) throws {
+        let trimmedID = messageRemoteID.hasPrefix("tg-")
+            ? String(messageRemoteID.dropFirst(3))
+            : messageRemoteID
+        guard let msgInt = Int(trimmedID), msgInt > 0 else {
+            throw ProviderError.networkFailure("Invalid Telegram message ID for edit.")
+        }
+        try client.editMessage(chatRemoteID, messageID: msgInt, newBody: newBody)
     }
 
     public func setArchived(chatRemoteID: String, archived: Bool) throws {

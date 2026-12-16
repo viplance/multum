@@ -476,6 +476,7 @@ struct ChatDetailView: View {
                                 downloadingAttachmentIDs: appState.downloadingAttachmentIDs,
                                 attachmentErrors: appState.attachmentErrorByID,
                                 onReply: {
+                                    appState.editingTarget = nil
                                     appState.replyTarget = msg
                                 },
                                 onReact: supportsReactions ? { emoji in
@@ -483,6 +484,12 @@ struct ChatDetailView: View {
                                 } : nil,
                                 onDelete: {
                                     Task { await appState.deleteMessage(msg) }
+                                },
+                                onEdit: {
+                                    appState.replyTarget = nil
+                                    appState.editingTarget = msg
+                                    draftText = msg.body
+                                    focusComposer()
                                 },
                                 onRetry: {
                                     Task { await appState.retryMessage(msg) }
@@ -715,6 +722,36 @@ struct ChatDetailView: View {
                         }
                     }
                 }
+            }
+
+            if let editingTarget = appState.editingTarget {
+                HStack(spacing: 8) {
+                    Rectangle()
+                        .fill(Color.accentColor)
+                        .frame(width: 3, height: 24)
+                    Image(systemName: "pencil")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Editing message")
+                            .font(.caption2.bold())
+                        Text(editingTarget.body)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        appState.editingTarget = nil
+                        draftText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.1)))
             }
 
             if let replyTarget = appState.replyTarget {
@@ -950,6 +987,14 @@ struct ChatDetailView: View {
         let subj = draftSubject
         let queued = pendingAttachments
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let editingTarget = appState.editingTarget {
+            guard hasText else { return }
+            draftText = ""
+            Task {
+                await appState.editMessage(editingTarget, newBody: text)
+            }
+            return
+        }
         guard hasText || !queued.isEmpty else { return }
         draftText = ""
         pendingAttachments = []

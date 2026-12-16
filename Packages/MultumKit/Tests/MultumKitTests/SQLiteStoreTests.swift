@@ -276,4 +276,68 @@ struct SQLiteStoreTests {
         #expect(try await store.searchConversationIDs(query: "Reloaded") == Set([refreshed.id]))
     }
 
+    @Test("Editing a message persists updated body and isEdited flag across upserts")
+    func updateMessageBodyAndIsEditedPersistence() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: .telegram, displayName: "TG", accountIdentifier: "tg1")
+        try await store.upsertAccount(account)
+        let chat = Conversation(accountID: account.id, providerID: .telegram, remoteID: "chat-1", title: "Peer")
+        try await store.upsertConversation(chat)
+
+        let original = Message(
+            conversationID: chat.id,
+            accountID: account.id,
+            providerID: .telegram,
+            remoteID: "tg-42",
+            senderID: "me",
+            senderName: "You",
+            body: "Original text",
+            isOutgoing: true
+        )
+        try await store.upsertMessages([original])
+
+        let fetchedBefore = try #require(try await store.fetchMessages(conversationID: chat.id).first)
+        #expect(fetchedBefore.body == "Original text")
+        #expect(fetchedBefore.isEdited == false)
+
+        try await store.updateMessageBody(
+            accountID: account.id,
+            remoteID: "tg-42",
+            body: "Edited text",
+            isEdited: true
+        )
+
+        let fetchedAfter = try #require(try await store.fetchMessages(conversationID: chat.id).first)
+        #expect(fetchedAfter.body == "Edited text")
+        #expect(fetchedAfter.isEdited == true)
+
+        // Subsequent upsert without isEdited=true should preserve isEdited=true
+        try await store.upsertMessages([original.updatingBody("Edited text", isEdited: false)])
+        let fetchedAfterUpsert = try #require(try await store.fetchMessages(conversationID: chat.id).first)
+        #expect(fetchedAfterUpsert.isEdited == true)
+    }
+
+    @Test("Updating conversation presence persists across fetches")
+    func updateConversationPresencePersists() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: .telegram, displayName: "TG", accountIdentifier: "tg1")
+        try await store.upsertAccount(account)
+        let chat = Conversation(
+            accountID: account.id,
+            providerID: .telegram,
+            remoteID: "tg-peer:123",
+            title: "Denis",
+            presence: .online
+        )
+        try await store.upsertConversation(chat)
+
+        try await store.updateConversationPresence(accountID: account.id, remoteID: "tg-peer:123", presence: .away)
+        let awayConv = try #require(try await store.fetchConversations(accountID: account.id).first)
+        #expect(awayConv.presence == .away)
+
+        try await store.updateConversationPresence(accountID: account.id, remoteID: "tg-peer:123", presence: .offline)
+        let offlineConv = try #require(try await store.fetchConversations(accountID: account.id).first)
+        #expect(offlineConv.presence == .offline)
+    }
+
 }

@@ -26,6 +26,7 @@ public final class NativeProtocolManager {
     public var onInboxRead: (@MainActor (UUID, String, Int) -> Void)?
     public var onArchiveStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
     public var onPinStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
+    public var onPresenceChanged: (@MainActor (UUID, String, UserPresence) -> Void)?
     public var onAccountIdentifierDetected: (@MainActor (UUID, String) -> Void)?
     public var onSyncStatusChange: (@MainActor (UUID, Bool, String?) -> Void)?
     public var onConnectionStateChange: (@MainActor (UUID, Bool) -> Void)?
@@ -444,6 +445,49 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func editMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        newBody: String
+    ) async throws {
+        guard !message.remoteID.isEmpty, !message.remoteID.hasPrefix("local-") else {
+            throw ProviderError.networkFailure("Message has not been sent yet.")
+        }
+        switch account.providerID {
+        case .whatsapp:
+            guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+                throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let targetID = message.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.editMessage(
+                    chatRemoteID: chatRemoteID,
+                    targetMessageID: targetID,
+                    newBody: newBody
+                )
+            }.value
+
+        case .telegram:
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram session is not connected yet.")
+            }
+            let chatRemoteID = conversation.remoteID
+            let targetID = message.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.editMessage(
+                    chatRemoteID: chatRemoteID,
+                    messageRemoteID: targetID,
+                    newBody: newBody
+                )
+            }.value
+
+        default:
+            throw ProviderError.unsupportedCapability("Message editing is not supported by \(account.providerID.rawValue).")
+        }
+    }
+
     public func deleteMessage(
         account: Account,
         conversation: Conversation,
@@ -813,6 +857,11 @@ public final class NativeProtocolManager {
                     self?.onPinStateChanged?(id, chatRemoteID, pinned)
                 }
             },
+            onPresence: { [weak self] id, chatRemoteID, presence in
+                Task { @MainActor in
+                    self?.onPresenceChanged?(id, chatRemoteID, presence)
+                }
+            },
             onIncomingCall: { [weak self] id, chatRemoteID, peerName, callID, isVideo in
                 Task { @MainActor in
                     self?.onIncomingCall?(id, .whatsapp, chatRemoteID, peerName, callID, isVideo)
@@ -932,6 +981,11 @@ public final class NativeProtocolManager {
             onArchiveState: { [weak self] id, chatRemoteID, archived in
                 Task { @MainActor in
                     self?.onArchiveStateChanged?(id, chatRemoteID, archived)
+                }
+            },
+            onPresence: { [weak self] id, chatRemoteID, presence in
+                Task { @MainActor in
+                    self?.onPresenceChanged?(id, chatRemoteID, presence)
                 }
             },
             onIncomingCall: { [weak self] id, chatRemoteID, peerName, callID, isVideo in

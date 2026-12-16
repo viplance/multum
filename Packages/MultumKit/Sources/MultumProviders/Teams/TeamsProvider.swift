@@ -219,6 +219,23 @@ public struct TeamsProvider: MessengerProvider {
         }
     }
 
+    public func editMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        newBody: String,
+        credentials: AccountCredentials
+    ) async throws {
+        let credentials = try await resolved(account, credentials)
+        guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(credentials) else { return }
+        try await TeamsChatServiceClient.editMessage(
+            message,
+            in: conversation,
+            newBody: newBody,
+            credentials: credentials
+        )
+    }
+
     public func markConversationRead(
         account: Account,
         conversation: Conversation,

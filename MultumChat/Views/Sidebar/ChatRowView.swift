@@ -101,8 +101,10 @@ struct ChatRowView: View {
     private var presenceRingColor: Color? {
         guard !isDisconnected, !conversation.isGroup else { return nil }
         switch conversation.presence {
-        case .online, .away:
+        case .online:
             return .green
+        case .away:
+            return .yellow
         case .busy:
             return .red
         case .offline, .unknown:

@@ -18,6 +18,7 @@ struct MessageBubbleView: View {
     let onReply: () -> Void
     var onReact: ((String) -> Void)? = nil
     var onDelete: (() -> Void)? = nil
+    var onEdit: (() -> Void)? = nil
     var onRetry: (() -> Void)? = nil
     var onDownloadAttachment: ((MessageAttachment) -> Void)? = nil
     var onPreviewAttachment: ((MessageAttachment, URL) -> Void)? = nil
@@ -305,6 +306,7 @@ struct MessageBubbleView: View {
                             )
                         }
                     }
+                    .padding(.trailing, message.isEdited ? 20 : 0)
                     .padding(.horizontal, isStickerOnlyMessage ? 7 : 0)
                     .padding(.vertical, isStickerOnlyMessage ? 2 : 0)
                     .background(
@@ -321,6 +323,17 @@ struct MessageBubbleView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(isStickerOnlyMessage ? Color.clear : (message.isOutgoing ? Color(hex: brandHex) : Color.secondary.opacity(0.14)))
                 )
+                .overlay(alignment: .bottomTrailing) {
+                    if message.isEdited {
+                        Image(systemName: "pencil.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle((message.isOutgoing || isStickerOnlyMessage) ? .white.opacity(0.95) : .secondary)
+                            .padding(.trailing, isStickerOnlyMessage ? 4 : 8)
+                            .padding(.bottom, isStickerOnlyMessage ? 4 : 7)
+                            .accessibilityLabel("Edited")
+                            .help("Edited")
+                    }
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(isMessageSelected ? Color.accentColor : Color.clear, lineWidth: 2)
@@ -474,6 +487,14 @@ struct MessageBubbleView: View {
                 UIPasteboard.general.string = message.body
                 #endif
             }
+            if message.isOutgoing,
+               message.deliveryStatus != .sending,
+               message.deliveryStatus != .failed,
+               let onEdit {
+                Button("Edit Text", systemImage: "pencil") {
+                    onEdit()
+                }
+            }
         }
         if includeForwardAndSelect, let onForwardMessage {
             Button("Forward", systemImage: "arrowshape.turn.up.right") {
@@ -524,6 +545,14 @@ struct MessageBubbleView: View {
                 UIPasteboard.general.string = message.body
                 #endif
             })
+            if message.isOutgoing,
+               message.deliveryStatus != .sending,
+               message.deliveryStatus != .failed,
+               let onEdit {
+                items.append(.action(title: "Edit Text", systemImage: "pencil") {
+                    onEdit()
+                })
+            }
         }
         if includeForwardAndSelect, let onForwardMessage {
             items.append(.action(title: "Forward", systemImage: "arrowshape.turn.up.right") {

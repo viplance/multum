@@ -120,6 +120,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
     public let attachments: [MessageAttachment]
     public let reactions: [MessageReaction]
     public let isPinned: Bool
+    public let isEdited: Bool
 
     public init(
         id: UUID = UUID(),
@@ -144,7 +145,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         threadID: String? = nil,
         attachments: [MessageAttachment] = [],
         reactions: [MessageReaction] = [],
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        isEdited: Bool = false
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -169,6 +171,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         self.attachments = attachments
         self.reactions = reactions
         self.isPinned = isPinned
+        self.isEdited = isEdited
     }
 
     /// Returns a copy with updated reactions while keeping all other fields unchanged.
@@ -283,7 +286,38 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: attachments,
             reactions: reactions,
-            isPinned: newPinned
+            isPinned: newPinned,
+            isEdited: isEdited
+        )
+    }
+
+    /// Returns a copy with an updated body and edited flag while keeping all other fields unchanged.
+    public func updatingBody(_ newBody: String, isEdited: Bool = true) -> Message {
+        Message(
+            id: id,
+            conversationID: conversationID,
+            accountID: accountID,
+            providerID: providerID,
+            remoteID: remoteID,
+            senderID: senderID,
+            senderName: senderName,
+            senderAddress: senderAddress,
+            body: newBody,
+            subject: subject,
+            timestamp: timestamp,
+            isOutgoing: isOutgoing,
+            deliveryStatus: deliveryStatus,
+            replyToMessageID: replyToMessageID,
+            replyToSenderName: replyToSenderName,
+            replyToPreview: replyToPreview,
+            emailMessageID: emailMessageID,
+            inReplyToHeader: inReplyToHeader,
+            referencesHeader: referencesHeader,
+            threadID: threadID,
+            attachments: attachments,
+            reactions: reactions,
+            isPinned: isPinned,
+            isEdited: isEdited
         )
     }
 }

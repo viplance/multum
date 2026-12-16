@@ -230,6 +230,35 @@ public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing,
         )
     }
 
+    public func editMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        newBody: String,
+        credentials: AccountCredentials
+    ) async throws {
+        guard Self.trimmedToken(from: credentials) != nil else {
+            try await GoogleChatNativeAPI.shared.editMessage(
+                account: account,
+                conversation: conversation,
+                message: message,
+                newBody: newBody,
+                cookies: credentials.cookies
+            )
+            return
+        }
+        guard let url = URL(string: "https://chat.googleapis.com/v1/\(message.remoteID)?updateMask=text") else {
+            throw URLError(.badURL)
+        }
+        _ = try await requestJSON(
+            url: url,
+            method: "PATCH",
+            account: account,
+            credentials: credentials,
+            body: ["text": newBody]
+        )
+    }
+
     private static func trimmedToken(from credentials: AccountCredentials) -> String? {
         guard let raw = credentials.secrets["accessToken"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {

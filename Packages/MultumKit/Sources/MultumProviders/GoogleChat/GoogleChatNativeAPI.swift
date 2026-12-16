@@ -332,6 +332,31 @@ public actor GoogleChatNativeAPI {
         _ = try await rpc("mark_group_readstate", tag: "dfe.g.mgrs", body: body, account: account, cookies: cookies, readOnly: false)
     }
 
+    public func editMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        newBody: String,
+        cookies: [String: String]
+    ) async throws {
+        let rawMsgID = message.remoteID.hasPrefix("gchat-")
+            ? String(message.remoteID.dropFirst(6))
+            : message.remoteID
+        guard !rawMsgID.isEmpty else {
+            throw ProviderError.protocolError("Invalid Google Chat message identifier for edit.")
+        }
+        let group = try GoogleChatWire.group(conversation.remoteID)
+        var topic = GoogleChatWire.bytes(3, group)
+        if let thread = message.threadID, !thread.isEmpty {
+            topic += GoogleChatWire.string(2, thread)
+        }
+        let messageID = GoogleChatWire.bytes(1, GoogleChatWire.bytes(4, topic)) + GoogleChatWire.string(2, rawMsgID)
+        let body = GoogleChatWire.bytes(100, GoogleChatWire.header)
+            + GoogleChatWire.bytes(1, messageID)
+            + GoogleChatWire.string(2, newBody)
+        _ = try await rpc("update_message", tag: "dfe.g.mgrs", body: body, account: account, cookies: cookies, readOnly: false)
+    }
+
     public func updateReaction(
         account: Account,
         conversation: Conversation,

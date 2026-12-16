@@ -47,6 +47,7 @@ type EventHandler interface {
 	OnReceiptJSON(accountID string, jsonPayload string)
 	OnArchiveState(accountID string, chatRemoteID string, archived bool)
 	OnPinState(accountID string, chatRemoteID string, pinned bool)
+	OnPresence(accountID string, chatRemoteID string, presence string)
 	OnIncomingCall(accountID string, chatRemoteID string, peerName string, callID string, isVideo bool)
 	OnCallEnded(accountID string, callID string)
 }
@@ -124,9 +125,13 @@ type WhatsMeowClient struct {
 	started         bool
 	ctx             context.Context
 	cancel          context.CancelFunc
-	avatarMu        sync.Mutex
-	avatarAttempted map[string]bool
-	avatarSem       chan struct{}
+	avatarMu           sync.Mutex
+	avatarAttempted    map[string]bool
+	avatarSem          chan struct{}
+	presenceMu         sync.Mutex
+	lastSeenByJID      map[string]time.Time
+	emittedPresence    map[string]string
+	presenceSubscribed map[string]bool
 }
 
 var safeFileRegex = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -160,11 +165,14 @@ func NewClient(accountID, dbPath, mediaDir string, handler EventHandler) (*Whats
 	cli := whatsmeow.NewClient(deviceStore, waLog.Noop)
 	cli.EmitAppStateEventsOnFullSync = true
 	w := &WhatsMeowClient{
-		accountID: accountID,
-		mediaDir:  mediaDir,
-		handler:   handler,
-		container: container,
-		client:    cli,
+		accountID:          accountID,
+		mediaDir:           mediaDir,
+		handler:            handler,
+		container:          container,
+		client:             cli,
+		lastSeenByJID:      make(map[string]time.Time),
+		emittedPresence:    make(map[string]string),
+		presenceSubscribed: make(map[string]bool),
 	}
 	cli.AddEventHandler(w.handleEvent)
 	return w, nil
@@ -549,6 +557,23 @@ func (w *WhatsMeowClient) RevokeMessage(chatRemoteID, targetMessageID, targetSen
 	return err
 }
 
+// EditMessage edits a previously sent WhatsApp message via ProtocolMessage_MESSAGE_EDIT.
+func (w *WhatsMeowClient) EditMessage(chatRemoteID, targetMessageID, newBody string) error {
+	if w.client == nil || w.client.Store.ID == nil {
+		return errors.New("WhatsApp client is not connected")
+	}
+	chatJID, err := types.ParseJID(chatRemoteID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, err = w.client.SendMessage(ctx, chatJID, w.client.BuildEdit(chatJID, targetMessageID, &waE2E.Message{
+		Conversation: proto.String(newBody),
+	}))
+	return err
+}
+
 // PinMessage pins or unpins a message in a WhatsApp chat for all participants via PinInChatMessage.
 func (w *WhatsMeowClient) PinMessage(chatRemoteID, targetMessageID, targetSenderID string, targetIsFromMe bool, pinned bool) error {
 	if w.client == nil || w.client.Store.ID == nil {
@@ -672,6 +697,7 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 
 	case *events.Connected:
 		w.handler.OnConnected(w.accountID, w.OwnPhone(), w.client.Store.PushName)
+		go w.presenceTickerLoop()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
@@ -687,7 +713,13 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 		w.handler.OnDisconnected(w.accountID, "Disconnected")
 
 	case *events.Message:
+		if evt != nil && !evt.Info.IsGroup && evt.Info.Chat.Server == types.DefaultUserServer {
+			w.ensurePresenceSubscribed(evt.Info.Chat)
+		}
 		w.processIncomingMessage(evt)
+
+	case *events.Presence:
+		w.handlePresenceEvent(evt)
 
 	case *events.HistorySync:
 		w.processHistorySync(evt)
@@ -1473,6 +1505,103 @@ func (w *WhatsMeowClient) scheduleAvatarFetch(conv conversationDTO) {
 			w.handler.OnConversationJSON(w.accountID, string(raw))
 		}
 	}()
+}
+
+func (w *WhatsMeowClient) ensurePresenceSubscribed(jid types.JID) {
+	if w.client == nil || jid.Server != types.DefaultUserServer {
+		return
+	}
+	nonAD := jid.ToNonAD()
+	key := nonAD.String()
+	w.presenceMu.Lock()
+	if w.presenceSubscribed[key] {
+		w.presenceMu.Unlock()
+		return
+	}
+	w.presenceSubscribed[key] = true
+	w.presenceMu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = w.client.SubscribePresence(ctx, nonAD)
+	}()
+}
+
+func (w *WhatsMeowClient) handlePresenceEvent(evt *events.Presence) {
+	if evt == nil || evt.From.Server != types.DefaultUserServer {
+		return
+	}
+	key := evt.From.ToNonAD().String()
+	var presence string
+	w.presenceMu.Lock()
+	if !evt.Unavailable {
+		delete(w.lastSeenByJID, key)
+		presence = "online"
+	} else {
+		lastSeen := evt.LastSeen
+		if lastSeen.IsZero() {
+			if prev, ok := w.lastSeenByJID[key]; ok {
+				lastSeen = prev
+			} else if w.emittedPresence[key] == "online" {
+				lastSeen = time.Now()
+			}
+		}
+		if !lastSeen.IsZero() {
+			w.lastSeenByJID[key] = lastSeen
+		}
+		if !lastSeen.IsZero() && time.Since(lastSeen) <= 15*time.Minute {
+			presence = "away"
+		} else {
+			presence = "offline"
+		}
+	}
+	prev, hadPrev := w.emittedPresence[key]
+	changed := !hadPrev || prev != presence
+	w.emittedPresence[key] = presence
+	w.presenceMu.Unlock()
+
+	if changed {
+		w.handler.OnPresence(w.accountID, key, presence)
+	}
+}
+
+func (w *WhatsMeowClient) presenceTickerLoop() {
+	w.mu.Lock()
+	ctx := w.ctx
+	w.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			type presenceChange struct {
+				remoteID string
+				presence string
+			}
+			var changes []presenceChange
+			w.presenceMu.Lock()
+			for key, lastSeen := range w.lastSeenByJID {
+				if w.emittedPresence[key] == "away" && time.Since(lastSeen) > 15*time.Minute {
+					w.emittedPresence[key] = "offline"
+					changes = append(changes, presenceChange{
+						remoteID: key,
+						presence: "offline",
+					})
+				}
+			}
+			w.presenceMu.Unlock()
+			for _, ch := range changes {
+				w.handler.OnPresence(w.accountID, ch.remoteID, ch.presence)
+			}
+		}
+	}
 }
 
 func (w *WhatsMeowClient) emitConversation(conv conversationDTO) {

@@ -39,6 +39,7 @@ type TelegramEventHandler interface {
 	OnInboxRead(accountID string, chatRemoteID string, unreadCount int)
 	OnMessageReactionsJSON(accountID string, chatRemoteID string, messageRemoteID string, jsonPayload string)
 	OnArchiveState(accountID string, chatRemoteID string, archived bool)
+	OnPresence(accountID string, chatRemoteID string, presence string)
 	OnIncomingCall(accountID string, chatRemoteID string, peerName string, callID string, isVideo bool)
 	OnCallReadyJSON(accountID string, callID string, jsonPayload string)
 	OnCallSignalingData(accountID string, callID string, dataBase64 string)
@@ -172,6 +173,8 @@ type TelegramClient struct {
 	peers           map[string]tg.InputPeerClass
 	chatTitles      map[string]string
 	userNames       map[int64]string
+	userStatuses    map[int64]tg.UserStatusClass
+	emittedPresence map[int64]string
 	readOutboxMaxID map[string]int
 	peerPhotoIDs     map[string]int64
 	activeCallHashes map[int64]int64
@@ -212,8 +215,17 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 		peers:           make(map[string]tg.InputPeerClass),
 		chatTitles:      make(map[string]string),
 		userNames:       make(map[int64]string),
+		userStatuses:    make(map[int64]tg.UserStatusClass),
+		emittedPresence: make(map[int64]string),
 		readOutboxMaxID: make(map[string]int),
 	}
+
+	dispatcher.OnUserStatus(func(ctx context.Context, e tg.Entities, update *tg.UpdateUserStatus) error {
+		if update != nil {
+			t.updateUserPresence(update.UserID, update.Status, true)
+		}
+		return nil
+	})
 
 	dispatcher.OnNewMessage(func(ctx context.Context, e tg.Entities, update *tg.UpdateNewMessage) error {
 		t.handleLiveMessage(ctx, e, update.GetMessage())
@@ -489,6 +501,7 @@ func (t *TelegramClient) Start() error {
 
 			t.handler.OnConnected(t.accountID, identifier, displayName)
 			_ = t.syncDialogsInternal(ctx, 60)
+			go t.presenceTickerLoop(ctx)
 
 			<-ctx.Done()
 			return ctx.Err()
@@ -952,6 +965,35 @@ func (t *TelegramClient) MarkRead(chatRemoteID string, maxMessageID int) error {
 	_, err := t.client.API().MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{
 		Peer:  peer,
 		MaxID: maxMessageID,
+	})
+	return err
+}
+
+// EditMessage edits an existing text message in a chat via Telegram MTProto.
+func (t *TelegramClient) EditMessage(chatRemoteID string, messageID int, newBody string) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	if messageID <= 0 {
+		return fmt.Errorf("invalid Telegram message id %d", messageID)
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	_, err := t.client.API().MessagesEditMessage(ctx, &tg.MessagesEditMessageRequest{
+		Peer:    peer,
+		ID:      messageID,
+		Message: newBody,
 	})
 	return err
 }
@@ -1662,11 +1704,7 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 			presence := ""
 			if pu, isUserPeer := dlg.GetPeer().(*tg.PeerUser); isUserPeer {
 				if u := entities.Users[pu.UserID]; u != nil {
-					if _, online := u.Status.(*tg.UserStatusOnline); online {
-						presence = "online"
-					} else {
-						presence = "offline"
-					}
+					presence = t.updateUserPresence(pu.UserID, u.Status, false)
 				}
 			}
 			if pc, isChanPeer := dlg.GetPeer().(*tg.PeerChannel); isChanPeer {
@@ -2297,6 +2335,82 @@ func (t *TelegramClient) emitMessages(msgs []messageDTO) {
 		return
 	}
 	t.handler.OnMessagesJSON(t.accountID, string(raw))
+}
+
+func telegramPresenceFromStatus(status tg.UserStatusClass, now int64) string {
+	switch s := status.(type) {
+	case *tg.UserStatusOnline:
+		if now < int64(s.Expires) {
+			return "online"
+		}
+		if now-int64(s.Expires) <= 15*60 {
+			return "away"
+		}
+		return "offline"
+	case *tg.UserStatusOffline:
+		if s.WasOnline > 0 && now-int64(s.WasOnline) <= 15*60 {
+			return "away"
+		}
+		return "offline"
+	default:
+		return "offline"
+	}
+}
+
+func (t *TelegramClient) updateUserPresence(userID int64, status tg.UserStatusClass, emit bool) string {
+	if userID <= 0 {
+		return "offline"
+	}
+	presence := telegramPresenceFromStatus(status, time.Now().Unix())
+	t.mu.Lock()
+	if status != nil {
+		t.userStatuses[userID] = status
+	}
+	prev, hadPrev := t.emittedPresence[userID]
+	changed := !hadPrev || prev != presence
+	t.emittedPresence[userID] = presence
+	t.mu.Unlock()
+
+	if emit && changed {
+		t.handler.OnPresence(t.accountID, "tg-peer:"+strconv.FormatInt(userID, 10), presence)
+	}
+	return presence
+}
+
+func (t *TelegramClient) presenceTickerLoop(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			now := time.Now().Unix()
+			type presenceChange struct {
+				remoteID string
+				presence string
+			}
+			var changes []presenceChange
+
+			t.mu.Lock()
+			for userID, status := range t.userStatuses {
+				next := telegramPresenceFromStatus(status, now)
+				if prev, ok := t.emittedPresence[userID]; !ok || prev != next {
+					t.emittedPresence[userID] = next
+					changes = append(changes, presenceChange{
+						remoteID: "tg-peer:" + strconv.FormatInt(userID, 10),
+						presence: next,
+					})
+				}
+			}
+			t.mu.Unlock()
+
+			for _, ch := range changes {
+				t.handler.OnPresence(t.accountID, ch.remoteID, ch.presence)
+			}
+		}
+	}
 }
 
 func peerRemoteID(peer tg.PeerClass) string {

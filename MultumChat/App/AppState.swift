@@ -145,6 +145,7 @@ public final class AppState {
     }
 
     public var replyTarget: Message?
+    public var editingTarget: Message?
     public var pendingStagedDraft: StagedForwardDraft? = nil
     public var activeSummary: IntelligenceSummary?
     public var smartReplies: [String] = []
@@ -455,6 +456,7 @@ public final class AppState {
         smartReplies = []
         isSelectedChatNearBottom = true
         replyTarget = nil
+        editingTarget = nil
         activeSummary = nil
         isLoadingMessages = false
         isLoadingOlderMessages = false
@@ -1978,6 +1980,24 @@ public final class AppState {
             }
         }
 
+        nativeProtocols.onPresenceChanged = { [weak self] accountID, chatRemoteID, presence in
+            guard let self else { return }
+            if let idx = self.conversations.firstIndex(where: {
+                $0.accountID == accountID && $0.remoteID == chatRemoteID
+            }) {
+                self.conversations[idx].presence = presence
+                self.rebuildSidebarConversations()
+            }
+            self.enqueueNativePersistence { [weak self] in
+                guard let self else { return }
+                try? await store.updateConversationPresence(
+                    accountID: accountID,
+                    remoteID: chatRemoteID,
+                    presence: presence
+                )
+            }
+        }
+
         nativeProtocols.onIncomingCall = { [weak self] accountID, providerID, chatRemoteID, peerName, callID, isVideo in
             guard let self else { return }
             let matchedConv = self.conversations.first(where: {
@@ -2620,6 +2640,53 @@ public final class AppState {
         }
     }
 
+    public func editMessage(_ message: Message, newBody: String) async {
+        let trimmed = newBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard trimmed != message.body.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            if editingTarget?.id == message.id { editingTarget = nil }
+            return
+        }
+        guard let store else { return }
+        guard let conv = (selectedConversation?.id == message.conversationID ? selectedConversation : nil)
+            ?? conversations.first(where: { $0.id == message.conversationID }),
+              let acc = account(for: conv.accountID) else {
+            return
+        }
+
+        let originalIndex = messages.firstIndex(where: { $0.id == message.id })
+        if let originalIndex {
+            messages[originalIndex] = messages[originalIndex].updatingBody(trimmed, isEdited: true)
+        }
+        if editingTarget?.id == message.id {
+            editingTarget = nil
+        }
+
+        do {
+            if !acc.isDemo {
+                if acc.providerID == .whatsapp || acc.providerID == .telegram {
+                    try await nativeProtocols.editMessage(account: acc, conversation: conv, message: message, newBody: trimmed)
+                } else if let provider = registry.provider(for: acc.providerID) {
+                    let creds = keychain.load(for: acc.id)
+                    try await provider.editMessage(account: acc, conversation: conv, message: message, newBody: trimmed, credentials: creds)
+                }
+            }
+            try await store.updateMessageBody(
+                accountID: message.accountID,
+                remoteID: message.remoteID,
+                body: trimmed,
+                isEdited: true
+            )
+            try? await store.refreshConversationPreview(conversationID: conv.id)
+            await reloadAll()
+        } catch {
+            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
+                messages[idx] = message
+            }
+            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Edit failed: \(error.localizedDescription)"
+        }
+    }
+
     public func deleteMessage(_ message: Message) async {
         await deleteMessages([message])
     }
@@ -2654,6 +2721,9 @@ public final class AppState {
                 messages.removeAll { deletedIDs.contains($0.id) }
                 if let replyID = replyTarget?.id, deletedIDs.contains(replyID) {
                     replyTarget = nil
+                }
+                if let editID = editingTarget?.id, deletedIDs.contains(editID) {
+                    editingTarget = nil
                 }
                 try? await store.refreshConversationPreview(conversationID: conv.id)
             } catch {
