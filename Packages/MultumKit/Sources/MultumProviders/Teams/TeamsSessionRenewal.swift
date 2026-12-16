@@ -2,6 +2,11 @@ import Foundation
 import WebKit
 import OSLog
 import MultumCore
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
 
 /// Renews direct API tokens through the account's existing Microsoft browser session.
 /// The web client handles its own MSAL/cookie renewal; messages still use chatsvc.
@@ -51,6 +56,16 @@ public final class TeamsSessionRenewal {
         }
     }
 
+    private static func isTeamsHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased(), !host.isEmpty else { return false }
+        return host == "teams.cloud.microsoft"
+            || host.hasSuffix(".teams.cloud.microsoft")
+            || host == "teams.microsoft.com"
+            || host.hasSuffix(".teams.microsoft.com")
+            || host == "teams.live.com"
+            || host.hasSuffix(".teams.live.com")
+    }
+
     private func renew(account: Account, original: AccountCredentials, keychain: KeychainStore) async throws -> AccountCredentials {
         logger.info("Teams silent session renewal started")
         let configuration = WKWebViewConfiguration()
@@ -58,19 +73,59 @@ public final class TeamsSessionRenewal {
         configuration.defaultWebpagePreferences.preferredContentMode = .desktop
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 860), configuration: configuration)
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+
+        // WebKit throttles JS timers, IndexedDB, and silent MSAL iframes in unattached WKWebViews.
+        #if os(macOS)
+        let hostWindow = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 1280, height: 860),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        hostWindow.isReleasedWhenClosed = false
+        hostWindow.alphaValue = 0
+        hostWindow.ignoresMouseEvents = true
+        hostWindow.contentView = webView
+        hostWindow.orderBack(nil)
+        defer {
+            webView.stopLoading()
+            hostWindow.contentView = nil
+            hostWindow.orderOut(nil)
+            hostWindow.close()
+        }
+        #else
         defer { webView.stopLoading() }
+        #endif
+
         webView.load(URLRequest(url: URL(string: "https://teams.cloud.microsoft/")!))
+        let originalSkype = TeamsChatServiceClient.skypeToken(from: original)
+        let originalExpired = Self.needsRenewal(originalSkype)
+        var loggedDiagnostic = false
         let deadline = Date().addingTimeInterval(75)
+        var elapsed = 0
         while Date() < deadline {
             try await Task.sleep(for: .seconds(2))
-            guard let host = webView.url?.host, ["teams.cloud.microsoft", "teams.microsoft.com", "teams.live.com"].contains(host), !webView.isLoading else { continue }
-            let tokens = await TeamsWebSessionTokens.extract(in: webView, rejectingSkypeToken: TeamsChatServiceClient.skypeToken(from: original))
-            guard let skype = tokens.skypeToken, !Self.needsRenewal(skype), skype != TeamsChatServiceClient.skypeToken(from: original) else { continue }
+            elapsed += 2
+            guard Self.isTeamsHost(webView.url?.host) else { continue }
+            let tokens = await TeamsWebSessionTokens.extract(
+                in: webView,
+                rejectingSkypeToken: originalExpired ? nil : originalSkype
+            )
+            if !loggedDiagnostic && elapsed >= 8 {
+                loggedDiagnostic = true
+                let skypeFresh = tokens.skypeToken.map { !Self.needsRenewal($0) } ?? false
+                logger.info("Teams renewal probe (host=\(webView.url?.host ?? "nil", privacy: .public), hasSkype=\(tokens.skypeToken != nil), skypeFresh=\(skypeFresh), hasMT=\(tokens.mtToken != nil), hasGraph=\(tokens.graphToken != nil), chatsvc=\(tokens.chatsvcURL != nil))")
+            }
+            guard let skype = tokens.skypeToken, !Self.needsRenewal(skype) else { continue }
+            if !originalExpired, skype == originalSkype {
+                // If original wasn't expired, still accept updated cookies/mtToken/chatsvcURL if we don't get a newer token after 12s.
+                if elapsed < 12 { continue }
+            }
             let cookies = await configuration.websiteDataStore.httpCookieStore.allCookies()
             let updated = try keychain.update(for: account.id) { updated in
                 // Never overwrite keys or a sign-in replaced while the page loaded.
                 guard TeamsChatServiceClient.skypeToken(from: updated) == TeamsChatServiceClient.skypeToken(from: original) else { throw CancellationError() }
-                for cookie in cookies where cookie.domain.contains("teams.") || cookie.domain.hasSuffix(".microsoft.com") {
+                for cookie in cookies where cookie.domain.contains("teams.") || cookie.domain.hasSuffix(".microsoft.com") || cookie.domain.hasSuffix(".cloud.microsoft") {
                     updated.cookies[cookie.name] = cookie.value
                 }
                 updated.cookies["_teams_skypetoken"] = skype
@@ -83,7 +138,8 @@ public final class TeamsSessionRenewal {
             logger.info("Teams silent session renewal succeeded")
             return updated
         }
-        logger.warning("Teams silent session renewal timed out; interactive Microsoft sign-in may be required")
+        let finalHost = webView.url?.host ?? "nil"
+        logger.warning("Teams silent session renewal timed out (host=\(finalHost, privacy: .public), loading=\(webView.isLoading)); interactive Microsoft sign-in may be required")
         throw ProviderError.authenticationFailed("Teams could not renew the saved session automatically. Open Teams sign-in in Settings to continue.")
     }
 }

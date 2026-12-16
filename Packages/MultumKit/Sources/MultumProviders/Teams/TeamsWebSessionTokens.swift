@@ -78,8 +78,8 @@ public enum TeamsWebSessionTokens {
             return typeof token === 'string' && token !== rejectedSkypeToken && token.length > 20 && claims && claims.exp * 1000 > Date.now() + 300000;
         };
 
-        const scanObj = (obj) => {
-            if (!obj || typeof obj !== 'object') return;
+        const scanObj = (obj, depth = 0) => {
+            if (!obj || typeof obj !== 'object' || depth > 3) return;
             if (usableSkype(obj.skypeToken) && !skypeToken) {
                 skypeToken = obj.skypeToken;
             }
@@ -106,6 +106,11 @@ public enum TeamsWebSessionTokens {
             }
             if (typeof obj.mri === 'string' && obj.mri.startsWith('8:') && !userMri) {
                 userMri = obj.mri;
+            }
+            if (depth < 3) {
+                for (const val of Object.values(obj)) {
+                    if (val && typeof val === 'object') scanObj(val, depth + 1);
+                }
             }
         };
 
@@ -142,8 +147,10 @@ public enum TeamsWebSessionTokens {
         }
 
         const authzUrls = [
+            'https://authsvc.teams.microsoft.com/v1.0/authz',
             'https://' + (window.location.host || 'teams.cloud.microsoft') + '/api/authsvc/v1.0/authz',
-            'https://teams.cloud.microsoft/api/authsvc/v1.0/authz'
+            'https://teams.cloud.microsoft/api/authsvc/v1.0/authz',
+            'https://teams.microsoft.com/api/authsvc/v1.0/authz'
         ];
 
         if (!skypeToken) {
@@ -201,12 +208,22 @@ public enum TeamsWebSessionTokens {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return (nil, nil, nil, nil, nil, nil)
         }
-        let skype = (json["skypeToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let url = (json["chatsvcUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mri = (json["userMri"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var skype = (json["skypeToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var url = (json["chatsvcUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var mri = (json["userMri"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let mt = (json["mtToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mtURL = (json["mtUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var mtURL = (json["mtUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let graph = (json["graphToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if (skype == nil || skype?.isEmpty == true), let bearer = mt ?? graph, !bearer.isEmpty {
+            if let fetched = await fetchSkypeTokenFromAuthSvc(bearerToken: bearer, rejecting: rejectingSkypeToken) {
+                skype = fetched.skypeToken
+                if url == nil || url?.isEmpty == true { url = fetched.chatsvcURL }
+                if mtURL == nil || mtURL?.isEmpty == true { mtURL = fetched.mtURL }
+                if mri == nil || mri?.isEmpty == true { mri = fetched.userMRI }
+            }
+        }
+
         return (
             skype?.isEmpty == false ? skype : nil,
             url?.isEmpty == false ? url : nil,
@@ -215,6 +232,43 @@ public enum TeamsWebSessionTokens {
             mtURL?.isEmpty == false ? mtURL : nil,
             graph?.isEmpty == false ? graph : nil
         )
+    }
+
+    private static func fetchSkypeTokenFromAuthSvc(
+        bearerToken: String,
+        rejecting: String?
+    ) async -> (skypeToken: String, chatsvcURL: String?, mtURL: String?, userMRI: String?)? {
+        let endpoints = [
+            "https://authsvc.teams.microsoft.com/v1.0/authz",
+            "https://teams.cloud.microsoft/api/authsvc/v1.0/authz",
+            "https://teams.microsoft.com/api/authsvc/v1.0/authz"
+        ]
+        for endpoint in endpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 8
+            req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                continue
+            }
+            let tokensObj = root["tokens"] as? [String: Any]
+            let candidate = ((tokensObj?["skypeToken"] as? String)
+                ?? (root["skypeToken"] as? String)
+                ?? (root["skypetoken"] as? String))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let skype = candidate, !skype.isEmpty, skype != rejecting else { continue }
+            let regionGtms = root["regionGtms"] as? [String: Any]
+            let chatsvc = (regionGtms?["chatService"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mtURL = (regionGtms?["middleTier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mri = (root["mri"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (skype, chatsvc, mtURL, mri)
+        }
+        return nil
     }
 
 }
