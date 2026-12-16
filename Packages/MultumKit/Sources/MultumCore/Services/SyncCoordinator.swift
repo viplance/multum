@@ -103,6 +103,23 @@ public actor SyncCoordinator {
                     try await store.upsertConversation(conv)
                     convCount += 1
                 }
+                if let activeID = prioritizedConversationID,
+                   let receipts = provider as? any MessageReceiptRefreshing,
+                   let active = try await store.fetchConversations(accountID: account.id).first(where: { $0.id == activeID }) {
+                    let local = try await store.fetchMessages(conversationID: activeID, limit: 500)
+                    if local.contains(where: { $0.isOutgoing && ($0.deliveryStatus == .sent || $0.deliveryStatus == .delivered) }) {
+                        // Receipt lookup failure must not prevent ordinary message sync.
+                        if let updated = try? await receipts.refreshMessageReceipts(account: account, conversation: active, messages: local, credentials: credentials),
+                           canPersistSync(accountID: account.id, epoch: epoch) {
+                            let waitingIDs = Set(local.filter { $0.isOutgoing && ($0.deliveryStatus == .sent || $0.deliveryStatus == .delivered) }.map(\.remoteID))
+                            let readIDs = updated.filter { $0.isOutgoing && $0.deliveryStatus == .read && waitingIDs.contains($0.remoteID) }.map(\.remoteID)
+                            if !readIDs.isEmpty {
+                                let changed = try await store.updateDeliveryStatus(accountID: account.id, remoteIDs: readIDs, status: .read)
+                                convCount += changed.count
+                            }
+                        }
+                    }
+                }
                 // Live receivers commit messages and dispatch notifications at arrival.
                 // Their in-memory snapshots must not be treated as complete history.
                 if provider is any LiveMessageReceiving {

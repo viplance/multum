@@ -3,7 +3,7 @@ import MultumCore
 
 /// Google Chat provider supporting Workspace OAuth2 REST API (`chat.googleapis.com`)
 /// and local `chat.google.com` isolated web sessions for personal Gmail accounts.
-public struct GoogleChatProvider: MessengerProvider {
+public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
     public let descriptor = ProviderDescriptor(
         id: .googleChat,
         displayName: "Google Chat",
@@ -156,6 +156,11 @@ public struct GoogleChatProvider: MessengerProvider {
         }
 
         return parsed.sorted { $0.timestamp < $1.timestamp }
+    }
+
+    public func refreshMessageReceipts(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws -> [Message] {
+        try await GoogleChatDynamiteClient.refreshReadReceipts(account: account, conversation: conversation,
+                                                              messages: messages, cookies: credentials.cookies)
     }
 
     public func sendMessage(

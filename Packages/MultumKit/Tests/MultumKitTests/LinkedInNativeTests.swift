@@ -40,4 +40,20 @@ struct LinkedInNativeTests {
         #expect(chat.remoteID == "li:thread" && chat.lastMessagePreview == "Latest")
         #expect(chat.avatarURL == "https://media.licdn.com/avatar")
     }
+
+    @Test("LinkedIn receipt snapshots update acknowledged outgoing messages only")
+    func receiptSnapshot() throws {
+        let account = Account(providerID: .linkedin, displayName: "Work", accountIdentifier: "me")
+        let chat = Conversation(accountID: account.id, providerID: .linkedin, remoteID: "li:thread", title: "Peer")
+        let messages = [1_700_000_000.0, 1_700_000_020.0].enumerated().map { index, time in
+            Message(conversationID: chat.id, accountID: account.id, providerID: .linkedin, remoteID: "m\(index)",
+                    senderID: "self", senderName: "You", body: "Hello", timestamp: Date(timeIntervalSince1970: time), isOutgoing: true)
+        }
+        let updated = try LinkedInNativeMapper.applyingReadReceipts(json: #"{"readThrough":1700000010000,"messageIDs":[]}"#, to: messages)
+        #expect(updated[0].deliveryStatus == .read)
+        #expect(updated[1].deliveryStatus == .sent)
+        let exact = try LinkedInNativeMapper.applyingReadReceipts(json: #"{"readThrough":0,"messageIDs":["m1"]}"#, to: messages)
+        #expect(exact[0].deliveryStatus == .sent && exact[1].deliveryStatus == .read)
+    }
+
 }

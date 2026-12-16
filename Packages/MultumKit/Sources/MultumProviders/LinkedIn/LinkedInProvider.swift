@@ -3,7 +3,7 @@ import MultumCore
 
 /// Local LinkedIn Messaging provider using Voyager session cookies (`li_at` + `JSESSIONID`)
 /// with linkedingo embedded locally; the WebView is used for interactive sign-in.
-public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading, OlderMessagesLoading, AccountHistoryRefreshPreparing {
+public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading, OlderMessagesLoading, AccountHistoryRefreshPreparing, MessageReceiptRefreshing {
     public let descriptor = ProviderDescriptor(
         id: .linkedin,
         displayName: "LinkedIn",
@@ -54,6 +54,11 @@ public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading
 
     public func loadOlderMessages(account: Account, conversation: Conversation, before oldestMessage: Message?, credentials: AccountCredentials) async throws -> [Message] {
         try await LinkedInNativeService.shared.olderMessages(account: account, conversation: conversation, before: oldestMessage, credentials: credentials)
+    }
+
+    public func refreshMessageReceipts(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws -> [Message] {
+        try await LinkedInNativeService.shared.refreshReadReceipts(account: account, conversation: conversation,
+                                                                   messages: messages, credentials: credentials)
     }
 
     public func sendMessage(account: Account, conversation: Conversation, body: String, replyTo: Message?, subject: String?, credentials: AccountCredentials) async throws -> Message {

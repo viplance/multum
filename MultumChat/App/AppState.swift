@@ -423,6 +423,9 @@ public final class AppState {
             let loaded = try await store.fetchMessages(conversationID: id, limit: 500)
             guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
             messages = loaded
+            if let conversation = selectedConversation {
+                Task { await self.refreshReceiptStatuses(conversation: conversation) }
+            }
             scheduleMediaPrefetch(for: id)
             let replies = await intelligenceEngine.quickReplies(for: loaded)
             guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
@@ -1979,6 +1982,27 @@ public final class AppState {
             default:
                 break
             }
+        }
+    }
+
+    private func refreshReceiptStatuses(conversation: Conversation) async {
+        guard let store, let account = account(for: conversation.accountID), !account.isDemo,
+              let receipts = registry.provider(for: account.providerID) as? any MessageReceiptRefreshing else { return }
+        let generation = conversationSelectionGeneration
+        do {
+            let local = try await store.fetchMessages(conversationID: conversation.id, limit: 500)
+            let waiting = Set(local.filter { $0.isOutgoing && ($0.deliveryStatus == .sent || $0.deliveryStatus == .delivered) }.map(\.remoteID))
+            guard !waiting.isEmpty else { return }
+            let updated = try await receipts.refreshMessageReceipts(account: account, conversation: conversation,
+                                                                      messages: local, credentials: keychain.load(for: account.id))
+            let read = updated.filter { $0.isOutgoing && $0.deliveryStatus == .read && waiting.contains($0.remoteID) }.map(\.remoteID)
+            guard !read.isEmpty else { return }
+            _ = try await store.updateDeliveryStatus(accountID: account.id, remoteIDs: read, status: .read)
+            if selectedConversationID == conversation.id, conversationSelectionGeneration == generation {
+                messages = try await store.fetchMessages(conversationID: conversation.id, limit: 500)
+            }
+        } catch {
+            // Receipts can be hidden by the recipient or unavailable independently of history.
         }
     }
 

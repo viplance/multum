@@ -1811,7 +1811,19 @@ public final class WebSessionBridge {
                 }
 
                 if (!body && !replyToPreview && attachments.length === 0) continue;
-                items.push({ remoteID, isOutgoing, deliveryStatus: isOutgoing ? 'sent' : 'read', sender, body, replyToSender, replyToPreview, timeText, attachments, reactions });
+                const receiptLabels = Array.from(node.querySelectorAll('[data-read-receipt], [aria-label], [data-tooltip], [title], [alt]'))
+                    .map(el => [el.getAttribute('aria-label'), el.getAttribute('data-tooltip'), el.getAttribute('title'), el.getAttribute('alt')].filter(Boolean).join(' '));
+                const hasPeerReceipt = Boolean(node.querySelector('[data-read-receipt="true"]'))
+                    || receiptLabels.some(label => /(?:read|seen) by (?!you\\b)|прочитано:|просмотрено:/i.test(label));
+                const deliveryStatus = isOutgoing ? (hasPeerReceipt ? 'read' : 'sent') : 'read';
+                items.push({ remoteID, isOutgoing, deliveryStatus, sender, body, replyToSender, replyToPreview, timeText, attachments, reactions });
+            }
+            let lastRead = -1;
+            for (let index = 0; index < items.length; index++) {
+                if (items[index].isOutgoing && items[index].deliveryStatus === 'read') lastRead = index;
+            }
+            for (let index = 0; index < lastRead; index++) {
+                if (items[index].isOutgoing) items[index].deliveryStatus = 'read';
             }
             return JSON.stringify(items);
         })();

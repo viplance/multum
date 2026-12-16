@@ -74,21 +74,29 @@ type clientAPI interface {
 }
 
 type Session struct {
-	historyGate     chan struct{}
-	historyRetryAt  time.Time
-	historyRetry    historyRetryPolicy
-	mu              sync.Mutex
-	client          clientAPI
-	jar             *li.StringCookieJar
-	accountID       string
-	userAgent       string
-	self            li.URN
-	conversations   map[string]li.Conversation
-	messages        map[string]li.Message
-	media           map[string]string
-	prevCursor      map[string]string
-	nextInboxCursor string
-	inboxCursors    map[string]bool
+	stopped             bool
+	receiptHTTP         *http.Client
+	receiptCancel       context.CancelFunc
+	receiptAttempts     map[string]time.Time
+	readThrough         map[string]int64
+	seenMessageIDs      map[string]map[string]bool
+	messageThreads      map[string]string
+	pendingSeenReceipts map[string]map[string]li.SeenReceipt
+	historyGate         chan struct{}
+	historyRetryAt      time.Time
+	historyRetry        historyRetryPolicy
+	mu                  sync.Mutex
+	client              clientAPI
+	jar                 *li.StringCookieJar
+	accountID           string
+	userAgent           string
+	self                li.URN
+	conversations       map[string]li.Conversation
+	messages            map[string]li.Message
+	media               map[string]string
+	prevCursor          map[string]string
+	nextInboxCursor     string
+	inboxCursors        map[string]bool
 }
 
 func NewClient(accountID, cookiesJSON string) (*Session, error) {
@@ -128,11 +136,12 @@ func NewClient(accountID, cookiesJSON string) (*Session, error) {
 	if s.userAgent == "" {
 		s.userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
 	}
+	s.receiptHTTP = &http.Client{Jar: jar, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	s.client = s.newAPIClient(li.URN{})
 	return s, nil
 }
 func (s *Session) newAPIClient(user li.URN) *li.Client {
-	client := li.NewClient(s.context(), user, s.jar, "", "", "", li.Handlers{})
+	client := li.NewClient(s.context(), user, s.jar, "", "", "", li.Handlers{DecoratedEvent: s.handleReceiptEvent})
 	client.SetBrowserHeaders(http.Header{"User-Agent": {s.userAgent}})
 	return client
 }
@@ -186,6 +195,10 @@ func apiError(err error) error {
 }
 func (s *Session) ensureStarted(ctx context.Context) (clientAPI, li.URN, error) {
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return nil, li.URN{}, errors.New("LinkedIn session is closed")
+	}
 	if !s.self.IsEmpty() {
 		client, self := s.client, s.self
 		s.mu.Unlock()
@@ -204,9 +217,17 @@ func (s *Session) ensureStarted(ctx context.Context) (clientAPI, li.URN, error) 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped {
+		return nil, li.URN{}, errors.New("LinkedIn session is closed")
+	}
 	if s.self.IsEmpty() {
 		s.self = profile.MiniProfile.EntityURN
 		s.client = s.newAPIClient(s.self)
+		realtimeCtx, cancel := context.WithCancel(s.context())
+		s.receiptCancel = cancel
+		if realtime, ok := s.client.(interface{ RealtimeConnect(context.Context) error }); ok {
+			_ = realtime.RealtimeConnect(realtimeCtx)
+		}
 	}
 	return s.client, s.self, nil
 }
@@ -380,6 +401,7 @@ func (s *Session) SyncLatestMessagesJSON(remoteID string) (string, error) {
 		return "", errors.New("LinkedIn returned an unsupported history response")
 	}
 
+	s.refreshSeenReceipts(ctx, remoteID, urn)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.prevCursor == nil {
@@ -437,6 +459,20 @@ func (s *Session) SyncOlderMessagesJSON(remoteID string, beforeTimestamp float64
 	return s.encodeMessagesLocked(remoteID, page.Elements)
 }
 func (s *Session) encodeMessagesLocked(remoteID string, elements []li.Message) (string, error) {
+	if s.messageThreads == nil {
+		s.messageThreads = map[string]string{}
+	}
+	for _, m := range elements {
+		if !m.EntityURN.IsEmpty() {
+			id := m.EntityURN.String()
+			s.messages[id] = m
+			s.messageThreads[id] = remoteID
+			for _, receipt := range s.pendingSeenReceipts[id] {
+				s.applySeenReceiptLocked(remoteID, receipt)
+			}
+			delete(s.pendingSeenReceipts, id)
+		}
+	}
 	result := []message{}
 	seen := map[string]bool{}
 	for _, m := range elements {
@@ -511,7 +547,7 @@ func (s *Session) convert(m li.Message, remoteID string) message {
 	name, _ := participant(m.Sender)
 	mine := m.Sender.EntityURN.ID() == s.self.ID()
 	out := message{RemoteID: m.EntityURN.String(), ConversationRemoteID: remoteID, SenderID: m.Sender.EntityURN.String(), SenderName: name, Body: m.Body.Text, Timestamp: float64(m.DeliveredAt.UnixMilli()) / 1000, IsOutgoing: mine, DeliveryStatus: "sent", Attachments: []attachment{}, Reactions: []reaction{}}
-	if !mine {
+	if !mine || s.seenMessageIDs[remoteID][m.EntityURN.String()] || (s.readThrough[remoteID] > 0 && !m.DeliveredAt.IsZero() && m.DeliveredAt.UnixMilli() <= s.readThrough[remoteID]) {
 		out.DeliveryStatus = "read"
 	}
 	add := func(name, mime string, size int64, raw string) {

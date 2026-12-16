@@ -102,4 +102,36 @@ struct GoogleChatDynamiteTests {
         #expect(messages[1].isOutgoing == true)
         #expect(abs(messages[1].timestamp.timeIntervalSince1970 - 1_734_112_000.5) < 0.01)
     }
+
+    @Test("Recipient watermarks update old outgoing messages without using our own read state")
+    func recipientReadReceipts() throws {
+        let account = Account(providerID: .googleChat, displayName: "Google Chat", accountIdentifier: "me@gmail.com")
+        let conversation = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:dm/peer", title: "Alice")
+        let outgoing = [1_700_000_000.0, 1_700_000_020.0].enumerated().map { index, time in
+            Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat,
+                    remoteID: "out-\(index)", senderID: "self-id", senderName: "You", body: "Hello",
+                    timestamp: Date(timeIntervalSince1970: time), isOutgoing: true, deliveryStatus: .sent)
+        }
+        let payload: [Any] = [[], NSNull(), NSNull(), NSNull(), NSNull(), [true, [
+            [NSNull(), "1700000010000000", [["peer-id"], "Alice", NSNull(), "alice@gmail.com"]],
+            [NSNull(), "1800000000000000", [["self-id"], "Me", NSNull(), "me@gmail.com"]]
+        ]]]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let updated = GoogleChatDynamiteClient.applyingReadReceipts(from: data, to: outgoing, account: account, conversation: conversation, selfUserID: "self-id")
+        #expect(updated[0].deliveryStatus == .read)
+        #expect(updated[1].deliveryStatus == .sent)
+    }
+
+    @Test("Disabled or missing Google read receipts do not invent a read acknowledgement")
+    func missingOrDisabledReceipts() throws {
+        let account = Account(providerID: .googleChat, displayName: "Google Chat", accountIdentifier: "me@gmail.com")
+        let chat = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:dm/peer", title: "Alice")
+        let message = Message(conversationID: chat.id, accountID: account.id, providerID: .googleChat,
+                              remoteID: "out", senderID: "self-id", senderName: "You", body: "Hello", isOutgoing: true)
+        for payload in [[], [[], NSNull(), NSNull(), NSNull(), NSNull(), [false, [[NSNull(), "1800000000000000", [["peer-id"], "Alice"]]]]]] {
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            #expect(GoogleChatDynamiteClient.applyingReadReceipts(from: data, to: [message], account: account, conversation: chat).first?.deliveryStatus == .sent)
+        }
+    }
+
 }

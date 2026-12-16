@@ -71,13 +71,59 @@ public enum GoogleChatDynamiteClient: Sendable {
             30,
             10,
             10,
-            NSNull(),
+            [1, 3],
             NSNull(),
             NSNull(),
             groupIDPayload(for: conversation.remoteID)
         ]
         let data = try await postJSPB(endpoint: "list_topics", payload: payload, cookies: cookies)
         return parseTopicMessages(from: data, account: account, conversation: conversation)
+    }
+
+    public static func refreshReadReceipts(account: Account, conversation: Conversation, messages: [Message], cookies: [String: String]) async throws -> [Message] {
+        guard hasDynamiteCookies(cookies) else { return [] }
+        let payload: [Any] = [NSNull(), 1, 1, 1, [1, 3], NSNull(), NSNull(), groupIDPayload(for: conversation.remoteID)]
+        let data = try await postJSPB(endpoint: "list_topics", payload: payload, cookies: cookies)
+        let selfID = try? await GoogleChatSelfIdentity.shared.userID(accountID: account.id, session: sha1Hex(primarySAPISID(from: cookies) ?? "")) {
+            let response = try await postJSPB(endpoint: "get_self_user_status", payload: [], cookies: cookies)
+            guard let root = try JSONSerialization.jsonObject(with: stripXSSI(response)) as? [Any],
+                  let status = root.first as? [Any], let user = status.first as? [Any],
+                  let id = user.first as? String, !id.isEmpty else { throw URLError(.cannotParseResponse) }
+            return id
+        }
+        return applyingReadReceipts(from: data, to: messages, account: account, conversation: conversation, selfUserID: selfID)
+    }
+
+    internal static func applyingReadReceipts(from data: Data, to messages: [Message], account: Account,
+                                             conversation: Conversation, selfUserID: String? = nil) -> [Message] {
+        guard let root = try? JSONSerialization.jsonObject(with: stripXSSI(data)) as? [Any],
+              root.count > 5, let receiptSet = root[5] as? [Any], receiptSet.count > 1,
+              receiptSet[0] as? Bool == true, let receipts = receiptSet[1] as? [[Any]] else { return messages }
+        let identity = account.accountIdentifier.lowercased()
+        var selfIDs = Set(messages.filter(\.isOutgoing).map(\.senderID).filter { !$0.isEmpty && $0 != "You" })
+        if let selfUserID { selfIDs.insert(selfUserID) }
+        var readThrough: Date?
+        for receipt in receipts {
+            guard receipt.count > 2, let date = extractTimestampAtom(receipt[1]),
+                  let user = receipt[2] as? [Any], !user.isEmpty else { continue }
+            let id = (user[0] as? [Any])?.first as? String ?? (user[0] as? String ?? "")
+            let name = user.count > 1 ? (user[1] as? String ?? "") : ""
+            let email = user.count > 3 ? (user[3] as? String ?? "") : ""
+            if id.isEmpty || selfIDs.contains(id) || (!identity.isEmpty && email.lowercased() == identity) { continue }
+            // Without our user ID, require an explicit peer identity; never treat
+            // an unknown account's own read watermark as the recipient's receipt.
+            let knownPeer = (!email.isEmpty && identity.contains("@") && email.lowercased() != identity)
+                || (!conversation.isGroup && !name.isEmpty && name == conversation.title)
+                || messages.contains { !$0.isOutgoing && $0.senderID == id }
+            guard selfUserID != nil || knownPeer else { continue }
+            if readThrough == nil || date > readThrough! { readThrough = date }
+        }
+        guard let readThrough else { return messages }
+        return messages.map { message in
+            guard message.isOutgoing, message.deliveryStatus == .sent || message.deliveryStatus == .delivered,
+                  message.timestamp <= readThrough else { return message }
+            return message.updatingDeliveryStatus(.read)
+        }
     }
 
     public static func sendMessage(
@@ -214,7 +260,8 @@ public enum GoogleChatDynamiteClient: Sendable {
             ))
         }
 
-        return result.sorted { $0.timestamp < $1.timestamp }
+        return applyingReadReceipts(from: data, to: result.sorted { $0.timestamp < $1.timestamp },
+                                    account: account, conversation: conversation)
     }
 
     // MARK: - Private Parsing Helpers
@@ -628,5 +675,17 @@ public enum GoogleChatDynamiteClient: Sendable {
             )
         }
         return data
+    }
+}
+
+private actor GoogleChatSelfIdentity {
+    static let shared = GoogleChatSelfIdentity()
+    private var ids: [String: String] = [:]
+    func userID(accountID: UUID, session: String, load: @Sendable () async throws -> String) async throws -> String {
+        let key = accountID.uuidString + "|" + session
+        if let id = ids[key] { return id }
+        let id = try await load()
+        ids[key] = id
+        return id
     }
 }

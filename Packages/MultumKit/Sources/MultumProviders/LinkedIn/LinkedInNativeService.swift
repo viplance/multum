@@ -23,6 +23,14 @@ private final class LinkedInNativeSession: @unchecked Sendable {
         let value = (credentials.cookies["_linkedin_user_agent"] ?? "") + "\u{0}" + (credentials.cookies["li_at"] ?? credentials.secrets["li_at"] ?? "") + "\u{0}" + (credentials.cookies["JSESSIONID"] ?? "")
         return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+    func readReceipts(_ remoteID: String) throws -> String {
+        var error: NSError?
+        let json = client.readReceiptsJSON(remoteID, error: &error)
+        if let error { throw error }
+        return json
+    }
+    func stop() { client.stop() }
+
     func conversations() throws -> String {
         var error: NSError?
         let json = client.syncConversationsJSON(&error)
@@ -82,7 +90,11 @@ public actor LinkedInNativeService {
                                      _ operation: @escaping @Sendable (LinkedInNativeSession) throws -> T) async throws -> T {
         let session: LinkedInNativeSession
         if let cached = sessions[account.id], cached.signature == LinkedInNativeSession.signature(credentials) { session = cached }
-        else { session = try LinkedInNativeSession(account: account, credentials: credentials); sessions[account.id] = session }
+        else {
+            if let previous = sessions.removeValue(forKey: account.id) { Task.detached { previous.stop() } }
+            session = try LinkedInNativeSession(account: account, credentials: credentials)
+            sessions[account.id] = session
+        }
         let result = try await Task.detached(priority: .userInitiated) { try operation(session) }.value
         if let cookies = try? await Task.detached(operation: { try session.cookies() }).value {
             var saved = KeychainStore.shared.load(for: account.id)
@@ -123,6 +135,13 @@ public actor LinkedInNativeService {
         defer { latestMessageLoads[key] = nil }
         return try await pending.value
     }
+    public func refreshReadReceipts(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws -> [Message] {
+        let json = try await perform(account: account, credentials: credentials) { session in
+            try session.readReceipts(conversation.remoteID)
+        }
+        return try LinkedInNativeMapper.applyingReadReceipts(json: json, to: messages)
+    }
+
     public func olderMessages(account: Account, conversation: Conversation, before oldestMessage: Message?, credentials: AccountCredentials) async throws -> [Message] {
         let beforeTimestamp = oldestMessage?.timestamp.timeIntervalSince1970 ?? 0
         let json = try await perform(account: account, credentials: credentials) { session in
@@ -177,13 +196,28 @@ public actor LinkedInNativeService {
     public func prepareForHistoryRefresh(accountID: UUID) async {
         let pending = latestMessageLoads.filter { $0.key.accountID == accountID }.map(\.value)
         for task in pending { _ = try? await task.value }
-        sessions.removeValue(forKey: accountID)
+        if let previous = sessions.removeValue(forKey: accountID) { await Task.detached { previous.stop() }.value }
     }
 
-    public func disconnect(accountID: UUID) { sessions.removeValue(forKey: accountID) }
+    public func disconnect(accountID: UUID) async {
+        if let previous = sessions.removeValue(forKey: accountID) { await Task.detached { previous.stop() }.value }
+    }
 }
 
 public enum LinkedInNativeMapper {
+    public static func applyingReadReceipts(json: String, to messages: [Message]) throws -> [Message] {
+        struct ReadState: Decodable { let readThrough: Int64; let messageIDs: [String] }
+        let state = try JSONDecoder().decode(ReadState.self, from: Data(json.utf8))
+        let ids = Set(state.messageIDs)
+        return messages.map { message in
+            guard message.isOutgoing, message.deliveryStatus == .sent || message.deliveryStatus == .delivered else { return message }
+            if ids.contains(message.remoteID) || (state.readThrough > 0 && message.timestamp.timeIntervalSince1970 * 1000 <= Double(state.readThrough)) {
+                return message.updatingDeliveryStatus(.read)
+            }
+            return message
+        }
+    }
+
     private struct Chat: Decodable {
         let remoteID: String
         let title: String
