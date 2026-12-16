@@ -960,11 +960,17 @@ func (t *TelegramClient) MarkRead(chatRemoteID string, maxMessageID int) error {
 			},
 			MaxID: maxMessageID,
 		})
+		_, _ = t.client.API().MessagesReadReactions(ctx, &tg.MessagesReadReactionsRequest{
+			Peer: peer,
+		})
 		return err
 	}
 	_, err := t.client.API().MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{
 		Peer:  peer,
 		MaxID: maxMessageID,
+	})
+	_, _ = t.client.API().MessagesReadReactions(ctx, &tg.MessagesReadReactionsRequest{
+		Peer: peer,
 	})
 	return err
 }

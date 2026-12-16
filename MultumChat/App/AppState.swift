@@ -1874,6 +1874,12 @@ public final class AppState {
                     reaction: reaction
                 ), convID == self.selectedConversationID {
                     self.messages = (try? await store.fetchMessages(conversationID: convID, limit: 500)) ?? self.messages
+                    if self.isSelectedChatNearBottom,
+                       let conv = self.selectedConversation,
+                       let acc = self.account(for: conv.accountID),
+                       !acc.isDemo {
+                        self.nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: self.messages)
+                    }
                 }
             }
         }
@@ -1889,6 +1895,12 @@ public final class AppState {
                     reactions: reactions
                 ), convID == self.selectedConversationID {
                     self.messages = (try? await store.fetchMessages(conversationID: convID, limit: 500)) ?? self.messages
+                    if self.isSelectedChatNearBottom,
+                       let conv = self.selectedConversation,
+                       let acc = self.account(for: conv.accountID),
+                       !acc.isDemo {
+                        self.nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: self.messages)
+                    }
                 }
             }
         }
