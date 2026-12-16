@@ -10,7 +10,16 @@ import CallKit
 @MainActor
 @Observable
 public final class CallCoordinator: NSObject {
-    public private(set) var activeSession: CallSession?
+    public private(set) var activeSession: CallSession? {
+        didSet {
+            let keepsAwake: Bool
+            switch activeSession?.state {
+            case .dialing?, .ringing?, .connected?: keepsAwake = true
+            default: keepsAwake = false
+            }
+            sleepPrevention.setCallActive(keepsAwake)
+        }
+    }
     public private(set) var isMuted: Bool = false
     public private(set) var isCameraEnabled: Bool = false
     public private(set) var isSpeakerEnabled: Bool = true
@@ -21,6 +30,7 @@ public final class CallCoordinator: NSObject {
     public var onAcceptCall: (@MainActor (CallSession) async -> Void)?
     public var onEndOrDeclineCall: (@MainActor (CallSession) async -> Void)?
 
+    @ObservationIgnored private let sleepPrevention: any CallSleepPreventing
     private var timerTask: Task<Void, Never>?
 
     #if os(iOS)
@@ -28,6 +38,12 @@ public final class CallCoordinator: NSObject {
     #endif
 
     public override init() {
+        sleepPrevention = CallSleepPrevention()
+        super.init()
+    }
+
+    init(sleepPrevention: any CallSleepPreventing) {
+        self.sleepPrevention = sleepPrevention
         super.init()
     }
 
@@ -138,6 +154,7 @@ public final class CallCoordinator: NSObject {
                 }
             }
         }
+        sleepPrevention.setCallActive(false)
         micLevel = 0
         elapsedSeconds = 0
     }

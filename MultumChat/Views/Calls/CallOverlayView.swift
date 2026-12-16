@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import Observation
 import MultumCore
 #if os(macOS)
 import AppKit
@@ -27,6 +28,18 @@ struct CallOverlayView: View {
                 Text(descriptor?.displayName ?? currentSession.providerID.rawValue)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
+                #if os(macOS)
+                Button {
+                    CallWindowController.shared.toggleFullScreen()
+                } label: {
+                    Label(
+                        CallWindowController.shared.isFullScreen ? "Exit Full Screen" : "Full Screen",
+                        systemImage: CallWindowController.shared.isFullScreen
+                            ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                    )
+                }
+                .buttonStyle(.bordered)
+                #endif
                 Text(formattedDuration(coordinator.elapsedSeconds))
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -206,7 +219,7 @@ struct CallOverlayView: View {
         }
         .padding(24)
         #if os(macOS)
-        .frame(minWidth: 480, maxWidth: .infinity, minHeight: 440, maxHeight: .infinity)
+        .frame(minWidth: 560, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
         #endif
     }
 
@@ -217,9 +230,11 @@ struct CallOverlayView: View {
 
 #if os(macOS)
 @MainActor
+@Observable
 final class CallWindowController: NSObject, NSWindowDelegate {
     static let shared = CallWindowController()
     private var window: NSWindow?
+    private(set) var isFullScreen = false
     private weak var appState: AppState?
     private var currentSessionID: UUID?
     private var suppressEndOnClose = false
@@ -232,16 +247,9 @@ final class CallWindowController: NSObject, NSWindowDelegate {
         if let existing = window {
             existing.title = session.peerName
             if sessionChanged || existing.contentViewController == nil {
-                existing.contentViewController = NSHostingController(
-                    rootView: CallOverlayView(session: session).environment(appState)
-                )
+                existing.contentViewController = makeHost(session: session, appState: appState)
             }
             if !existing.isVisible {
-                let savedFrame = existing.frame
-                existing.setContentSize(
-                    NSSize(width: max(savedFrame.width, 520), height: max(savedFrame.height, 500))
-                )
-                existing.center()
                 existing.makeKeyAndOrderFront(nil)
             } else if sessionChanged {
                 existing.makeKeyAndOrderFront(nil)
@@ -249,24 +257,45 @@ final class CallWindowController: NSObject, NSWindowDelegate {
             return
         }
 
-        let host = NSHostingController(
-            rootView: CallOverlayView(session: session).environment(appState)
-        )
+        let host = makeHost(session: session, appState: appState)
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         win.title = session.peerName
-        win.minSize = NSSize(width: 480, height: 440)
+        win.contentMinSize = NSSize(width: 560, height: 520)
+        win.collectionBehavior.insert(.fullScreenPrimary)
+        win.standardWindowButton(.zoomButton)?.isEnabled = true
         win.isReleasedWhenClosed = false
         win.delegate = self
         win.contentViewController = host
-        win.setContentSize(NSSize(width: 520, height: 500))
+        win.setContentSize(NSSize(width: 760, height: 640))
         win.center()
         win.makeKeyAndOrderFront(nil)
         self.window = win
+    }
+
+    private func makeHost(session: CallSession, appState: AppState) -> NSHostingController<some View> {
+        let host = NSHostingController(
+            rootView: CallOverlayView(session: session).environment(appState)
+        )
+        // Let the user size the window; video frames must not drive window constraints.
+        host.sizingOptions = []
+        return host
+    }
+
+    func toggleFullScreen() {
+        window?.toggleFullScreen(nil)
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        isFullScreen = true
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        isFullScreen = false
     }
 
     func close() {
