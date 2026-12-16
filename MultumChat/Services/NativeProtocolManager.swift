@@ -28,6 +28,7 @@ public final class NativeProtocolManager {
     public var onPinStateChanged: (@MainActor (UUID, String, Bool) -> Void)?
     public var onAccountIdentifierDetected: (@MainActor (UUID, String) -> Void)?
     public var onSyncStatusChange: (@MainActor (UUID, Bool, String?) -> Void)?
+    public var onConnectionStateChange: (@MainActor (UUID, Bool) -> Void)?
     public var onIncomingCall: (@MainActor (UUID, ProviderID, String, String, String, Bool) -> Void)?
     public var onCallReady: (@MainActor (UUID, TelegramCallReadyPayload) -> Void)?
     public var onCallSignalingData: (@MainActor (UUID, String, String) -> Void)?
@@ -751,6 +752,7 @@ public final class NativeProtocolManager {
                         self.connectedIdentifierByAccount[id] = "WhatsApp"
                     }
                     self.authStatusByAccount[id] = "Connected"
+                    self.onConnectionStateChange?(id, true)
                     if !forAuth || self.whatsAppSyncTimers[id] != nil {
                         self.markWhatsAppSyncActivity(accountID: id, idleSeconds: 4.0)
                     }
@@ -763,6 +765,7 @@ public final class NativeProtocolManager {
                     self.isConnectedByAccount[id] = false
                     self.authStatusByAccount[id] = reason
                     self.whatsAppSyncTimers.removeValue(forKey: id)?.cancel()
+                    self.onConnectionStateChange?(id, false)
                     self.onSyncStatusChange?(id, false, nil)
                     protocolLogger.warning("WhatsApp disconnected (\(id.uuidString, privacy: .public)): \(reason, privacy: .public)")
                 }
@@ -883,6 +886,7 @@ public final class NativeProtocolManager {
                         self.onAccountIdentifierDetected?(id, resolved)
                     }
                     self.authStatusByAccount[id] = "Connected"
+                    self.onConnectionStateChange?(id, true)
                     if !forAuth, let activeSession = self.telegramSessions[id] {
                         self.syncTelegramDialogs(accountID: id, session: activeSession)
                     }
@@ -895,6 +899,7 @@ public final class NativeProtocolManager {
                     self.isConnectedByAccount[id] = false
                     self.authErrorByAccount[id] = reason
                     self.authStatusByAccount[id] = "Disconnected: \(reason)"
+                    self.onConnectionStateChange?(id, false)
                     self.onSyncStatusChange?(id, false, reason)
                     protocolLogger.warning("Telegram disconnected (\(id.uuidString, privacy: .public)): \(reason, privacy: .public)")
                 }

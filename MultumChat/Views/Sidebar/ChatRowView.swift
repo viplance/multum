@@ -10,6 +10,7 @@ struct ChatRowView: View {
     let conversation: Conversation
     let descriptor: ProviderDescriptor?
     let accountLabel: String?
+    var isDisconnected: Bool = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -21,8 +22,19 @@ struct ChatRowView: View {
                     brandColorHex: descriptor?.brandColorHex ?? "#64748B",
                     size: 40
                 )
+                .overlay {
+                    if isDisconnected {
+                        Circle()
+                            .fill(Color.black.opacity(0.45))
+                    }
+                }
 
-                MessengerBadgeView(descriptor: descriptor, fallbackID: conversation.providerID, size: 17)
+                MessengerBadgeView(
+                    descriptor: descriptor,
+                    fallbackID: conversation.providerID,
+                    size: 17,
+                    isDimmed: isDisconnected
+                )
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .stroke(.background, lineWidth: 1.5)

@@ -5,6 +5,24 @@ public struct SyncSummary: Sendable, Equatable {
     public let updatedConversations: Int
     public let newMessages: Int
     public let errors: [String]
+    public let succeededAccountIDs: Set<UUID>
+    public let failedAccountIDs: Set<UUID>
+
+    public init(
+        syncedAccounts: Int,
+        updatedConversations: Int,
+        newMessages: Int,
+        errors: [String],
+        succeededAccountIDs: Set<UUID> = [],
+        failedAccountIDs: Set<UUID> = []
+    ) {
+        self.syncedAccounts = syncedAccounts
+        self.updatedConversations = updatedConversations
+        self.newMessages = newMessages
+        self.errors = errors
+        self.succeededAccountIDs = succeededAccountIDs
+        self.failedAccountIDs = failedAccountIDs
+    }
 }
 
 /// Resource-conscious background sync coordinator that adapts sync intervals to
@@ -84,6 +102,8 @@ public actor SyncCoordinator {
         var convCount = 0
         var msgCount = 0
         var errors: [String] = []
+        var succeededAccountIDs: Set<UUID> = []
+        var failedAccountIDs: Set<UUID> = []
 
         accountLoop: for account in accounts where !account.isDemo {
             guard !refreshingAccountIDs.contains(account.id) else { continue }
@@ -124,6 +144,7 @@ public actor SyncCoordinator {
                 // Their in-memory snapshots must not be treated as complete history.
                 if provider is any LiveMessageReceiving {
                     syncedCount += 1
+                    succeededAccountIDs.insert(account.id)
                     continue accountLoop
                 }
                 let persistedRows = try await store.fetchConversations(accountID: account.id)
@@ -184,8 +205,10 @@ public actor SyncCoordinator {
                     }
                 }
                 syncedCount += 1
+                succeededAccountIDs.insert(account.id)
             } catch {
                 guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
+                failedAccountIDs.insert(account.id)
                 errors.append("\(account.displayName): \(error.localizedDescription)")
             }
         }
@@ -194,7 +217,9 @@ public actor SyncCoordinator {
             syncedAccounts: syncedCount,
             updatedConversations: convCount,
             newMessages: msgCount,
-            errors: errors
+            errors: errors,
+            succeededAccountIDs: succeededAccountIDs,
+            failedAccountIDs: failedAccountIDs
         )
     }
 }

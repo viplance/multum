@@ -110,7 +110,8 @@ struct ChatSidebarView: View {
                                 FilterChip(
                                     title: desc.shortName,
                                     colorHex: desc.brandColorHex,
-                                    isSelected: appState.selectedProviderFilter == desc.id
+                                    isSelected: appState.selectedProviderFilter == desc.id,
+                                    isDimmed: appState.isProviderDisconnected(desc.id)
                                 ) {
                                     appState.selectedProviderFilter = (appState.selectedProviderFilter == desc.id) ? nil : desc.id
                                 }
@@ -379,7 +380,8 @@ struct ChatSidebarView: View {
             descriptor: appState.registry.descriptor(for: conv.providerID),
             accountLabel: appState.hasMultipleAccounts(for: conv.providerID)
                 ? appState.account(for: conv.accountID)?.displayName
-                : nil
+                : nil,
+            isDisconnected: appState.isAccountDisconnected(conv.accountID)
         )
 
         // Give List a constant row count without inspecting every row body.
@@ -521,6 +523,7 @@ private struct FilterChip: View {
     let title: String
     var colorHex: String? = nil
     let isSelected: Bool
+    var isDimmed: Bool = false
     let action: () -> Void
 
     var body: some View {
@@ -534,6 +537,12 @@ private struct FilterChip: View {
                     Capsule(style: .continuous)
                         .fill(backgroundColor)
                 )
+                .overlay {
+                    if isDimmed {
+                        Capsule(style: .continuous)
+                            .fill(Color.black.opacity(0.45))
+                    }
+                }
                 .overlay(
                     Capsule(style: .continuous)
                         .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)

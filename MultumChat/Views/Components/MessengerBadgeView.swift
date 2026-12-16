@@ -5,6 +5,7 @@ struct MessengerBadgeView: View {
     let descriptor: ProviderDescriptor?
     let fallbackID: ProviderID
     var size: CGFloat = 24
+    var isDimmed: Bool = false
 
     private var color: Color {
         Color(hex: descriptor?.brandColorHex ?? "#64748B")
@@ -21,6 +22,10 @@ struct MessengerBadgeView: View {
             Image(systemName: iconName)
                 .font(.system(size: size * 0.52, weight: .semibold))
                 .foregroundStyle(.white)
+            if isDimmed {
+                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                    .fill(Color.black.opacity(0.45))
+            }
         }
         .frame(width: size, height: size)
         .accessibilityLabel(descriptor?.displayName ?? fallbackID.rawValue)

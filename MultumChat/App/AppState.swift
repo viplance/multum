@@ -157,6 +157,51 @@ public final class AppState {
     public private(set) var downloadingAttachmentIDs: Set<UUID> = []
     public private(set) var attachmentErrorByID: [UUID: String] = [:]
     public private(set) var refreshingAccountIDs: Set<UUID> = []
+    public private(set) var disconnectedAccountIDs: Set<UUID> = []
+
+    public func isAccountDisconnected(_ accountID: UUID) -> Bool {
+        disconnectedAccountIDs.contains(accountID)
+    }
+
+    public func isProviderDisconnected(_ providerID: ProviderID) -> Bool {
+        accounts.contains { !$0.isDemo && $0.providerID == providerID && disconnectedAccountIDs.contains($0.id) }
+    }
+
+    private func markAccountConnected(_ accountID: UUID) {
+        disconnectedAccountIDs.remove(accountID)
+    }
+
+    private func markAccountDisconnected(_ accountID: UUID) {
+        disconnectedAccountIDs.insert(accountID)
+    }
+
+    private func applySyncSummaryConnectionStates(_ summary: SyncSummary) {
+        for id in summary.succeededAccountIDs {
+            disconnectedAccountIDs.remove(id)
+        }
+        for id in summary.failedAccountIDs {
+            disconnectedAccountIDs.insert(id)
+        }
+    }
+
+    private static func isConnectionOrAuthError(_ errorText: String) -> Bool {
+        let lower = errorText.lowercased()
+        return lower.contains("401")
+            || lower.contains("unauthorized")
+            || lower.contains("sign in")
+            || lower.contains("sign-in")
+            || lower.contains("session expired")
+            || lower.contains("rejected")
+            || lower.contains("authentication")
+            || lower.contains("not connected")
+            || lower.contains("disconnected")
+            || lower.contains("offline")
+            || lower.contains("timed out")
+            || lower.contains("network")
+            || lower.contains("connection")
+            || lower.contains("logged out")
+            || lower.contains("not linked")
+    }
     public var isSyncing: Bool = false
     public var syncStatusMessage: String?
     public private(set) var syncingAccounts: [UUID: SyncingAccountNotice] = [:]
@@ -253,6 +298,7 @@ public final class AppState {
             await syncCoordinator?.startPeriodicSync { [weak self] summary in
                 Task { @MainActor in
                     guard let self else { return }
+                    self.applySyncSummaryConnectionStates(summary)
                     if summary.newMessages > 0 || summary.updatedConversations > 0 {
                         await self.reloadAll()
                     }
@@ -523,6 +569,9 @@ public final class AppState {
                                 }
                             }
                         } catch {
+                            if Self.isConnectionOrAuthError(error.localizedDescription) {
+                                self.markAccountDisconnected(acc.id)
+                            }
                             guard self.selectedConversationID == id,
                                   self.conversationSelectionGeneration == generation else { return }
                             self.failedMessageLoadConversationID = id
@@ -1494,6 +1543,7 @@ public final class AppState {
             pendingLatestHistorySyncUntil[syncKey] = Date().addingTimeInterval(10)
             nativeProtocols.syncMessages(account: acc, conversation: conv)
         }
+        applySyncSummaryConnectionStates(summary)
         await reloadAll()
         if !summary.errors.isEmpty {
             lastSyncBanner = summary.errors.joined(separator: "; ")
@@ -1507,6 +1557,7 @@ public final class AppState {
             if nativeProtocols.hasSavedSession(for: acc.id, providerID: acc.providerID) {
                 nativeProtocols.connect(account: acc)
             } else {
+                markAccountDisconnected(acc.id)
                 unlinkedLabels.append("\(desc.displayName) (\(acc.displayName))")
             }
         }
@@ -1755,6 +1806,15 @@ public final class AppState {
             }
         }
 
+        nativeProtocols.onConnectionStateChange = { [weak self] accountID, isConnected in
+            guard let self else { return }
+            if isConnected {
+                self.markAccountConnected(accountID)
+            } else {
+                self.markAccountDisconnected(accountID)
+            }
+        }
+
         nativeProtocols.onSyncStatusChange = { [weak self] accountID, isSyncingNow, errorText in
             guard let self else { return }
             let acc = self.account(for: accountID)
@@ -1768,6 +1828,9 @@ public final class AppState {
                     self.isLoadingMessages = false
                 }
                 if let errorText, !errorText.isEmpty {
+                    if Self.isConnectionOrAuthError(errorText) {
+                        self.markAccountDisconnected(accountID)
+                    }
                     self.lastSyncBanner = "\(label): \(errorText)"
                 }
             }
@@ -2101,6 +2164,7 @@ public final class AppState {
                 for conv in synced {
                     try await store.upsertConversation(conv, authoritativePreview: provider is any AuthoritativeConversationPreviewProviding)
                 }
+                self.markAccountConnected(account.id)
                 await self.reloadAll()
                 if let selected = self.selectedConversation, selected.accountID == account.id {
                     let messages = try await provider.syncMessages(account: account, conversation: selected, credentials: credentials)
@@ -2108,6 +2172,7 @@ public final class AppState {
                     await self.reloadAll()
                 }
             } catch {
+                self.markAccountDisconnected(account.id)
                 self.lastSyncBanner = "\(descriptor.displayName) sync error: \(error.localizedDescription)"
             }
         }

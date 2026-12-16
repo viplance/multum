@@ -226,7 +226,12 @@ struct ChatDetailView: View {
 
     private var headerIdentity: some View {
         HStack(spacing: 12) {
-            MessengerBadgeView(descriptor: descriptor, fallbackID: conversation.providerID, size: 32)
+            MessengerBadgeView(
+                descriptor: descriptor,
+                fallbackID: conversation.providerID,
+                size: 32,
+                isDimmed: appState.isAccountDisconnected(conversation.accountID)
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(conversation.title)
