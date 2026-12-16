@@ -8,10 +8,10 @@ API transport. LinkedIn now uses the linkedingo client embedded in the existing
 Go XCFramework, without a Matrix service or a hosted proxy.
 
 The existing interactive web sign-in remains responsible for Google authorization
-and checkpoints. Done validates the native API profile before closing the sign-in sheet. The native
+and checkpoints. Automatic completion (or Done) validates the native API profile before closing the sign-in sheet, and triggers only after LinkedIn Messaging renders chat rows (or a stable empty shell) with no open OAuth popups. The native
 client uses `li_at` and `JSESSIONID`, selected for the API host/path and isolated by
 account UUID, with the same User-Agent used by web sign-in. A failed API validation
-leaves sign-in open and does not save an authenticated account. Updated cookies are saved only if the
+leaves sign-in open with a retryable Done action and does not save an authenticated account. Updated cookies are saved only if the
 Keychain account still matches the session that produced them. Neither cookies nor
 message bodies are logged. Dependency revisions and license notices are pinned.
 

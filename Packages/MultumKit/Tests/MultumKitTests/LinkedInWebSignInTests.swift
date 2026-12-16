@@ -38,10 +38,12 @@ struct LinkedInWebSignInTests {
         #expect(try await probe(url: "https://www.linkedin.com/login", html: shell) == "waiting")
     }
 
-    @Test("A loaded messaging shell supports both empty and populated inboxes")
+    @Test("A loaded messaging shell is distinguished from rendered chat rows and busy skeletons")
     func acceptsMessagingShell() async throws {
-        #expect(try await probe(url: "https://www.linkedin.com/messaging/", html: "<div class='msg-conversations-container'></div>") == "ready")
+        #expect(try await probe(url: "https://www.linkedin.com/messaging/", html: "<div class='msg-conversations-container'></div>") == "shell")
         #expect(try await probe(url: "https://www.linkedin.com/messaging/thread/123/", html: "<div class='msg-conversation-listitem'>Chat</div>") == "ready")
+        #expect(try await probe(url: "https://www.linkedin.com/messaging/", html: "<ul class='msg-conversations-container__conversations-list'><li>Chat</li></ul>") == "ready")
+        #expect(try await probe(url: "https://www.linkedin.com/messaging/", html: "<div class='msg-conversations-container' aria-busy='true'><div class='msg-conversation-listitem'>Skeleton</div></div>") == "shell")
         #expect(try await probe(url: "https://www.linkedin.com/messaging/", html: "Loading") == "loading")
         #expect(try await probe(url: "https://www.linkedin.com/feed/", html: "<nav>Feed</nav>") == "loading")
     }
@@ -73,6 +75,26 @@ struct LinkedInWebSignInTests {
         #expect(!LinkedInWebSignIn.hasSessionCookies([try cookie("li_at", domain: ".google.com"), session]))
         #expect(!LinkedInWebSignIn.hasSessionCookies([try cookie("li_at", expires: Date.distantPast), session]))
         #expect(LinkedInWebSignIn.hasSessionCookies([try cookie("li_at"), session]))
+    }
+
+    @Test("Cookie signature requires a valid li_at and JSESSIONID pair and changes when cookies rotate")
+    func tracksSessionCookieSignature() throws {
+        func cookie(_ name: String, value: String) throws -> HTTPCookie {
+            try #require(HTTPCookie(properties: [.name: name, .value: value, .domain: "www.linkedin.com", .path: "/"]))
+        }
+        let jsession1 = try cookie("JSESSIONID", value: "ajax:1")
+        let jsession2 = try cookie("JSESSIONID", value: "ajax:2")
+        let liAt1 = try cookie("li_at", value: "token-1")
+        let liAt2 = try cookie("li_at", value: "token-2")
+
+        #expect(LinkedInWebSignIn.sessionCookieSignature([jsession1]) == nil)
+        #expect(LinkedInWebSignIn.sessionCookieSignature([liAt1]) == nil)
+
+        let sig1 = try #require(LinkedInWebSignIn.sessionCookieSignature([liAt1, jsession1]))
+        let sig2 = try #require(LinkedInWebSignIn.sessionCookieSignature([liAt2, jsession1]))
+        let sig3 = try #require(LinkedInWebSignIn.sessionCookieSignature([liAt1, jsession2]))
+        #expect(sig1 != sig2)
+        #expect(sig1 != sig3)
     }
 }
 #endif

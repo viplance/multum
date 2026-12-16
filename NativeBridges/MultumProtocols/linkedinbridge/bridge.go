@@ -74,15 +74,18 @@ type clientAPI interface {
 }
 
 type Session struct {
-	mu            sync.Mutex
-	client        clientAPI
-	jar           *li.StringCookieJar
-	accountID     string
-	userAgent     string
-	self          li.URN
-	conversations map[string]li.Conversation
-	messages      map[string]li.Message
-	media         map[string]string
+	mu              sync.Mutex
+	client          clientAPI
+	jar             *li.StringCookieJar
+	accountID       string
+	userAgent       string
+	self            li.URN
+	conversations   map[string]li.Conversation
+	messages        map[string]li.Message
+	media           map[string]string
+	prevCursor      map[string]string
+	nextInboxCursor string
+	inboxCursors    map[string]bool
 }
 
 func NewClient(accountID, cookiesJSON string) (*Session, error) {
@@ -109,7 +112,15 @@ func NewClient(accountID, cookiesJSON string) (*Session, error) {
 		list = append(list, &http.Cookie{Name: name, Value: value, Path: "/", Secure: true})
 	}
 	jar.SetCookies(li.CookieBaseURL, list)
-	s := &Session{jar: jar, accountID: accountID, conversations: map[string]li.Conversation{}, messages: map[string]li.Message{}, media: map[string]string{}}
+	s := &Session{
+		jar:           jar,
+		accountID:     accountID,
+		conversations: map[string]li.Conversation{},
+		messages:      map[string]li.Message{},
+		media:         map[string]string{},
+		prevCursor:    map[string]string{},
+		inboxCursors:  map[string]bool{},
+	}
 	s.userAgent = cookies["_linkedin_user_agent"]
 	if s.userAgent == "" {
 		s.userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
@@ -123,11 +134,10 @@ func (s *Session) newAPIClient(user li.URN) *li.Client {
 	return client
 }
 func (s *Session) Validate() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.context(), 25*time.Second)
 	defer cancel()
-	return s.start(ctx)
+	_, _, err := s.ensureStarted(ctx)
+	return err
 }
 func (s *Session) context() context.Context {
 	log := zerolog.Nop()
@@ -167,20 +177,35 @@ func apiError(err error) error {
 	}
 	return errors.New("LinkedIn API request failed; retry or reconnect the account")
 }
-func (s *Session) start(ctx context.Context) error {
+func (s *Session) ensureStarted(ctx context.Context) (clientAPI, li.URN, error) {
+	s.mu.Lock()
 	if !s.self.IsEmpty() {
-		return nil
+		client, self := s.client, s.self
+		s.mu.Unlock()
+		return client, self, nil
 	}
-	profile, err := s.client.GetCurrentUserProfile(ctx)
+	client := s.client
+	s.mu.Unlock()
+
+	profile, err := client.GetCurrentUserProfile(ctx)
 	if err != nil {
-		return apiError(err)
+		return nil, li.URN{}, apiError(err)
 	}
 	if profile == nil || profile.MiniProfile.EntityURN.IsEmpty() {
-		return errors.New("LinkedIn did not return an authenticated profile")
+		return nil, li.URN{}, errors.New("LinkedIn did not return an authenticated profile")
 	}
-	s.self = profile.MiniProfile.EntityURN
-	s.client = s.newAPIClient(s.self)
-	return nil
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.self.IsEmpty() {
+		s.self = profile.MiniProfile.EntityURN
+		s.client = s.newAPIClient(s.self)
+	}
+	return s.client, s.self, nil
+}
+func (s *Session) start(ctx context.Context) error {
+	_, _, err := s.ensureStarted(ctx)
+	return err
 }
 func threadID(urn li.URN) string {
 	id := urn.ID()
@@ -189,11 +214,19 @@ func threadID(urn li.URN) string {
 	}
 	return "li:" + id
 }
-func (s *Session) thread(remoteID string) (li.Conversation, error) {
-	if c, ok := s.conversations[remoteID]; ok {
-		return c, nil
+func (s *Session) threadURN(remoteID string) (li.URN, li.ConversationState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.conversations[remoteID]; ok && !c.EntityURN.IsEmpty() {
+		return c.EntityURN, c.State, nil
 	}
-	return li.Conversation{}, errors.New("LinkedIn conversation is absent from the native inbox; sync the account first")
+	if strings.HasPrefix(remoteID, "li:") && !s.self.IsEmpty() {
+		id := strings.TrimSpace(strings.TrimPrefix(remoteID, "li:"))
+		if id != "" {
+			return li.NewURN(fmt.Sprintf("urn:li:msg_conversation:(%s,%s)", s.self.String(), id)), "", nil
+		}
+	}
+	return li.URN{}, "", errors.New("LinkedIn conversation is absent from the native inbox; sync the account first")
 }
 func participant(p li.MessagingParticipant) (name, photo string) {
 	t := p.ParticipantType
@@ -225,25 +258,53 @@ func participant(p li.MessagingParticipant) (name, photo string) {
 	return
 }
 func (s *Session) SyncConversationsJSON() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(s.context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(s.context(), 45*time.Second)
 	defer cancel()
-	if err := s.start(ctx); err != nil {
+	client, self, err := s.ensureStarted(ctx)
+	if err != nil {
 		return "", err
 	}
+
+	page1, err := client.GetConversationsPage(ctx, "")
+	if err != nil {
+		return "", apiError(err)
+	}
+	if page1 == nil {
+		return "", errors.New("LinkedIn returned an unsupported inbox response")
+	}
+
+	pages := []*li.CollectionResponse[li.ConversationCursorMetadata, li.Conversation]{page1}
+
+	s.mu.Lock()
+	if s.inboxCursors == nil {
+		s.inboxCursors = map[string]bool{}
+	}
+	if s.nextInboxCursor == "" && page1.Metadata.NextCursor != "" && !s.inboxCursors[page1.Metadata.NextCursor] {
+		s.nextInboxCursor = page1.Metadata.NextCursor
+	}
+	backfillCursor := s.nextInboxCursor
+	s.mu.Unlock()
+
+	if backfillCursor != "" {
+		if olderPage, olderErr := client.GetConversationsPage(ctx, backfillCursor); olderErr == nil && olderPage != nil {
+			pages = append(pages, olderPage)
+			s.mu.Lock()
+			s.inboxCursors[backfillCursor] = true
+			next := olderPage.Metadata.NextCursor
+			if next != "" && !s.inboxCursors[next] {
+				s.nextInboxCursor = next
+			} else {
+				s.nextInboxCursor = ""
+			}
+			s.mu.Unlock()
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	result := []conversation{}
 	seen := map[string]bool{}
-	cursor := ""
-	cursors := map[string]bool{}
-	for {
-		page, err := s.client.GetConversationsPage(ctx, cursor)
-		if err != nil {
-			return "", apiError(err)
-		}
-		if page == nil {
-			return "", errors.New("LinkedIn returned an unsupported inbox response")
-		}
+	for _, page := range pages {
 		for _, c := range page.Elements {
 			if c.EntityURN.IsEmpty() {
 				return "", errors.New("LinkedIn conversation identifier is missing")
@@ -258,7 +319,7 @@ func (s *Session) SyncConversationsJSON() (string, error) {
 			names := []string{}
 			photo := ""
 			for _, p := range c.ConversationParticipants {
-				if p.EntityURN.ID() != s.self.ID() {
+				if p.EntityURN.ID() != self.ID() {
 					name, image := participant(p)
 					names = append(names, name)
 					if photo == "" {
@@ -286,67 +347,96 @@ func (s *Session) SyncConversationsJSON() (string, error) {
 			}
 			result = append(result, conversation{id, title, c.GroupChat, unread, c.LastActivityAt.Unix(), preview, photo})
 		}
-		next := page.Metadata.NextCursor
-		if next == "" {
-			break
-		}
-		if cursors[next] {
-			return "", errors.New("LinkedIn repeated an inbox cursor; history was not truncated silently")
-		}
-		cursors[next] = true
-		cursor = next
 	}
 	sort.SliceStable(result, func(i, j int) bool { return result[i].LastMessageTimestamp > result[j].LastMessageTimestamp })
 	data, err := json.Marshal(result)
 	return string(data), err
 }
-func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(s.context(), 3*time.Minute)
+func (s *Session) SyncLatestMessagesJSON(remoteID string) (string, error) {
+	ctx, cancel := context.WithTimeout(s.context(), 45*time.Second)
 	defer cancel()
-	if err := s.start(ctx); err != nil {
-		return "", err
-	}
-	c, err := s.thread(remoteID)
+	client, _, err := s.ensureStarted(ctx)
 	if err != nil {
 		return "", err
 	}
-	page, err := s.client.GetMessagesBefore(ctx, c.EntityURN, time.Now().Add(time.Second), 100)
+	urn, _, err := s.threadURN(remoteID)
+	if err != nil {
+		return "", err
+	}
+	page, err := client.GetMessagesBefore(ctx, urn, time.Now().Add(time.Second), 50)
 	if err != nil {
 		return "", apiError(err)
 	}
+	if page == nil {
+		return "", errors.New("LinkedIn returned an unsupported history response")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.prevCursor == nil {
+		s.prevCursor = map[string]string{}
+	}
+	s.prevCursor[remoteID] = page.Metadata.PrevCursor
+	return s.encodeMessagesLocked(remoteID, page.Elements)
+}
+func (s *Session) SyncOlderMessagesJSON(remoteID string, beforeTimestamp float64) (string, error) {
+	ctx, cancel := context.WithTimeout(s.context(), 45*time.Second)
+	defer cancel()
+	client, _, err := s.ensureStarted(ctx)
+	if err != nil {
+		return "", err
+	}
+	urn, _, err := s.threadURN(remoteID)
+	if err != nil {
+		return "", err
+	}
+
+	s.mu.Lock()
+	cursor := s.prevCursor[remoteID]
+	s.mu.Unlock()
+
+	var page *li.CollectionResponse[li.MessageMetadata, li.Message]
+	if cursor != "" {
+		page, err = client.GetMessagesWithPrevCursor(ctx, urn, cursor, 50)
+	} else if beforeTimestamp > 0 {
+		page, err = client.GetMessagesBefore(ctx, urn, time.UnixMilli(int64(beforeTimestamp*1000)), 50)
+	} else {
+		return "[]", nil
+	}
+	if err != nil {
+		return "", apiError(err)
+	}
+	if page == nil {
+		return "", errors.New("LinkedIn returned an unsupported history response")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.prevCursor == nil {
+		s.prevCursor = map[string]string{}
+	}
+	nextCursor := page.Metadata.PrevCursor
+	if nextCursor != "" && nextCursor == cursor {
+		s.prevCursor[remoteID] = ""
+	} else {
+		s.prevCursor[remoteID] = nextCursor
+	}
+	return s.encodeMessagesLocked(remoteID, page.Elements)
+}
+func (s *Session) encodeMessagesLocked(remoteID string, elements []li.Message) (string, error) {
 	result := []message{}
 	seen := map[string]bool{}
-	cursors := map[string]bool{}
-	for {
-		if page == nil {
-			return "", errors.New("LinkedIn returned an unsupported history response")
+	for _, m := range elements {
+		if m.EntityURN.IsEmpty() {
+			return "", errors.New("LinkedIn message identifier is missing")
 		}
-		for _, m := range page.Elements {
-			if m.EntityURN.IsEmpty() {
-				return "", errors.New("LinkedIn message identifier is missing")
-			}
-			id := m.EntityURN.String()
-			s.messages[id] = m
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			result = append(result, s.convert(m, remoteID))
+		id := m.EntityURN.String()
+		s.messages[id] = m
+		if seen[id] {
+			continue
 		}
-		cursor := page.Metadata.PrevCursor
-		if cursor == "" {
-			break
-		}
-		if cursors[cursor] {
-			return "", errors.New("LinkedIn repeated a history cursor; history was not truncated silently")
-		}
-		cursors[cursor] = true
-		page, err = s.client.GetMessagesWithPrevCursor(ctx, c.EntityURN, cursor, 100)
-		if err != nil {
-			return "", apiError(err)
-		}
+		seen[id] = true
+		result = append(result, s.convert(m, remoteID))
 	}
 	sort.SliceStable(result, func(i, j int) bool {
 		if result[i].Timestamp == result[j].Timestamp {
@@ -356,6 +446,45 @@ func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
 	})
 	data, err := json.Marshal(result)
 	return string(data), err
+}
+func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
+	ctx, cancel := context.WithTimeout(s.context(), 3*time.Minute)
+	defer cancel()
+	client, _, err := s.ensureStarted(ctx)
+	if err != nil {
+		return "", err
+	}
+	urn, _, err := s.threadURN(remoteID)
+	if err != nil {
+		return "", err
+	}
+	page, err := client.GetMessagesBefore(ctx, urn, time.Now().Add(time.Second), 100)
+	if err != nil {
+		return "", apiError(err)
+	}
+	all := []li.Message{}
+	cursors := map[string]bool{}
+	for {
+		if page == nil {
+			return "", errors.New("LinkedIn returned an unsupported history response")
+		}
+		all = append(all, page.Elements...)
+		cursor := page.Metadata.PrevCursor
+		if cursor == "" {
+			break
+		}
+		if cursors[cursor] {
+			return "", errors.New("LinkedIn repeated a history cursor; history was not truncated silently")
+		}
+		cursors[cursor] = true
+		page, err = client.GetMessagesWithPrevCursor(ctx, urn, cursor, 100)
+		if err != nil {
+			return "", apiError(err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.encodeMessagesLocked(remoteID, all)
 }
 func validURL(raw string) bool {
 	u, err := url.Parse(raw)
@@ -463,43 +592,45 @@ func (s *Session) convert(m li.Message, remoteID string) message {
 	return out
 }
 func (s *Session) send(ctx context.Context, remoteID, body, replyID string, render []li.SendRenderContent) (string, error) {
-	if err := s.start(ctx); err != nil {
+	client, _, err := s.ensureStarted(ctx)
+	if err != nil {
 		return "", err
 	}
-	c, err := s.thread(remoteID)
+	urn, state, err := s.threadURN(remoteID)
 	if err != nil {
 		return "", err
 	}
 	if replyID != "" {
+		s.mu.Lock()
 		original, ok := s.messages[replyID]
+		s.mu.Unlock()
 		if !ok {
 			return "", errors.New("Sync the original LinkedIn message before replying")
 		}
 		render = append(render, li.SendRenderContent{RepliedMessageContent: &li.SendRepliedMessage{OriginalSenderURN: original.Sender.EntityURN, OriginalSendAt: original.DeliveredAt, OriginalMessageURN: original.EntityURN, MessageBody: original.Body}})
 	}
-	response, err := s.client.SendMessage(ctx, c.EntityURN, li.SendMessageBody{Text: body}, render, uuid.NewString(), c.State)
+	response, err := client.SendMessage(ctx, urn, li.SendMessageBody{Text: body}, render, uuid.NewString(), state)
 	if err != nil {
 		return "", apiError(err)
 	}
 	if response == nil || response.Data.EntityURN.IsEmpty() {
 		return "", errors.New("LinkedIn did not confirm the sent message identifier")
 	}
+	s.mu.Lock()
 	s.messages[response.Data.EntityURN.String()] = response.Data
+	s.mu.Unlock()
 	return response.Data.EntityURN.String(), nil
 }
 func (s *Session) SendText(remoteID, body, replyID string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.context(), 45*time.Second)
 	defer cancel()
 	return s.send(ctx, remoteID, body, replyID, nil)
 }
 func (s *Session) SendAttachment(remoteID, path, mime, body, replyID string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.context(), 2*time.Minute)
 	defer cancel()
-	if err := s.start(ctx); err != nil {
+	client, _, err := s.ensureStarted(ctx)
+	if err != nil {
 		return "", err
 	}
 	file, err := os.Open(path)
@@ -511,7 +642,7 @@ func (s *Session) SendAttachment(remoteID, path, mime, body, replyID string) (st
 	if err != nil || info.Size() > 20_000_000 {
 		return "", errors.New("LinkedIn attachment exceeds 20 MB or is not readable")
 	}
-	urn, err := s.client.UploadMedia(ctx, li.MediaUploadTypeFileAttachment, filepath.Base(path), mime, int(info.Size()), file)
+	urn, err := client.UploadMedia(ctx, li.MediaUploadTypeFileAttachment, filepath.Base(path), mime, int(info.Size()), file)
 	if err != nil {
 		return "", apiError(err)
 	}
@@ -519,11 +650,10 @@ func (s *Session) SendAttachment(remoteID, path, mime, body, replyID string) (st
 	return s.send(ctx, remoteID, body, replyID, render)
 }
 func (s *Session) React(messageID, emoji, previous string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.context(), 45*time.Second)
 	defer cancel()
-	if err := s.start(ctx); err != nil {
+	client, _, err := s.ensureStarted(ctx)
+	if err != nil {
 		return err
 	}
 	urn := li.NewURN(messageID)
@@ -534,23 +664,22 @@ func (s *Session) React(messageID, emoji, previous string) error {
 		if previous == "" {
 			return nil
 		}
-		return apiError(s.client.RemoveReaction(ctx, urn, previous))
+		return apiError(client.RemoveReaction(ctx, urn, previous))
 	}
-	return apiError(s.client.SendReaction(ctx, urn, emoji))
+	return apiError(client.SendReaction(ctx, urn, emoji))
 }
 func (s *Session) MarkRead(remoteID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.context(), 30*time.Second)
 	defer cancel()
-	if err := s.start(ctx); err != nil {
-		return err
-	}
-	c, err := s.thread(remoteID)
+	client, _, err := s.ensureStarted(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = s.client.MarkConversationRead(ctx, c.EntityURN)
+	urn, _, err := s.threadURN(remoteID)
+	if err != nil {
+		return err
+	}
+	_, err = client.MarkConversationRead(ctx, urn)
 	return apiError(err)
 }
 func (s *Session) DownloadMedia(payload string) ([]byte, error) {

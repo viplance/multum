@@ -827,7 +827,7 @@ func (w *WhatsMeowClient) processIncomingMessage(evt *events.Message) {
 	chatJID := evt.Info.Chat
 	isGroup := chatJID.Server == types.GroupServer
 	fallbackTitle := ""
-	if !isGroup {
+	if !isGroup && !evt.Info.IsFromMe {
 		fallbackTitle = evt.Info.PushName
 	}
 	title := w.resolveChatTitle(chatJID, "", fallbackTitle)
@@ -1079,18 +1079,18 @@ func (w *WhatsMeowClient) handleReactionMessage(evt *events.Message, react *waE2
 }
 
 func (w *WhatsMeowClient) resolveChatTitle(chatJID types.JID, primary string, fallback string) string {
-	for _, candidate := range []string{strings.TrimSpace(primary), strings.TrimSpace(fallback)} {
-		if candidate != "" {
-			return candidate
-		}
+	if candidate := strings.TrimSpace(primary); candidate != "" {
+		return candidate
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if chatJID.Server == types.GroupServer {
-		if info, err := w.client.GetGroupInfo(ctx, chatJID); err == nil && strings.TrimSpace(info.Name) != "" {
-			return strings.TrimSpace(info.Name)
+		if w.client != nil {
+			if info, err := w.client.GetGroupInfo(ctx, chatJID); err == nil && strings.TrimSpace(info.Name) != "" {
+				return strings.TrimSpace(info.Name)
+			}
 		}
-	} else if w.client.Store.Contacts != nil {
+	} else if w.client != nil && w.client.Store != nil && w.client.Store.Contacts != nil {
 		if contact, err := w.client.Store.Contacts.GetContact(ctx, chatJID); err == nil && contact.Found {
 			for _, name := range []string{contact.FullName, contact.PushName, contact.BusinessName, contact.FirstName} {
 				if strings.TrimSpace(name) != "" {
@@ -1098,6 +1098,9 @@ func (w *WhatsMeowClient) resolveChatTitle(chatJID types.JID, primary string, fa
 				}
 			}
 		}
+	}
+	if candidate := strings.TrimSpace(fallback); candidate != "" {
+		return candidate
 	}
 	if chatJID.User != "" {
 		if chatJID.Server == types.DefaultUserServer {

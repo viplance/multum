@@ -29,6 +29,18 @@ private final class LinkedInNativeSession: @unchecked Sendable {
         if let error { throw error }
         return json
     }
+    func latestMessages(_ remoteID: String) throws -> String {
+        var error: NSError?
+        let json = client.syncLatestMessagesJSON(remoteID, error: &error)
+        if let error { throw error }
+        return json
+    }
+    func olderMessages(_ remoteID: String, beforeTimestamp: Double) throws -> String {
+        var error: NSError?
+        let json = client.syncOlderMessagesJSON(remoteID, beforeTimestamp: beforeTimestamp, error: &error)
+        if let error { throw error }
+        return json
+    }
     func messages(_ remoteID: String) throws -> String {
         var error: NSError?
         let json = client.syncMessagesJSON(remoteID, error: &error)
@@ -88,16 +100,20 @@ public actor LinkedInNativeService {
     }
     public func messages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
         let json = try await perform(account: account, credentials: credentials) { session in
-            // A restored app can open a persisted conversation before inbox synchronization completes.
-            _ = try session.conversations()
-            return try session.messages(conversation.remoteID)
+            try session.latestMessages(conversation.remoteID)
+        }
+        return try LinkedInNativeMapper.messages(json: json, account: account, conversation: conversation)
+    }
+    public func olderMessages(account: Account, conversation: Conversation, before oldestMessage: Message?, credentials: AccountCredentials) async throws -> [Message] {
+        let beforeTimestamp = oldestMessage?.timestamp.timeIntervalSince1970 ?? 0
+        let json = try await perform(account: account, credentials: credentials) { session in
+            try session.olderMessages(conversation.remoteID, beforeTimestamp: beforeTimestamp)
         }
         return try LinkedInNativeMapper.messages(json: json, account: account, conversation: conversation)
     }
     public func send(account: Account, conversation: Conversation, body: String, replyTo: Message?, credentials: AccountCredentials) async throws -> Message {
         let id = try await perform(account: account, credentials: credentials) { session in
-            _ = try session.conversations()
-            if replyTo != nil { _ = try session.messages(conversation.remoteID) }
+            if replyTo != nil { _ = try? session.latestMessages(conversation.remoteID) }
             return try session.send(conversation.remoteID, body: body, replyID: replyTo?.remoteID ?? "")
         }
         return Message(conversationID: conversation.id, accountID: account.id, providerID: .linkedin, remoteID: id,
@@ -108,8 +124,7 @@ public actor LinkedInNativeService {
                                replyTo: Message?, credentials: AccountCredentials) async throws -> Message {
         let mime = UTType(filenameExtension: fileURL.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         let id = try await perform(account: account, credentials: credentials) { session in
-            _ = try session.conversations()
-            if replyTo != nil { _ = try session.messages(conversation.remoteID) }
+            if replyTo != nil { _ = try? session.latestMessages(conversation.remoteID) }
             return try session.sendAttachment(conversation.remoteID, path: fileURL.path, mime: mime, body: caption, replyID: replyTo?.remoteID ?? "")
         }
         return Message(conversationID: conversation.id, accountID: account.id, providerID: .linkedin, remoteID: id,
@@ -123,7 +138,6 @@ public actor LinkedInNativeService {
     }
     public func markRead(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws {
         try await perform(account: account, credentials: credentials) {
-            _ = try $0.conversations()
             try $0.client.markRead(conversation.remoteID)
         }
     }

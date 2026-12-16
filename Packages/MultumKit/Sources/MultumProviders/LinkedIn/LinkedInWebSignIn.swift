@@ -2,6 +2,13 @@ import Foundation
 
 /// Completion checks for LinkedIn's interactive sign-in, including external identity providers.
 public enum LinkedInWebSignIn {
+    public enum ProbeResult: String, Sendable {
+        case waiting
+        case loading
+        case shell
+        case ready
+    }
+
     public static func sessionCookies(_ cookies: [HTTPCookie]) -> [String: String] {
         // Cookie names can occur on several domains/paths. Match the API host, not the login page.
         let host = "www.linkedin.com"
@@ -18,9 +25,17 @@ public enum LinkedInWebSignIn {
         return candidates.reduce(into: [:]) { $0[$1.name] = $1.value }
     }
 
-    public static func hasSessionCookies(_ cookies: [HTTPCookie]) -> Bool {
+    public static func sessionCookieSignature(_ cookies: [HTTPCookie]) -> String? {
         let selected = sessionCookies(cookies)
-        return ["li_at", "JSESSIONID"].allSatisfy { selected[$0]?.isEmpty == false }
+        guard let liAt = selected["li_at"], !liAt.isEmpty,
+              let jsessionID = selected["JSESSIONID"], !jsessionID.isEmpty else {
+            return nil
+        }
+        return "\(liAt)\u{0}\(jsessionID)"
+    }
+
+    public static func hasSessionCookies(_ cookies: [HTTPCookie]) -> Bool {
+        sessionCookieSignature(cookies) != nil
     }
 
     public static let probeScript = #"""
@@ -31,8 +46,9 @@ public enum LinkedInWebSignIn {
             || document.querySelector('input[type="password"], input[type="email"], input#username, form.login__form')) return 'waiting';
         if (!/^\/messaging(\/|$)/.test(path)) return 'loading';
         const shell = document.querySelector('.msg-conversations-container, .msg-conversations-container__conversations-list, .messaging__main, .msg-thread');
-        const rows = Array.from(document.querySelectorAll('.msg-conversation-listitem'));
-        return shell || rows.some(row => (row.innerText || row.textContent || '').trim()) ? 'ready' : 'loading';
+        const rows = Array.from(document.querySelectorAll('.msg-conversation-listitem, .msg-conversations-container__conversations-list > li'));
+        if (rows.some(row => !row.closest('[aria-busy="true"]') && (row.innerText || row.textContent || '').trim())) return 'ready';
+        return (shell || rows.length > 0) ? 'shell' : 'loading';
     })();
     """#
 }

@@ -279,7 +279,40 @@ public struct EmailProvider: MessengerProvider {
         let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
         let password = credentials.secrets["password"] ?? ""
         guard !imapHost.isEmpty, !password.isEmpty else { return [] }
-        let client = IMAPClient(host: imapHost, port: imapPort)
-        return try await client.fetchRecentInbox(username: email, password: password)
+        return try await EmailInboxCache.shared.fetchRecentInbox(
+            accountID: account.id,
+            host: imapHost,
+            port: imapPort,
+            username: email,
+            password: password
+        )
+    }
+}
+
+private actor EmailInboxCache {
+    static let shared = EmailInboxCache()
+
+    private struct Entry {
+        let fetchedAt: Date
+        let envelopes: [ParsedEmailEnvelope]
+    }
+
+    private var entries: [UUID: Entry] = [:]
+    private let ttl: TimeInterval = 12
+
+    func fetchRecentInbox(
+        accountID: UUID,
+        host: String,
+        port: UInt16,
+        username: String,
+        password: String
+    ) async throws -> [ParsedEmailEnvelope] {
+        if let cached = entries[accountID], Date().timeIntervalSince(cached.fetchedAt) < ttl {
+            return cached.envelopes
+        }
+        let client = IMAPClient(host: host, port: port)
+        let envelopes = try await client.fetchRecentInbox(username: username, password: password)
+        entries[accountID] = Entry(fetchedAt: Date(), envelopes: envelopes)
+        return envelopes
     }
 }

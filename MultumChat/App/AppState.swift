@@ -396,6 +396,7 @@ public final class AppState {
         let generation = UUID()
         conversationSelectionGeneration = generation
         selectedConversationID = id
+        Task { await syncCoordinator?.setPrioritizedConversation(id) }
         messages = []
         smartReplies = []
         isSelectedChatNearBottom = true
@@ -482,13 +483,17 @@ public final class AppState {
                 } else if let provider = registry.provider(for: acc.providerID) {
                     isLoadingMessages = true
                     let creds = keychain.load(for: acc.id)
+                    if conv.unreadCount > 0 || !currentMessages.isEmpty {
+                        Task {
+                            try? await provider.markConversationRead(
+                                account: acc,
+                                conversation: conv,
+                                messages: currentMessages,
+                                credentials: creds
+                            )
+                        }
+                    }
                     Task {
-                        try? await provider.markConversationRead(
-                            account: acc,
-                            conversation: conv,
-                            messages: currentMessages,
-                            credentials: creds
-                        )
                         defer {
                             if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
                                 self.isLoadingMessages = false
@@ -560,6 +565,9 @@ public final class AppState {
 
         if registry.provider(for: acc.providerID) is any LocalClientProvider {
             let previousCount = messages.count
+            let oldestMessage = messages.first
+            let creds = keychain.load(for: acc.id)
+            let olderLoader = registry.provider(for: acc.providerID) as? any OlderMessagesLoading
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
@@ -569,10 +577,26 @@ public final class AppState {
                     }
                 }
                 do {
-                    let loaded = try await store.fetchMessages(conversationID: id, limit: previousCount + 200)
+                    var loaded = try await store.fetchMessages(conversationID: id, limit: previousCount + 200)
+                    if loaded.count <= previousCount, let olderLoader {
+                        let older = try await olderLoader.loadOlderMessages(
+                            account: acc,
+                            conversation: conv,
+                            before: oldestMessage ?? loaded.first,
+                            credentials: creds
+                        )
+                        if !older.isEmpty {
+                            try await store.upsertMessages(older)
+                            loaded = try await store.fetchMessages(conversationID: id, limit: previousCount + 200)
+                        }
+                    }
                     guard self.selectedConversationID == id, self.activeOlderLoadToken == token else { return }
                     self.messages = loaded
-                    if loaded.count <= previousCount { self.historyEndNoteByConversation[id] = "Beginning of synced history." }
+                    if loaded.count <= previousCount {
+                        self.historyEndNoteByConversation[id] = "Beginning of synced history."
+                    } else {
+                        self.historyEndNoteByConversation.removeValue(forKey: id)
+                    }
                 } catch { self.lastSyncBanner = error.localizedDescription }
             }
             return

@@ -25,6 +25,9 @@ struct WebAuthSheet: View {
     @State private var webViewHolder = WebViewHolder()
     @State private var statusText: String = "Waiting for sign-in..."
     @State private var canCompleteLinkedIn = false
+    @State private var linkedInEmptyShellPolls = 0
+    @State private var failedLinkedInCookieSignature: String?
+    @State private var isWaitingForManualCompletion = false
     @State private var isValidatingSignIn = false
     @State private var signInError: String?
     @State private var didComplete = false
@@ -80,11 +83,13 @@ struct WebAuthSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .status) {
                         HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
+                            if signInError == nil && !isWaitingForManualCompletion {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
                             Text(statusText)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(signInError != nil ? Color.red : Color.secondary)
                         }
                     }
                     ToolbarItem(placement: .cancellationAction) {
@@ -116,17 +121,22 @@ struct WebAuthSheet: View {
             guard !isValidatingSignIn, signInError == nil else { continue }
             switch state {
             case .waiting:
+                isWaitingForManualCompletion = false
                 statusText = "Waiting for sign-in..."
             case .loadingSession:
+                isWaitingForManualCompletion = false
                 statusText = "Loading chats..."
             case .manualCompletion:
+                isWaitingForManualCompletion = true
                 statusText = "Signed in. Click Done to connect \(descriptor.displayName)."
                 if descriptor.id != .linkedin { return }
             case .authenticated:
+                isWaitingForManualCompletion = false
                 statusText = "Signed in!"
                 try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled && !didComplete && !isValidatingSignIn else { continue }
                 await captureAndClose()
-                return
+                if didComplete { return }
             }
         }
     }
@@ -218,13 +228,38 @@ struct WebAuthSheet: View {
             return state == .authenticated ? .manualCompletion : state
 
         case .linkedin:
-            canCompleteLinkedIn = false
-            guard !webViewHolder.uiDelegate.hasOpenPopups,
-                  LinkedInWebSignIn.hasSessionCookies(await fetchAllCookies()) else { return .waiting }
-            let state = await probeState(js: LinkedInWebSignIn.probeScript, in: webView)
-            guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
-            canCompleteLinkedIn = state == .authenticated
-            return canCompleteLinkedIn ? .manualCompletion : state
+            let (probe, cookieSignature) = await probeLinkedInState(in: webView)
+            if failedLinkedInCookieSignature != nil, cookieSignature != failedLinkedInCookieSignature {
+                signInError = nil
+                failedLinkedInCookieSignature = nil
+            }
+            switch probe {
+            case .ready:
+                linkedInEmptyShellPolls = 0
+                canCompleteLinkedIn = true
+                if let failed = failedLinkedInCookieSignature, cookieSignature == failed {
+                    return .manualCompletion
+                }
+                return .authenticated
+            case .shell:
+                canCompleteLinkedIn = true
+                linkedInEmptyShellPolls += 1
+                if linkedInEmptyShellPolls >= 4 {
+                    if let failed = failedLinkedInCookieSignature, cookieSignature == failed {
+                        return .manualCompletion
+                    }
+                    return .authenticated
+                }
+                return .loadingSession
+            case .loading:
+                linkedInEmptyShellPolls = 0
+                canCompleteLinkedIn = false
+                return .loadingSession
+            case .waiting:
+                linkedInEmptyShellPolls = 0
+                canCompleteLinkedIn = false
+                return .waiting
+            }
 
         case .teams:
             let js = """
@@ -300,6 +335,23 @@ struct WebAuthSheet: View {
     }
 
     @MainActor
+    private func probeLinkedInState(in webView: WKWebView) async -> (probe: LinkedInWebSignIn.ProbeResult, cookieSignature: String?) {
+        guard !webViewHolder.uiDelegate.hasOpenPopups else {
+            return (.waiting, nil)
+        }
+        let cookies = await fetchAllCookies()
+        guard let cookieSignature = LinkedInWebSignIn.sessionCookieSignature(cookies) else {
+            return (.waiting, nil)
+        }
+        let raw = await evalString(LinkedInWebSignIn.probeScript, in: webView)
+        guard !webViewHolder.uiDelegate.hasOpenPopups else {
+            return (.waiting, nil)
+        }
+        let probe = raw.flatMap(LinkedInWebSignIn.ProbeResult.init(rawValue:)) ?? .waiting
+        return (probe, cookieSignature)
+    }
+
+    @MainActor
     private func probeState(js: String, in webView: WKWebView) async -> SignInProbeState {
         if let status = await evalString(js, in: webView) {
             if status == "ready" { return .authenticated }
@@ -314,16 +366,24 @@ struct WebAuthSheet: View {
         isValidatingSignIn = true
         defer { isValidatingSignIn = false }
         signInError = nil
+        failedLinkedInCookieSignature = nil
         if let recoverySession, !recoverySession.isComplete { return }
+        var validatedLinkedInCookieSig: String?
         if descriptor.id == .linkedin {
-            guard await checkSignInState() == .manualCompletion, !didComplete else {
+            guard let webView = webViewHolder.webView else { return }
+            let preCheck = await probeLinkedInState(in: webView)
+            guard (preCheck.probe == .ready || preCheck.probe == .shell),
+                  let cookieSig = preCheck.cookieSignature,
+                  !didComplete else {
                 statusText = "Finish signing in to LinkedIn, then open Messaging and click Done."
                 return
             }
+            validatedLinkedInCookieSig = cookieSig
         }
         let cookies = await fetchAllCookies()
         var map: [String: String] = ["_session_verified": "1"]
         if descriptor.id == .linkedin {
+            validatedLinkedInCookieSig = LinkedInWebSignIn.sessionCookieSignature(cookies) ?? validatedLinkedInCookieSig
             map.merge(LinkedInWebSignIn.sessionCookies(cookies)) { _, new in new }
             if let webView = webViewHolder.webView, let agent = await evalString("navigator.userAgent", in: webView) {
                 map["_linkedin_user_agent"] = agent
@@ -331,11 +391,15 @@ struct WebAuthSheet: View {
             statusText = "Checking LinkedIn API access…"
             do {
                 map = try await LinkedInNativeService.shared.validateSignIn(account: account, cookies: map)
-                guard await checkSignInState() == .manualCompletion else {
+                guard let webView = webViewHolder.webView else { return }
+                let postCheck = await probeLinkedInState(in: webView)
+                guard (postCheck.probe == .ready || postCheck.probe == .shell),
+                      postCheck.cookieSignature != nil else {
                     statusText = "Finish LinkedIn sign-in, then click Done."
                     return
                 }
             } catch {
+                failedLinkedInCookieSignature = validatedLinkedInCookieSig
                 signInError = error.localizedDescription
                 statusText = "Could not connect LinkedIn: \(error.localizedDescription)"
                 return

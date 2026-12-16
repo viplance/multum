@@ -15,6 +15,11 @@ public actor SyncCoordinator {
     private let keychain: KeychainStore
     private let notifications: NotificationCoordinator
     private var syncTask: Task<Void, Never>?
+    private var prioritizedConversationID: UUID?
+
+    public func setPrioritizedConversation(_ conversationID: UUID?) {
+        prioritizedConversationID = conversationID
+    }
 
     public init(
         store: SQLiteStore,
@@ -69,6 +74,12 @@ public actor SyncCoordinator {
             guard let provider = registry.provider(for: account.providerID) else { continue }
             let credentials = keychain.load(for: account.id)
             do {
+                let previousRows = (try? await store.fetchConversations(accountID: account.id)) ?? []
+                let previousByRemoteID = Dictionary(
+                    previousRows.map { ($0.remoteID, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+
                 let conversations = try await provider.syncConversations(account: account, credentials: credentials)
                 for conv in conversations {
                     try await store.upsertConversation(conv)
@@ -79,8 +90,40 @@ public actor SyncCoordinator {
                     persistedRows.map { ($0.remoteID, $0) },
                     uniquingKeysWith: { first, _ in first }
                 )
-                for conv in conversations.prefix(15) {
+
+                var targets: [Conversation] = []
+                var seenTargetIDs = Set<UUID>()
+
+                if let activeID = prioritizedConversationID,
+                   let activeConv = persistedRows.first(where: { $0.id == activeID }) {
+                    targets.append(activeConv)
+                    seenTargetIDs.insert(activeConv.id)
+                }
+
+                let topVisible = conversations.prefix(15)
+                var backgroundAdded = 0
+                for conv in topVisible {
+                    guard backgroundAdded < 5 else { break }
                     let persisted = persistedByRemoteID[conv.remoteID] ?? conv
+                    guard !seenTargetIDs.contains(persisted.id) else { continue }
+                    let previous = previousByRemoteID[conv.remoteID]
+                    let metadataChanged: Bool
+                    if let previous {
+                        metadataChanged = conv.lastMessageAt > previous.lastMessageAt
+                            || conv.lastMessagePreview != previous.lastMessagePreview
+                            || conv.unreadCount > previous.unreadCount
+                    } else {
+                        metadataChanged = true
+                    }
+                    let existing = (try? await store.fetchMessages(conversationID: persisted.id, limit: 1)) ?? []
+                    if metadataChanged || existing.isEmpty {
+                        targets.append(persisted)
+                        seenTargetIDs.insert(persisted.id)
+                        backgroundAdded += 1
+                    }
+                }
+
+                for persisted in targets {
                     let existing = try await store.fetchMessages(conversationID: persisted.id)
                     let existingRemoteIDs = Set(existing.map(\.remoteID))
                     let fetched = try await provider.syncMessages(account: account, conversation: persisted, credentials: credentials)

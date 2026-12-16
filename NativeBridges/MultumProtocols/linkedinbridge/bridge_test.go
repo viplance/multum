@@ -161,3 +161,32 @@ func TestBrowserSessionMetadataAndCookies(t *testing.T) {
 		t.Fatal("browser metadata was sent as a cookie")
 	}
 }
+
+func TestLatestAndOlderMessagesWithoutInboxScan(t *testing.T) {
+	s := session()
+	api := &historyAPI{}
+	s.client = api
+	// No entry in s.conversations: threadURN must synthesize the conversation URN directly.
+	rawLatest, err := s.SyncLatestMessagesJSON("li:thread-direct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var latest []message
+	if err = json.Unmarshal([]byte(rawLatest), &latest); err != nil {
+		t.Fatal(err)
+	}
+	if len(latest) != 100 || api.calls != 0 {
+		t.Fatalf("expected 1 page (100 msgs, 0 prev-cursor calls), got %d msgs and %d calls", len(latest), api.calls)
+	}
+	rawOlder, err := s.SyncOlderMessagesJSON("li:thread-direct", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older []message
+	if err = json.Unmarshal([]byte(rawOlder), &older); err != nil {
+		t.Fatal(err)
+	}
+	if len(older) != 101 || api.calls != 1 {
+		t.Fatalf("expected 1 older page (101 msgs, 1 prev-cursor call), got %d msgs and %d calls", len(older), api.calls)
+	}
+}

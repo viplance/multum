@@ -8,3 +8,12 @@ public protocol NativeAttachmentDownloading: MessengerProvider {
     func downloadAttachment(account: Account, attachment: MessageAttachment, credentials: AccountCredentials) async throws -> String
 }
 
+public protocol OlderMessagesLoading: MessengerProvider {
+    func loadOlderMessages(
+        account: Account,
+        conversation: Conversation,
+        before oldestMessage: Message?,
+        credentials: AccountCredentials
+    ) async throws -> [Message]
+}
+
