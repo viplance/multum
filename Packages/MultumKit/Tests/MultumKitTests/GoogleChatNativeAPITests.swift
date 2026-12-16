@@ -1,0 +1,134 @@
+import Foundation
+import Testing
+@testable import MultumCore
+@testable import MultumProviders
+
+private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
+    final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var bootstrapCount = 0, historyCount = 0, writeCount = 0
+        var rejectHistoryOnce = false, historyEmpty = false, successfulSend = false
+        func respond(_ request: URLRequest) -> (Int,Data) {
+            lock.lock(); defer { lock.unlock() }
+            let path = request.url!.path
+            if path.contains("mole/world") {
+                bootstrapCount += 1
+                return (200,Data("<script>window.WIZ_global_data={\"SMqcke\":\"token-\(bootstrapCount)\",\"api\":\"AIza\(String(repeating:"A",count:35))\"};</script>".utf8))
+            }
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-protobuf")
+            #expect(request.value(forHTTPHeaderField: "x-framework-xsrf-token") != nil)
+            var data = Data()
+            if path.hasSuffix("get_self_user_status") {
+                data = GoogleChatWire.bytes(1,GoogleChatWire.bytes(1,GoogleChatWire.string(1,"self")))
+            } else if path.hasSuffix("paginated_world") {
+                let message = Self.message()
+                let item = GoogleChatWire.bytes(1,try! GoogleChatWire.group("gchat:dm/test-group")) + GoogleChatWire.number(3,2_000_000_000_000_000) + GoogleChatWire.string(5,"Contact") + GoogleChatWire.bytes(13,message)
+                data = GoogleChatWire.bytes(4,item)
+            } else if path.hasSuffix("list_topics") {
+                historyCount += 1
+                if rejectHistoryOnce && historyCount == 1 { return (401,Data()) }
+                if !historyEmpty { data = GoogleChatWire.bytes(1,GoogleChatWire.bytes(7,Self.message())) }
+            } else if path.hasSuffix("create_topic") || path.hasSuffix("create_message") {
+                writeCount += 1
+                if successfulSend {
+                    let topic = GoogleChatWire.bytes(1,GoogleChatWire.string(2,"confirmed-topic")) + GoogleChatWire.number(15,2_000_000_000_000_000)
+                    return (200,Data(GoogleChatWire.bytes(1,topic).base64EncodedString().utf8))
+                }
+                return (401,Data())
+            }
+            return (200,Data(data.base64EncodedString().utf8))
+        }
+        static func message() -> Data {
+            GoogleChatWire.bytes(1,GoogleChatWire.string(2,"message-id")) + GoogleChatWire.bytes(2,GoogleChatWire.bytes(1,GoogleChatWire.string(1,"peer")) + GoogleChatWire.string(2,"Contact")) + GoogleChatWire.number(3,2_000_000_000_000_000) + GoogleChatWire.string(10,"Actual last message")
+        }
+    }
+    nonisolated(unsafe) static var state = State()
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let (status,data) = Self.state.respond(request)
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:status,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@Suite("Google Chat Direct API", .serialized)
+struct GoogleChatNativeAPITests {
+    let account = Account(providerID:.googleChat,displayName:"Test",accountIdentifier:"")
+    let cookies = ["SID":"session"]
+    private func client() -> (GoogleChatNativeAPI,URLSession) {
+        GoogleAPIMock.state = GoogleAPIMock.State()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [GoogleAPIMock.self]
+        let session = URLSession(configuration:configuration)
+        return (GoogleChatNativeAPI(transport:session),session)
+    }
+
+    @Test("Connection is validated using identity, conversation list and actual history")
+    func validatesHistory() async throws {
+        let (api,transport) = client(); defer { transport.invalidateAndCancel() }
+        let validated = try await api.validateSignIn(account:account,cookies:cookies)
+        #expect(validated["_google_api_verified"] == "1")
+        #expect(validated["_google_api_self_id"] == "self")
+        let conversations = try await api.conversations(account:account,cookies:cookies)
+        #expect(conversations.first?.lastMessagePreview == "Actual last message")
+        let messages = try await api.messages(account:account,conversation:conversations[0],cookies:cookies)
+        #expect(messages.first?.body == "Actual last message")
+        #expect(messages.first?.remoteID == "gchat-message-id")
+        #expect(messages.first?.isOutgoing == false)
+    }
+
+    @Test("401 refreshes the XSRF/bootstrap session once and retries history")
+    func renewsTokens() async throws {
+        let (api,transport) = client(); defer { transport.invalidateAndCancel() }
+        GoogleAPIMock.state.rejectHistoryOnce = true
+        let verified = try await api.validateSignIn(account:account,cookies:cookies)
+        #expect(verified["_google_api_verified"] == "1")
+        #expect(GoogleAPIMock.state.bootstrapCount == 2)
+        #expect(GoogleAPIMock.state.historyCount == 2)
+    }
+
+    @Test("A cookie and a successful HTTP response cannot validate empty history")
+    func rejectsUnverifiedHistory() async {
+        let (api,transport) = client(); defer { transport.invalidateAndCancel() }
+        GoogleAPIMock.state.historyEmpty = true
+        do { _ = try await api.validateSignIn(account:account,cookies:cookies); Issue.record("History was not proven readable") } catch {}
+    }
+
+    @Test("Sending is never replayed after an authentication failure")
+    func noDuplicateSends() async throws {
+        let (api,transport) = client(); defer { transport.invalidateAndCancel() }
+        let conversation = Conversation(accountID:account.id,providerID:.googleChat,remoteID:"gchat:dm/test-group",title:"Contact")
+        do { _ = try await api.send(account:account,conversation:conversation,text:"text",replyTo:nil,cookies:cookies); Issue.record("Expected authentication failure") } catch {}
+        #expect(GoogleAPIMock.state.writeCount == 1)
+    }
+
+    @Test("A send uses the server-confirmed topic ID and timestamp, without a fake local message")
+    func confirmedSend() async throws {
+        let (api,transport) = client(); defer { transport.invalidateAndCancel() }
+        GoogleAPIMock.state.successfulSend = true
+        let conversation = Conversation(accountID:account.id,providerID:.googleChat,remoteID:"gchat:dm/test-group",title:"Contact")
+        let sent = try await api.send(account:account,conversation:conversation,text:"Sent text",replyTo:nil,cookies:cookies)
+        #expect(sent.remoteID == "gchat-confirmed-topic")
+        #expect(sent.threadID == "confirmed-topic")
+        #expect(sent.isOutgoing)
+        #expect(sent.deliveryStatus == .sent)
+        #expect(GoogleAPIMock.state.writeCount == 1)
+    }
+
+    @Test("Authoritative API previews repair future-dated web estimates")
+    func repairsPreview() async throws {
+        let store = try SQLiteStore(path:":memory:")
+        try await store.upsertAccount(account)
+        let old = Conversation(accountID:account.id,providerID:.googleChat,remoteID:"gchat:dm/test-group",title:"Contact",lastMessageAt:Date(timeIntervalSince1970:3000),lastMessagePreview:"1")
+        try await store.upsertConversation(old)
+        let corrected = Conversation(accountID:account.id,providerID:.googleChat,remoteID:old.remoteID,title:old.title,lastMessageAt:Date(timeIntervalSince1970:2000),lastMessagePreview:"Actual message")
+        try await store.upsertConversation(corrected,authoritativePreview:true)
+        let saved = try await store.fetchConversations(accountID:account.id)
+        #expect(saved.first?.lastMessagePreview == "Actual message")
+        #expect(saved.first?.lastMessageAt == corrected.lastMessageAt)
+    }
+}

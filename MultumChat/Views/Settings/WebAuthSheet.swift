@@ -407,6 +407,16 @@ struct WebAuthSheet: View {
         } else {
             for cookie in cookies { map[cookie.name] = cookie.value }
         }
+        if descriptor.id == .googleChat {
+            statusText = "Checking Google Chat API and message history…"
+            do {
+                map = try await GoogleChatNativeAPI.shared.validateSignIn(account: account, cookies: map)
+            } catch {
+                signInError = error.localizedDescription
+                statusText = "Google Chat API check failed. The account has not been connected."
+                return
+            }
+        }
         guard !didComplete else { return }
         didComplete = true
 

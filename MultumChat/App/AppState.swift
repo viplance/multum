@@ -1419,7 +1419,7 @@ public final class AppState {
                 isLoadingOlderMessages = false
                 activeOlderLoadToken = nil
             }
-            for conversation in fetchedConversations { try await store.upsertConversation(conversation) }
+            for conversation in fetchedConversations { try await store.upsertConversation(conversation, authoritativePreview: provider is any AuthoritativeConversationPreviewProviding) }
             await reloadAll()
             if native {
                 // WhatsApp's on-demand history API starts before a known message; retain
@@ -2099,7 +2099,7 @@ public final class AppState {
                 let synced = try await provider.syncConversations(account: account, credentials: credentials)
                 guard !self.refreshingAccountIDs.contains(account.id) else { return }
                 for conv in synced {
-                    try await store.upsertConversation(conv)
+                    try await store.upsertConversation(conv, authoritativePreview: provider is any AuthoritativeConversationPreviewProviding)
                 }
                 await self.reloadAll()
                 if let selected = self.selectedConversation, selected.accountID == account.id {

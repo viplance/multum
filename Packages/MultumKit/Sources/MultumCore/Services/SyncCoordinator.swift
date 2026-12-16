@@ -100,7 +100,7 @@ public actor SyncCoordinator {
                 let conversations = try await provider.syncConversations(account: account, credentials: credentials)
                 for conv in conversations {
                     guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
-                    try await store.upsertConversation(conv)
+                    try await store.upsertConversation(conv, authoritativePreview: provider is any AuthoritativeConversationPreviewProviding)
                     convCount += 1
                 }
                 if let activeID = prioritizedConversationID,

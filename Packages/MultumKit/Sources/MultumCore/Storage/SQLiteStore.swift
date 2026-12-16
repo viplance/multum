@@ -383,7 +383,7 @@ public actor SQLiteStore {
 
     // MARK: - Conversations
 
-    public func upsertConversation(_ conv: Conversation) throws {
+    public func upsertConversation(_ conv: Conversation, authoritativePreview: Bool = false) throws {
         let sql = """
         INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -402,12 +402,14 @@ public actor SQLiteStore {
             participants_json = excluded.participants_json,
             unread_count = MAX(conversations.unread_count, excluded.unread_count),
             last_message_at = CASE
+                WHEN \(authoritativePreview ? 1 : 0) = 1 THEN excluded.last_message_at
                 WHEN excluded.last_message_at <= 0 AND conversations.last_message_preview = '' THEN excluded.last_message_at
                 WHEN excluded.last_message_at <= 0 THEN conversations.last_message_at
                 WHEN conversations.last_message_preview = '' THEN excluded.last_message_at
                 ELSE MAX(conversations.last_message_at, excluded.last_message_at)
             END,
             last_message_preview = CASE
+                WHEN \(authoritativePreview ? 1 : 0) = 1 THEN excluded.last_message_preview
                 WHEN excluded.last_message_preview != '' AND (conversations.last_message_preview = '' OR excluded.last_message_at >= conversations.last_message_at) THEN excluded.last_message_preview
                 ELSE conversations.last_message_preview
             END,

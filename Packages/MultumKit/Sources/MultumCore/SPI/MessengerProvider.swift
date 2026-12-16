@@ -169,3 +169,7 @@ public extension MessengerProvider {
         )
     }
 }
+
+/// A direct protocol supplies authoritative message timestamps and preview fields.
+/// Allows correcting estimates previously captured by a web transport.
+public protocol AuthoritativeConversationPreviewProviding: MessengerProvider {}

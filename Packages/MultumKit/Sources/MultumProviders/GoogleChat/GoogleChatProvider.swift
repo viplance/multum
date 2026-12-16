@@ -3,7 +3,7 @@ import MultumCore
 
 /// Google Chat provider supporting Workspace OAuth2 REST API (`chat.googleapis.com`)
 /// and local `chat.google.com` isolated web sessions for personal Gmail accounts.
-public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
+public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing, AuthoritativeConversationPreviewProviding {
     public let descriptor = ProviderDescriptor(
         id: .googleChat,
         displayName: "Google Chat",
@@ -18,7 +18,7 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
             AuthFieldDescriptor(key: "clientID", label: "OAuth Client ID (optional)", placeholder: "Client that issued the refresh token", isSecret: true, isRequired: false),
             AuthFieldDescriptor(key: "clientSecret", label: "OAuth Client Secret (if required)", placeholder: "OAuth client secret", isSecret: true, isRequired: false)
         ],
-        capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls, .reactions, .attachments],
+        capabilities: [.directMessages, .groupChats, .audioCalls, .videoCalls],
         unofficialProtocolNote: "Uses Google Chat Dynamite protocol directly from Google sign-in cookies (Personal Gmail & Workspace), or optional Workspace REST API accessToken.",
         webLoginURL: URL(string: "https://chat.google.com/"),
         accountLabelPlaceholder: "Account Label (e.g. Google Chat Personal)",
@@ -33,23 +33,40 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
     )
 
     private let oauth: OAuthSession
+    private let keychain: KeychainStore?
 
     public init(keychain: KeychainStore? = nil) {
+        self.keychain = keychain
         oauth = OAuthSession(configuration: .google, keychain: keychain)
     }
 
     public func authenticate(account: Account, credentials: AccountCredentials) async throws -> AuthResult {
-        AuthResult(
+        let cookies: [String: String]
+        if Self.trimmedToken(from: credentials) == nil {
+            cookies = try await GoogleChatNativeAPI.shared.validateSignIn(account: account, cookies: credentials.cookies)
+        } else { cookies = credentials.cookies }
+        return AuthResult(
             isAuthenticated: true,
             accountIdentifier: account.accountIdentifier,
             updatedSecrets: credentials.secrets,
-            updatedCookies: credentials.cookies
+            updatedCookies: cookies
         )
     }
 
     public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
         guard Self.trimmedToken(from: credentials) != nil else {
-            return []
+            var cookies = credentials.cookies
+            if cookies["_google_api_verified"] != "1" {
+                let verified = try await GoogleChatNativeAPI.shared.validateSignIn(account: account, cookies: cookies)
+                if let keychain {
+                    let updated = try keychain.update(for: account.id) { current in
+                        guard current.cookies == credentials.cookies else { throw CancellationError() }
+                        current.cookies = verified
+                    }
+                    cookies = updated.cookies
+                } else { cookies = verified }
+            }
+            return try await GoogleChatNativeAPI.shared.conversations(account: account, cookies: cookies)
         }
         let spacesURL = URL(string: "https://chat.googleapis.com/v1/spaces?pageSize=50")!
         let json = try await requestJSON(url: spacesURL, method: "GET", account: account, credentials: credentials)
@@ -112,7 +129,7 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
 
     public func syncMessages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
         guard Self.trimmedToken(from: credentials) != nil else {
-            return []
+            return try await GoogleChatNativeAPI.shared.messages(account: account, conversation: conversation, cookies: credentials.cookies)
         }
         let space = Self.spacePath(from: conversation.remoteID)
         guard space.hasPrefix("spaces/"),
@@ -166,9 +183,8 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
     }
 
     public func refreshMessageReceipts(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws -> [Message] {
-        let cookies = try await GoogleChatWebSession.cookies(accountID: account.id, fallback: credentials.cookies)
-        return try await GoogleChatDynamiteClient.refreshReadReceipts(account: account, conversation: conversation,
-                                                                     messages: messages, cookies: cookies)
+        guard Self.trimmedToken(from: credentials) == nil else { return [] }
+        return try await GoogleChatNativeAPI.shared.messages(account: account, conversation: conversation, cookies: credentials.cookies)
     }
 
     public func sendMessage(
@@ -180,30 +196,9 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
         credentials: AccountCredentials
     ) async throws -> Message {
         guard Self.trimmedToken(from: credentials) != nil else {
-            // Handled by WebSessionBridge when no Workspace REST token is configured.
-            return Message(
-                conversationID: conversation.id,
-                accountID: account.id,
-                providerID: .googleChat,
-                remoteID: "gc-\(UUID().uuidString)",
-                senderID: account.accountIdentifier,
-                senderName: "You",
-                body: body,
-                timestamp: Date(),
-                isOutgoing: true,
-                replyToMessageID: replyTo?.remoteID
-            )
+            return try await GoogleChatNativeAPI.shared.send(account: account, conversation: conversation, text: body, replyTo: replyTo, cookies: credentials.cookies)
         }
-
-        let space = Self.spacePath(from: conversation.remoteID)
-        guard space.hasPrefix("spaces/"),
-              let url = URL(string: "https://chat.googleapis.com/v1/\(space)/messages") else {
-            throw NSError(
-                domain: "GoogleChatProvider",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid Google Chat space identifier: \(conversation.remoteID)"]
-            )
-        }
+        guard let url = URL(string: "https://chat.googleapis.com/v1/\(conversation.remoteID)/messages") else { throw URLError(.badURL) }
 
         let created = try await requestJSON(
             url: url,
@@ -289,6 +284,15 @@ public struct GoogleChatProvider: MessengerProvider, MessageReceiptRefreshing {
             )
         }
         return json
+    }
+
+    public func sendAttachment(account: Account, conversation: Conversation, fileURL: URL, caption: String, replyTo: Message?, subject: String?, credentials: AccountCredentials) async throws -> Message {
+        throw ProviderError.unsupportedCapability("File upload is not yet available through the Google Chat direct API.")
+    }
+
+    public func markConversationRead(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws {
+        guard Self.trimmedToken(from: credentials) == nil else { return }
+        try await GoogleChatNativeAPI.shared.markRead(account: account, conversation: conversation, messages: messages, cookies: credentials.cookies)
     }
 
     public func initiateCall(account: Account, conversation: Conversation, mediaKind: CallMediaKind, credentials: AccountCredentials) async throws -> CallSession {
