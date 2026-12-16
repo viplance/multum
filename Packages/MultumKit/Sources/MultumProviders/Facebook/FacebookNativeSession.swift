@@ -154,6 +154,7 @@ public actor FacebookNativeService {
     public static let shared = FacebookNativeService()
     private var sessions: [UUID: FacebookNativeSession] = [:]
     private var pendingSessions: [UUID: Task<FacebookNativeSession, Error>] = [:]
+    private var lastSavedKeyAttempt: [UUID: Date] = [:]
     private struct LiveConfiguration: Sendable {
         let account: Account
         let store: SQLiteStore
@@ -174,7 +175,11 @@ public actor FacebookNativeService {
         let previous = sessions.removeValue(forKey: account.id)
         let pending = Task<FacebookNativeSession, Error> {
             defer { pendingSessions.removeValue(forKey: account.id) }
-            if let previous { try await runFacebookNative { previous.stop() } }
+            if let previous {
+                // A replacement sign-in deliberately invalidates the old writer.
+                // Stop still closes its device DB even when the final save is refused.
+                _ = try? await runFacebookNative { previous.stop() }
+            }
             // A stopped session may have saved fresher ratchet/history keys.
             let saved = KeychainStore.shared.load(for: account.id)
             guard saved.cookies["c_user"] == credentials.cookies["c_user"] else { throw CancellationError() }
@@ -210,7 +215,19 @@ public actor FacebookNativeService {
 
     public func messages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
         let session = try await session(account: account, credentials: credentials)
-        let json = try await runFacebookNative { try session.messages(remoteID: conversation.remoteID) }
+        let json: String
+        do {
+            json = try await runFacebookNative { try session.messages(remoteID: conversation.remoteID) }
+        } catch where error.localizedDescription.contains("MESSENGER_KEYS_REQUIRED") {
+            let last = lastSavedKeyAttempt[account.id] ?? .distantPast
+            guard Date().timeIntervalSince(last) > 120 else { throw WebMessageRecoveryRequired() }
+            lastSavedKeyAttempt[account.id] = Date()
+            guard await FacebookSavedKeyRecovery.attempt(account: account, conversation: conversation) else {
+                throw WebMessageRecoveryRequired()
+            }
+            let recovered = try await self.session(account: account, credentials: KeychainStore.shared.load(for: account.id))
+            json = try await runFacebookNative { try recovered.messages(remoteID: conversation.remoteID) }
+        }
         let mapped = try FacebookNativeMapper.messages(json: json, account: account, conversation: conversation)
         let received = (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [Any])?.count ?? 0
         FacebookDiagnosticJournal.shared.recordMapping(accountID: account.id, remoteID: conversation.remoteID,

@@ -123,6 +123,7 @@ final class FacebookWebRecoverySession: NSObject, WebAccountRecoverySession, WKS
     let account: Account
     let conversation: Conversation?
     let expectedUserID: String
+    private let interactive: Bool
     let url: URL
     private(set) var status = "Restore your messages in Facebook. You can use a code from your phone if offered."
     private(set) var isComplete = false
@@ -133,13 +134,13 @@ final class FacebookWebRecoverySession: NSObject, WebAccountRecoverySession, WKS
     @ObservationIgnored private var requestedRestore = false
     @ObservationIgnored private var lastOpenAttempt = Date.distantPast
 
-    init(account: Account, conversation: Conversation?) {
+    init(account: Account, conversation: Conversation?, interactive: Bool = true) {
         self.account = account
+        self.interactive = interactive
         self.conversation = conversation
         expectedUserID = KeychainStore.shared.load(for: account.id).cookies["c_user"] ?? ""
-        let threadID = conversation?.remoteID.replacingOccurrences(of: "fb:", with: "") ?? ""
-        url = URL(string: !threadID.isEmpty && threadID.allSatisfy(\.isNumber)
-                  ? "https://www.facebook.com/messages/t/\(threadID)" : "https://www.facebook.com/messages/")!
+        // Keep the target chat unopened until native content has loaded.
+        url = URL(string: "https://www.facebook.com/messages/requests/")!
     }
 
     func configure(_ configuration: WKWebViewConfiguration) {
@@ -162,7 +163,7 @@ final class FacebookWebRecoverySession: NSObject, WebAccountRecoverySession, WKS
             case "incompatible": status = "Facebook restored its web session, but the native history keys are not available in a supported format."; canRetry = true
             case "waiting":
                 status = "Use Facebook's Restore messages prompt. Confirm recovery on your phone if requested."
-                if !requestedRestore, Date().timeIntervalSince(lastOpenAttempt) > 2, let webView {
+                if interactive, !requestedRestore, Date().timeIntervalSince(lastOpenAttempt) > 2, let webView {
                     lastOpenAttempt = Date()
                     webView.evaluateJavaScript(FacebookWebRecoveryScripts.openRestore) { [weak self] result, _ in
                         Task { @MainActor in if result as? Bool == true { self?.requestedRestore = true } }
@@ -187,10 +188,11 @@ final class FacebookWebRecoverySession: NSObject, WebAccountRecoverySession, WKS
                 guard pairs.contains(where: { $0.name == "c_user" && $0.value == expectedUserID }) else {
                     throw ProviderError.authenticationFailed("Facebook recovery account does not match.")
                 }
-                var credentials = KeychainStore.shared.load(for: account.id)
-                guard credentials.cookies["c_user"] == expectedUserID else { throw ProviderError.authenticationFailed("Facebook account changed.") }
-                for cookie in pairs { credentials.cookies[cookie.name] = cookie.value }
-                try KeychainStore.shared.save(credentials, for: account.id)
+                // Import verified keys without replacing the live native session's
+                // cookies with a separate browser session or interrupting its ratchet saves.
+                guard KeychainStore.shared.load(for: account.id).cookies["c_user"] == expectedUserID else {
+                    throw ProviderError.authenticationFailed("Facebook account changed.")
+                }
                 let count = try await FacebookNativeService.shared.restoreFromWeb(account: account, conversation: conversation,
                                                                                  userID: userID, deviceJSON: String(decoding: data, as: UTF8.self))
                 guard !invalidated else { return }

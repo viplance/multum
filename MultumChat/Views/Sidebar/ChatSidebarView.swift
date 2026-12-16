@@ -1,7 +1,14 @@
 import SwiftUI
 import MultumCore
+import MultumProviders
 
 struct ChatSidebarView: View {
+    private struct RecoveryTarget: Identifiable {
+        let account: Account
+        let conversation: Conversation
+        var id: UUID { conversation.id }
+    }
+    @State private var recoveryTarget: RecoveryTarget?
     @Environment(AppState.self) private var appState
     @State private var showingArchivedChats = false
     @State private var activeParentConversation: Conversation? = nil
@@ -127,6 +134,13 @@ struct ChatSidebarView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
+                    if let conversation = appState.selectedConversation,
+                       appState.messageRecoveryConversationID == conversation.id,
+                       let account = appState.account(for: conversation.accountID),
+                       appState.registry.provider(for: account.providerID) is any WebAccountRecoveryProviding {
+                        Button("Unlock messages") { recoveryTarget = RecoveryTarget(account: account, conversation: conversation) }
+                            .font(.caption)
+                    }
                     Spacer()
                     Button {
                         appState.lastSyncBanner = nil
@@ -258,6 +272,15 @@ struct ChatSidebarView: View {
             .onChange(of: appState.archivedConversations.count) { _, newCount in
                 if newCount == 0 && showingArchivedChats && appState.searchText.isEmpty && appState.selectedProviderFilter == nil && !appState.showOnlyUnread {
                     showingArchivedChats = false
+                }
+            }
+        }
+        .sheet(item: $recoveryTarget) { target in
+            if let provider = appState.registry.provider(for: target.account.providerID) as? any WebAccountRecoveryProviding,
+               let descriptor = appState.registry.descriptor(for: target.account.providerID) {
+                let recovery = provider.makeWebRecovery(account: target.account, conversation: target.conversation)
+                WebAuthSheet(account: target.account, descriptor: descriptor, loginURL: recovery.url, recoverySession: recovery) { _, _, _ in
+                    Task { await appState.retrySelectedMessageLoad() }
                 }
             }
         }

@@ -184,6 +184,7 @@ public final class AppState {
     private var didBootstrap = false
     @ObservationIgnored private var liveReceiverTasks: [UUID: Task<Void, Never>] = [:]
     private var failedMessageLoadConversationID: UUID?
+    public var messageRecoveryConversationID: UUID?
     private var lastOlderLoadByConversation: [UUID: Date] = [:]
     private var activeOlderLoadToken: UUID?
     private var pendingNativePersistence: Task<Void, Never>?
@@ -401,6 +402,7 @@ public final class AppState {
         guard selectedConversationID != id else { return }
         let generation = UUID()
         conversationSelectionGeneration = generation
+        messageRecoveryConversationID = nil
         selectedConversationID = id
         Task { await syncCoordinator?.setPrioritizedConversation(id) }
         messages = []
@@ -416,14 +418,11 @@ public final class AppState {
             return
         }
         do {
-            try await store.markConversationRead(conversationID: id)
-            guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
-            if let idx = conversations.firstIndex(where: { $0.id == id }) {
-                conversations[idx].unreadCount = 0
-            }
             let loaded = try await store.fetchMessages(conversationID: id, limit: 500)
             guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
             messages = loaded
+            await markVisibleConversationRead()
+            guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
             if let conversation = selectedConversation {
                 Task { await self.refreshReceiptStatuses(conversation: conversation) }
             }
@@ -438,7 +437,6 @@ public final class AppState {
                let desc = registry.descriptor(for: acc.providerID) {
                 let currentMessages = messages
                 if desc.authStrategy == .qrOrPhone {
-                    nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: currentMessages)
                     if acc.providerID == .telegram {
                         isLoadingMessages = true
                         let syncKey = historySyncKey(accountID: acc.id, conversationRemoteID: conv.remoteID)
@@ -485,6 +483,7 @@ public final class AppState {
                             await self.reloadAll()
                             if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
                                 self.messages = persisted
+                                await self.markVisibleConversationRead()
                                 self.smartReplies = await self.intelligenceEngine.quickReplies(for: persisted)
                             }
                         }
@@ -492,16 +491,6 @@ public final class AppState {
                 } else if let provider = registry.provider(for: acc.providerID) {
                     isLoadingMessages = true
                     let creds = keychain.load(for: acc.id)
-                    if conv.unreadCount > 0 || !currentMessages.isEmpty {
-                        Task {
-                            try? await provider.markConversationRead(
-                                account: acc,
-                                conversation: conv,
-                                messages: currentMessages,
-                                credentials: creds
-                            )
-                        }
-                    }
                     Task {
                         defer {
                             if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
@@ -527,6 +516,7 @@ public final class AppState {
                                     let persisted = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
                                     guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
                                     self.messages = persisted
+                                    await self.markVisibleConversationRead()
                                     let replies = await self.intelligenceEngine.quickReplies(for: persisted)
                                     guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
                                     self.smartReplies = replies
@@ -536,6 +526,14 @@ public final class AppState {
                             guard self.selectedConversationID == id,
                                   self.conversationSelectionGeneration == generation else { return }
                             self.failedMessageLoadConversationID = id
+                            if error is WebMessageRecoveryRequired {
+                                self.messageRecoveryConversationID = id
+                                // Native metadata confirms unread content; undo any
+                                // premature local read state left by older versions.
+                                let unread = max(1, conv.unreadCount)
+                                try? await store.setConversationUnreadCount(conversationID: id, unreadCount: unread)
+                                if let index = self.conversations.firstIndex(where: { $0.id == id }) { self.conversations[index].unreadCount = unread }
+                            }
                             self.lastSyncBanner = "\(desc.displayName) messages error: \(error.localizedDescription)"
                         }
                     }
@@ -545,6 +543,30 @@ public final class AppState {
             guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
             lastSyncBanner = error.localizedDescription
         }
+    }
+
+    private func markVisibleConversationRead() async {
+        guard isSelectedChatNearBottom, let conversation = selectedConversation,
+              ConversationReadPolicy.canMarkRead(conversation, messages: messages), let store else { return }
+        let displayed = messages
+        try? await store.markConversationRead(conversationID: conversation.id)
+        guard selectedConversationID == conversation.id else { return }
+        if let index = conversations.firstIndex(where: { $0.id == conversation.id }) { conversations[index].unreadCount = 0 }
+        if messageRecoveryConversationID == conversation.id { messageRecoveryConversationID = nil }
+        guard let account = account(for: conversation.accountID), !account.isDemo,
+              let descriptor = registry.descriptor(for: account.providerID) else { return }
+        if descriptor.authStrategy == .qrOrPhone {
+            nativeProtocols.markConversationRead(account: account, conversation: conversation, messages: displayed)
+        } else if let provider = registry.provider(for: account.providerID) {
+            try? await provider.markConversationRead(account: account, conversation: conversation, messages: displayed, credentials: keychain.load(for: account.id))
+        }
+    }
+
+    public func retrySelectedMessageLoad() async {
+        guard let id = selectedConversationID else { return }
+        selectedConversationID = nil
+        lastSyncBanner = nil
+        await selectConversation(id)
     }
 
     public func loadOlderMessagesForSelectedConversation(force: Bool = false) {
@@ -2035,7 +2057,10 @@ public final class AppState {
         }
         if selectedConversationID == conversationID {
             isLoadingMessages = false
-            if isSelectedChatNearBottom { try? await store.markConversationRead(conversationID: conversationID) }
+            if let saved = try? await store.fetchMessages(conversationID: conversationID, limit: 500), selectedConversationID == conversationID {
+                messages = saved
+                await markVisibleConversationRead()
+            }
         } else if let conversation = try? await store.fetchConversations(accountID: accountID).first(where: { $0.id == conversationID }) {
             // Initial inbox snapshots may contain old messages. Save them, but do
             // not produce a burst of historical notifications when reconnecting.
@@ -2313,6 +2338,7 @@ public final class AppState {
         guard nearBottom,
               let conv = selectedConversation,
               conv.unreadCount > 0,
+              ConversationReadPolicy.canMarkRead(conv, messages: messages),
               let store else { return }
         if let idx = conversations.firstIndex(where: { $0.id == conv.id }) {
             conversations[idx].unreadCount = 0

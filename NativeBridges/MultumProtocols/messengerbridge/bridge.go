@@ -544,7 +544,9 @@ func (s *Session) SyncMessagesJSON(remoteID string) (resultJSON string, syncErr 
 		if err = s.ensureE2EE(); err != nil {
 			return "", err
 		}
-		s.diagnostic("archive_skipped_live_delivery_active", id, "", nil)
+		if err = s.catchup(ctx, thread); err != nil {
+			return "", err
+		}
 	} else {
 		tbl, e := s.client.ExecuteTasks(ctx, &socket.FetchMessagesTask{ThreadKey: id, Direction: 0, ReferenceTimestampMs: time.Now().UnixMilli() + 1, SyncGroup: 1})
 		if e != nil {
