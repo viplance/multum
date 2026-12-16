@@ -336,15 +336,6 @@ struct ChatSidebarView: View {
 
     private var actionToolbarButtons: some View {
         HStack(spacing: 8) {
-            if !appState.engineStatusText.isEmpty {
-                Image(systemName: "apple.intelligence")
-                    .foregroundStyle(.purple)
-                    .font(.caption)
-                    .fixedSize()
-                    .hoverTooltip(appState.engineStatusText)
-            }
-
-
             Button {
                 appState.isSettingsPresented = true
             } label: {

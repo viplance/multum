@@ -18,7 +18,6 @@ struct SettingsView: View {
     @State private var showingAddAccount = false
     @State private var editingAccount: Account?
     @State private var webAuthAccount: Account?
-    @State private var webRecoveryAccount: Account?
     @State private var nativeAuthAccount: Account?
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     @AppStorage("multum.videoPrefetchMaxMB") private var videoPrefetchMaxMB = 50
@@ -78,22 +77,6 @@ struct SettingsView: View {
                                 await appState.updateAccountIdentifier(accountID: account.id, identifier: detectedID)
                             }
                             appState.nativeProtocols.syncConversations(account: account)
-                        }
-                    }
-                }
-            }
-            .sheet(item: $webRecoveryAccount) { account in
-                if let provider = appState.registry.provider(for: account.providerID) as? any WebAccountRecoveryProviding,
-                   let descriptor = appState.registry.descriptor(for: account.providerID), let loginURL = descriptor.webLoginURL {
-                    let conversation = appState.selectedConversation.flatMap { $0.accountID == account.id ? $0 : nil }
-                    WebAuthSheet(account: account, descriptor: descriptor, loginURL: loginURL,
-                                 recoverySession: provider.makeWebRecovery(account: account, conversation: conversation)) { cookies, _, _ in
-                        Task {
-                            var credentials = appState.keychain.load(for: account.id)
-                            credentials.cookies.merge(cookies) { _, new in new }
-                            try? appState.keychain.save(credentials, for: account.id)
-                            appState.lastSyncBanner = nil
-                            appState.syncWebAccount(id: account.id)
                         }
                     }
                 }
@@ -214,14 +197,6 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 .hoverTooltip("Sign in or refresh \(descriptor?.displayName ?? "account") session")
-            }
-
-            if appState.registry.provider(for: account.providerID) is any WebAccountRecoveryProviding {
-                Button { webRecoveryAccount = account } label: {
-                    Image(systemName: "lock.open")
-                }
-                .buttonStyle(.borderless)
-                .hoverTooltip("Restore encrypted message history")
             }
 
             Button {
