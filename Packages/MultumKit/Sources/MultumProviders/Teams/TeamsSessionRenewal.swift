@@ -24,13 +24,16 @@ public final class TeamsSessionRenewal {
         return exp <= now.timeIntervalSince1970 + 300
     }
 
+    public func clearFailure(for accountID: UUID) {
+        failures.removeValue(forKey: accountID)
+    }
+
     public func credentials(account: Account, supplied: AccountCredentials, force: Bool, keychain: KeychainStore) async throws -> AccountCredentials {
-        guard !account.isDemo, TeamsChatServiceClient.hasNativeToken(supplied) else { return supplied }
+        guard !account.isDemo else { return supplied }
         let stored = keychain.load(for: account.id)
-        guard TeamsChatServiceClient.hasNativeToken(stored) else { throw CancellationError() }
         let token = TeamsChatServiceClient.skypeToken(from: stored) ?? ""
         // Another concurrent request may already have replaced the rejected token.
-        if !Self.needsRenewal(token), !force || token != TeamsChatServiceClient.skypeToken(from: supplied) { return stored }
+        if !token.isEmpty, !Self.needsRenewal(token), !force || token != TeamsChatServiceClient.skypeToken(from: supplied) { return stored }
         if let task = pending[account.id] { return try await task.value }
         if let failure = failures[account.id], failure.token == token, Date().timeIntervalSince(failure.date) < 120 {
             throw ProviderError.authenticationFailed("Teams could not renew the saved session. Open Teams sign-in in Settings to continue.")

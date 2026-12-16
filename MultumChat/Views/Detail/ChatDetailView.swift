@@ -104,41 +104,49 @@ struct ChatDetailView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            #if !os(macOS)
-            headerBar
-            Divider()
-            #endif
-
-            if let summary = appState.activeSummary {
-                aiSummaryBanner(summary)
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                #if !os(macOS)
+                headerBar
                 Divider()
-            }
+                #endif
 
-            if !isEmailConversation, let pinnedMsg = appState.messages.last(where: \.isPinned) {
-                pinnedMessageBanner(pinnedMsg)
-                Divider()
-            }
+                if let summary = appState.activeSummary {
+                    aiSummaryBanner(summary)
+                    Divider()
+                }
 
-            if isEmailConversation {
-                EmailThreadView(
-                    messages: appState.messages,
-                    onReplyToMessage: { message in
-                        appState.replyTarget = message
-                        let baseSubj = EmailThreadingEngine.normalizedSubject(message.subject)
-                        draftSubject = baseSubj == "(no subject)" ? "" : "Re: \(baseSubj)"
+                if !isEmailConversation, let pinnedMsg = appState.messages.last(where: \.isPinned) {
+                    pinnedMessageBanner(pinnedMsg)
+                    Divider()
+                }
+
+                Group {
+                    if isEmailConversation {
+                        EmailThreadView(
+                            messages: appState.messages,
+                            onReplyToMessage: { message in
+                                appState.replyTarget = message
+                                let baseSubj = EmailThreadingEngine.normalizedSubject(message.subject)
+                                draftSubject = baseSubj == "(no subject)" ? "" : "Re: \(baseSubj)"
+                            }
+                        )
+                    } else {
+                        standardMessageStream
                     }
-                )
-            } else {
-                standardMessageStream
-            }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider()
-            if isSelectionMode {
-                selectionActionBar
                 Divider()
+                if isSelectionMode {
+                    selectionActionBar
+                        .layoutPriority(1)
+                    Divider()
+                }
+                composerArea
+                    .layoutPriority(1)
             }
-            composerArea
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .sheet(item: $previewItem) { item in
             let gallery = mediaGalleryItems(including: item)
@@ -632,13 +640,7 @@ struct ChatDetailView: View {
     }
 
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
-        if animated {
-            withAnimation(.easeOut(duration: 0.18)) {
-                proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-            }
-        } else {
-            proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-        }
+        proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
     }
 
     @ViewBuilder
@@ -803,6 +805,7 @@ struct ChatDetailView: View {
                 }
 
                 TextField("Write a message...", text: $draftText, axis: .vertical)
+                    .accessibilityIdentifier("composerTextField")
                     .focused($isComposerFocused)
                     .lineLimit(1...4)
                     .textFieldStyle(.plain)
@@ -840,6 +843,7 @@ struct ChatDetailView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("composerSendButton")
                 .disabled(
                     draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && pendingAttachments.isEmpty

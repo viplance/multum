@@ -24,8 +24,102 @@ struct ChatSidebarView: View {
     var body: some View {
         @Bindable var state = appState
 
+        List(selection: Binding(
+            get: { appState.selectedConversationID },
+            set: { newID in
+                Task { await appState.selectConversation(newID) }
+            }
+        )) {
+                if let parent = activeParentConversation {
+                    let topics = appState.subchats(for: parent)
+                    if topics.isEmpty && appState.isLoadingSubchats {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading topics...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 12)
+                    } else if topics.isEmpty {
+                        Text("No topics")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 12)
+                    } else {
+                        ForEach(topics) { topic in
+                            chatRow(for: topic)
+                        }
+                    }
+                } else if showingArchivedChats {
+                    if appState.archivedConversations.isEmpty {
+                        Text("No archived chats")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 12)
+                    } else {
+                        ForEach(appState.archivedConversations) { conv in
+                            chatRow(for: conv)
+                        }
+                    }
+                } else {
+                    if !appState.archivedConversations.isEmpty {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                showingArchivedChats = true
+                            }
+                        } label: {
+                            ArchivedFolderRowView(
+                                archivedCount: appState.archivedConversations.count,
+                                unreadCount: appState.archivedUnreadCount,
+                                previewTitles: appState.archivedConversations.prefix(3).map(\.title).joined(separator: ", ")
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .hoverTooltip("Open Archived chats (\(appState.archivedConversations.count))")
+                    }
+
+                    ForEach(appState.activeConversations) { conv in
+                        chatRow(for: conv)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                sidebarHeaderControls
+            }
+            .onChange(of: appState.archivedConversations.count) { _, newCount in
+                if newCount == 0 && showingArchivedChats && appState.searchText.isEmpty && appState.selectedProviderFilter == nil && !appState.showOnlyUnread {
+                    showingArchivedChats = false
+                }
+            }
+        .sheet(item: $recoveryTarget) { target in
+            if let provider = appState.registry.provider(for: target.account.providerID) as? any WebAccountRecoveryProviding,
+               let descriptor = appState.registry.descriptor(for: target.account.providerID) {
+                let recovery = provider.makeWebRecovery(account: target.account, conversation: target.conversation)
+                WebAuthSheet(account: target.account, descriptor: descriptor, loginURL: recovery.url, recoverySession: recovery) { _, _, _ in
+                    Task { await appState.retrySelectedMessageLoad() }
+                }
+            }
+        }
+        .navigationTitle("")
+        .toolbar {
+            syncToolbarContent
+        }
+    }
+
+    private func collapseSearch() {
+        appState.searchText = ""
+        isSearchFocused = false
+        withAnimation(.easeInOut(duration: 0.16)) {
+            isSearchExpanded = false
+        }
+    }
+
+    @ViewBuilder
+    private var sidebarHeaderControls: some View {
+        @Bindable var state = appState
+
         VStack(spacing: 0) {
-            // Provider filter strip or full-width expandable search bar
             if isSearchExpanded {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -122,19 +216,30 @@ struct ChatSidebarView: View {
                         .padding(.vertical, 8)
                     }
                 }
+                .accessibilityIdentifier("sidebarFilterBar")
             }
 
             Divider()
 
             if let note = appState.lastSyncBanner {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(.orange)
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .layoutPriority(1)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle")
+                            .foregroundStyle(.orange)
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
+                        Spacer()
+                        Button {
+                            appState.lastSyncBanner = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                     if let conversation = appState.selectedConversation,
                        appState.messageRecoveryConversationID == conversation.id,
                        let account = appState.account(for: conversation.accountID),
@@ -142,18 +247,11 @@ struct ChatSidebarView: View {
                         Button("Unlock messages") { recoveryTarget = RecoveryTarget(account: account, conversation: conversation) }
                             .font(.caption)
                     }
-                    Spacer()
-                    Button {
-                        appState.lastSyncBanner = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(Color.orange.opacity(0.08))
+                .accessibilityIdentifier("sidebarSyncBanner")
                 Divider()
             }
 
@@ -209,94 +307,8 @@ struct ChatSidebarView: View {
                 .background(.bar)
                 Divider()
             }
-
-            List(selection: Binding(
-                get: { appState.selectedConversationID },
-                set: { newID in
-                    Task { await appState.selectConversation(newID) }
-                }
-            )) {
-                if let parent = activeParentConversation {
-                    let topics = appState.subchats(for: parent)
-                    if topics.isEmpty && appState.isLoadingSubchats {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Loading topics...")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 12)
-                    } else if topics.isEmpty {
-                        Text("No topics")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 12)
-                    } else {
-                        ForEach(topics) { topic in
-                            chatRow(for: topic)
-                        }
-                    }
-                } else if showingArchivedChats {
-                    if appState.archivedConversations.isEmpty {
-                        Text("No archived chats")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 12)
-                    } else {
-                        ForEach(appState.archivedConversations) { conv in
-                            chatRow(for: conv)
-                        }
-                    }
-                } else {
-                    if !appState.archivedConversations.isEmpty {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                showingArchivedChats = true
-                            }
-                        } label: {
-                            ArchivedFolderRowView(
-                                archivedCount: appState.archivedConversations.count,
-                                unreadCount: appState.archivedUnreadCount,
-                                previewTitles: appState.archivedConversations.prefix(3).map(\.title).joined(separator: ", ")
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .hoverTooltip("Open Archived chats (\(appState.archivedConversations.count))")
-                    }
-
-                    ForEach(appState.activeConversations) { conv in
-                        chatRow(for: conv)
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .onChange(of: appState.archivedConversations.count) { _, newCount in
-                if newCount == 0 && showingArchivedChats && appState.searchText.isEmpty && appState.selectedProviderFilter == nil && !appState.showOnlyUnread {
-                    showingArchivedChats = false
-                }
-            }
         }
-        .sheet(item: $recoveryTarget) { target in
-            if let provider = appState.registry.provider(for: target.account.providerID) as? any WebAccountRecoveryProviding,
-               let descriptor = appState.registry.descriptor(for: target.account.providerID) {
-                let recovery = provider.makeWebRecovery(account: target.account, conversation: target.conversation)
-                WebAuthSheet(account: target.account, descriptor: descriptor, loginURL: recovery.url, recoverySession: recovery) { _, _, _ in
-                    Task { await appState.retrySelectedMessageLoad() }
-                }
-            }
-        }
-        .navigationTitle("")
-        .toolbar {
-            syncToolbarContent
-        }
-    }
-
-    private func collapseSearch() {
-        appState.searchText = ""
-        isSearchFocused = false
-        withAnimation(.easeInOut(duration: 0.16)) {
-            isSearchExpanded = false
-        }
+        .background(.bar)
     }
 
     @ToolbarContentBuilder
@@ -368,6 +380,7 @@ struct ChatSidebarView: View {
             }
             .buttonStyle(.borderless)
             .fixedSize()
+            .accessibilityIdentifier("sidebarSettingsButton")
             .hoverTooltip("Accounts & Settings")
         }
         .fixedSize()

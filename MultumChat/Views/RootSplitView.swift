@@ -1,5 +1,8 @@
 import SwiftUI
 import MultumCore
+#if os(macOS)
+import AppKit
+#endif
 
 struct RootSplitView: View {
     @Environment(AppState.self) private var appState
@@ -10,13 +13,8 @@ struct RootSplitView: View {
 
         Group {
             #if os(macOS)
-            // The window's minimum size belongs to the workspace, not the selected chat.
-            // GeometryReader consumes the available space without forwarding a child's
-            // changing ideal/minimum height to the scene's window constraints.
-            GeometryReader { _ in
-                navigationContent
-            }
-            .frame(minWidth: 760, minHeight: 480)
+            navigationContent
+                .frame(minWidth: 760, minHeight: 480)
             #else
             navigationContent
             #endif
@@ -55,17 +53,25 @@ struct RootSplitView: View {
         }
         #endif
         .background {
-            Color.clear
-                .frame(width: 1, height: 1)
-                .overlay(alignment: .topLeading) {
-                    WebBridgeHostView(bridge: appState.webBridge)
-                        .frame(width: 1024, height: 768)
-                }
-                .clipped()
-                .opacity(0.001)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            ZStack {
+                #if os(macOS)
+                SplitViewBoundsGuard()
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                #endif
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .overlay(alignment: .topLeading) {
+                        WebBridgeHostView(bridge: appState.webBridge)
+                            .frame(width: 1024, height: 768)
+                    }
+                    .clipped()
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
         }
     }
 
@@ -104,3 +110,169 @@ struct RootSplitView: View {
     }
 
 }
+
+#if os(macOS)
+/// Prevents SwiftUI's underlying `NSSplitView` from expanding beyond `window.contentView.bounds`
+/// (e.g. after context menu actions or dynamic banner/message updates).
+private struct SplitViewBoundsGuard: NSViewRepresentable {
+    func makeNSView(context: Context) -> GuardNSView {
+        GuardNSView()
+    }
+
+    func updateNSView(_ nsView: GuardNSView, context: Context) {
+        nsView.attachIfNeeded()
+    }
+
+    final class GuardNSView: NSView {
+        private weak var observedSplitView: NSSplitView?
+        private weak var observedContentView: NSView?
+        private var observedViewIDs: Set<ObjectIdentifier> = []
+        private var observers: [NSObjectProtocol] = []
+        private var isClamping = false
+
+        deinit {
+            tearDownObservers()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attachIfNeeded()
+        }
+
+        override func layout() {
+            super.layout()
+            attachIfNeeded()
+            clampSplitViewFrame()
+        }
+
+        func attachIfNeeded() {
+            guard let contentView = window?.contentView,
+                  let splitView = Self.findSplitView(in: contentView)
+            else {
+                return
+            }
+            if observedSplitView !== splitView || observedContentView !== contentView {
+                tearDownObservers()
+                observedContentView = contentView
+                observedSplitView = splitView
+            }
+
+            var viewsToObserve: [NSView] = [contentView]
+            var cur: NSView? = splitView
+            while let v = cur, v !== contentView {
+                viewsToObserve.append(v)
+                cur = v.superview
+            }
+            for wrapper in splitView.arrangedSubviews {
+                Self.collectContainerViews(in: wrapper, into: &viewsToObserve)
+            }
+
+            let center = NotificationCenter.default
+            for view in viewsToObserve {
+                let id = ObjectIdentifier(view)
+                guard !observedViewIDs.contains(id) else { continue }
+                observedViewIDs.insert(id)
+                view.postsFrameChangedNotifications = true
+                observers.append(
+                    center.addObserver(
+                        forName: NSView.frameDidChangeNotification,
+                        object: view,
+                        queue: .main
+                    ) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            self?.clampSplitViewFrame()
+                        }
+                    }
+                )
+            }
+            clampSplitViewFrame()
+        }
+
+        private func clampSplitViewFrame() {
+            guard !isClamping,
+                  let contentView = observedContentView,
+                  let splitView = observedSplitView
+            else {
+                return
+            }
+            let targetBounds = contentView.bounds
+            guard targetBounds.width > 0, targetBounds.height > 0 else { return }
+
+            isClamping = true
+            defer { isClamping = false }
+
+            var chain: [NSView] = []
+            var cur: NSView? = splitView
+            while let v = cur, v !== contentView {
+                chain.append(v)
+                cur = v.superview
+            }
+
+            var changed = false
+            for view in chain.reversed() {
+                let desired = view.superview?.bounds ?? targetBounds
+                if view.frame != desired {
+                    view.autoresizingMask = [.width, .height]
+                    view.frame = desired
+                    changed = true
+                }
+            }
+            for wrapper in splitView.arrangedSubviews {
+                if wrapper.frame.height != splitView.bounds.height || wrapper.frame.minY != 0 {
+                    var f = wrapper.frame
+                    f.origin.y = 0
+                    f.size.height = splitView.bounds.height
+                    wrapper.frame = f
+                    changed = true
+                }
+                var descendants: [NSView] = []
+                Self.collectContainerViews(in: wrapper, into: &descendants)
+                for child in descendants where child !== wrapper {
+                    guard let superBounds = child.superview?.bounds,
+                          superBounds.width > 0, superBounds.height > 0 else { continue }
+                    if child.frame.height > superBounds.height + 1 || child.frame.minY < -1 {
+                        child.autoresizingMask = [.width, .height]
+                        child.frame = superBounds
+                        changed = true
+                    }
+                }
+            }
+            if changed {
+                splitView.adjustSubviews()
+            }
+        }
+
+        private func tearDownObservers() {
+            let center = NotificationCenter.default
+            for token in observers {
+                center.removeObserver(token)
+            }
+            observers.removeAll()
+            observedViewIDs.removeAll()
+        }
+
+        private static func collectContainerViews(in view: NSView, into result: inout [NSView]) {
+            result.append(view)
+            // Never descend into NSScrollView's clip/document views.
+            if view is NSScrollView {
+                return
+            }
+            for subview in view.subviews {
+                collectContainerViews(in: subview, into: &result)
+            }
+        }
+
+        private static func findSplitView(in view: NSView) -> NSSplitView? {
+            if let split = view as? NSSplitView {
+                return split
+            }
+            for subview in view.subviews {
+                if let found = findSplitView(in: subview) {
+                    return found
+                }
+            }
+            return nil
+        }
+    }
+}
+#endif

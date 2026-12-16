@@ -262,22 +262,28 @@ struct WebAuthSheet: View {
             }
 
         case .teams:
+            guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
             let js = """
             (() => {
                 try {
                     const host = (window.location.hostname || '').toLowerCase();
-                    if (host.includes('login.microsoftonline.com') || host.includes('login.live.com')) {
+                    const isTeamsHost = host === 'teams.cloud.microsoft'
+                        || host.endsWith('.teams.cloud.microsoft')
+                        || host === 'teams.live.com'
+                        || host.endsWith('.teams.live.com')
+                        || host === 'teams.microsoft.com'
+                        || host.endsWith('.teams.microsoft.com');
+                    if (!isTeamsHost) {
                         return 'waiting';
                     }
-                    const rows = Array.from(document.querySelectorAll('[data-tid*="chat-list-item"], [role="treeitem"], [data-tid="chat-list"] [role="listitem"]'));
+                    if (document.querySelector('input[type="email"], input[type="password"], input[name="otc"], input[autocomplete="one-time-code"]')) {
+                        return 'waiting';
+                    }
+                    const rows = Array.from(document.querySelectorAll('[data-tid*="chat-list-item"], [role="treeitem"], [data-tid*="chat-list"] [role="listitem"]'));
                     if (rows.some(r => (r.innerText || r.textContent || '').trim().length > 0)) {
                         return 'ready';
                     }
-                    if ((host.includes('teams.cloud.microsoft') || host.includes('teams.live.com') || host.includes('teams.microsoft.com'))
-                        && !document.querySelector('input[type="email"], input[type="password"]')) {
-                        return 'loading';
-                    }
-                    return 'waiting';
+                    return 'loading';
                 } catch (e) {
                     return 'waiting';
                 }
@@ -286,12 +292,14 @@ struct WebAuthSheet: View {
             return await probeState(js: js, in: webView)
 
         case .zoom:
+            guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
             let js = """
             (() => {
                 try {
                     const host = (window.location.hostname || '').toLowerCase();
                     const path = (window.location.pathname || '').toLowerCase();
-                    if (!host.includes('app.zoom.us') || path.includes('signin') || path.includes('login')) {
+                    if (!host.includes('app.zoom.us') || path.includes('signin') || path.includes('login')
+                        || document.querySelector('input[type="email"], input[type="password"], input[autocomplete="one-time-code"]')) {
                         return 'waiting';
                     }
                     const rows = Array.from(document.querySelectorAll('.chat-list-item, [class*="chat-item"], [role="treeitem"], [data-testid*="chat"]'));
@@ -307,11 +315,13 @@ struct WebAuthSheet: View {
             return await probeState(js: js, in: webView)
 
         case .googleChat:
+            guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
             let js = """
             (() => {
                 try {
                     const host = (window.location.hostname || '').toLowerCase();
-                    if (host.includes('accounts.google.com') || (!host.includes('chat.google.com') && !host.includes('mail.google.com'))) {
+                    if (host.includes('accounts.google.com') || (!host.includes('chat.google.com') && !host.includes('mail.google.com'))
+                        || document.querySelector('input[type="email"], input[type="password"], input[autocomplete="one-time-code"]')) {
                         return 'waiting';
                     }
                     const rows = Array.from(document.querySelectorAll('[data-group-id], [role="treeitem"], [aria-label*="Direct messages" i] [role="listitem"], [aria-label*="Spaces" i] [role="listitem"]'));
@@ -417,14 +427,14 @@ struct WebAuthSheet: View {
                 return
             }
         }
-        guard !didComplete else { return }
-        didComplete = true
-
         if descriptor.id == .teams, let webView = webViewHolder.webView {
+            statusText = "Checking Microsoft Teams session…"
             let tokens = await TeamsWebSessionTokens.extract(in: webView)
-            if let skype = tokens.skypeToken, !skype.isEmpty {
-                map["_teams_skypetoken"] = skype
+            guard let skype = tokens.skypeToken, !skype.isEmpty else {
+                statusText = "Waiting for Microsoft Teams session token…"
+                return
             }
+            map["_teams_skypetoken"] = skype
             if let chatsvc = tokens.chatsvcURL, !chatsvc.isEmpty {
                 map["_teams_chatsvc_url"] = chatsvc
             }
@@ -441,6 +451,8 @@ struct WebAuthSheet: View {
                 map["_teams_graph_token"] = graph
             }
         }
+        guard !didComplete else { return }
+        didComplete = true
 
         let detectedID = await detectAccountIdentifierFromWebView(cookies: cookies)
         let nativeProvider = ProviderRegistry.shared.provider(for: descriptor.id) is any LocalClientProvider

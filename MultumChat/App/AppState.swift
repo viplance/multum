@@ -167,11 +167,11 @@ public final class AppState {
         accounts.contains { !$0.isDemo && $0.providerID == providerID && disconnectedAccountIDs.contains($0.id) }
     }
 
-    private func markAccountConnected(_ accountID: UUID) {
+    public func markAccountConnected(_ accountID: UUID) {
         disconnectedAccountIDs.remove(accountID)
     }
 
-    private func markAccountDisconnected(_ accountID: UUID) {
+    public func markAccountDisconnected(_ accountID: UUID) {
         disconnectedAccountIDs.insert(accountID)
     }
 
@@ -2299,6 +2299,9 @@ public final class AppState {
             guard let self else { return }
             self.endAccountSync(accountID: account.id)
             if let note = result.statusNote {
+                if Self.isConnectionOrAuthError(note) {
+                    self.markAccountDisconnected(account.id)
+                }
                 self.lastSyncBanner = note
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(6))
@@ -2306,6 +2309,8 @@ public final class AppState {
                         self?.lastSyncBanner = nil
                     }
                 }
+            } else {
+                self.markAccountConnected(account.id)
             }
             guard !result.conversations.isEmpty else { return }
 
@@ -2533,6 +2538,9 @@ public final class AppState {
                                               reaction: reaction, operationID: operationID)
                 // Removal providers need the last confirmed reaction, not a stale menu snapshot.
                 let requestMessage = current.updatingReactions(current.reactions.filter { !$0.isFromMe } + (baseline.emoji.isEmpty ? [] : [baseline]))
+                if CommandLine.arguments.contains("--ui-test-simulate-reaction-error") {
+                    throw ProviderError.unsupportedCapability("Reactions are not supported by this provider.")
+                }
                 if !acc.isDemo, acc.providerID == .whatsapp || acc.providerID == .telegram {
                     try await nativeProtocols.sendReaction(account: acc, conversation: conv, message: requestMessage, emoji: reaction.emoji)
                 } else if !acc.isDemo {

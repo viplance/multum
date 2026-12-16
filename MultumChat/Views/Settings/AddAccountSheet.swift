@@ -26,6 +26,7 @@ struct AddAccountSheet: View {
     @State private var capturedCookies: [String: String] = [:]
     @State private var capturedWebView: WKWebView?
     @State private var showWebLogin = false
+    @State private var didFreshWebSignIn = false
     @State private var nativeAuthTarget: NativeAuthTarget?
     @State private var isNativeAuthenticated = false
     @State private var isSaving = false
@@ -106,9 +107,13 @@ struct AddAccountSheet: View {
                         } label: {
                             Label("Sign In with \(desc.displayName)", systemImage: "qrcode.viewfinder")
                         }
-                        if isNativeAuthenticated {
+                        if isNativeAuthenticated && !(editingAccount.map { appState.isAccountDisconnected($0.id) } ?? false) {
                             Label("Connected natively to \(desc.displayName)", systemImage: "checkmark.seal.fill")
                                 .foregroundStyle(.green)
+                                .font(.caption)
+                        } else if editingAccount != nil && isNativeAuthenticated {
+                            Label("Disconnected from \(desc.displayName) — Sign In again", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
                                 .font(.caption)
                         } else {
                             Text("Connect directly via native \(desc.displayName) protocol (scan QR code, no browser needed).")
@@ -123,9 +128,14 @@ struct AddAccountSheet: View {
                         } label: {
                             Label("Sign In with \(desc.displayName)", systemImage: "qrcode.viewfinder")
                         }
-                        if !capturedCookies.isEmpty {
+                        let isDisconnected = editingAccount.map { appState.isAccountDisconnected($0.id) } ?? false
+                        if hasValidWebSession(for: desc.id) && (!isDisconnected || didFreshWebSignIn) {
                             Label("Signed in to \(desc.displayName)", systemImage: "checkmark.seal.fill")
                                 .foregroundStyle(.green)
+                                .font(.caption)
+                        } else if editingAccount != nil && (!capturedCookies.isEmpty || isDisconnected) {
+                            Label("Not connected to \(desc.displayName) — Sign In again", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
                                 .font(.caption)
                         } else {
                             Text("Sign in via \(loginURL.host ?? desc.displayName) (QR code or account login).")
@@ -183,6 +193,7 @@ struct AddAccountSheet: View {
                     )
                     WebAuthSheet(account: previewAccount, descriptor: desc, loginURL: url) { cookies, detectedID, webView in
                         didCaptureWebSession = true
+                        didFreshWebSignIn = true
                         capturedCookies = cookies
                         capturedWebView = webView
                         if identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -213,6 +224,24 @@ struct AddAccountSheet: View {
         #if os(macOS)
         .frame(width: 500, height: 520)
         #endif
+    }
+
+    private func hasValidWebSession(for providerID: ProviderID) -> Bool {
+        switch providerID {
+        case .teams:
+            let skype = (capturedCookies["_teams_skypetoken"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let token = (fieldValues["accessToken"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !skype.isEmpty || !token.isEmpty
+        case .linkedin:
+            return !(capturedCookies["li_at"] ?? "").isEmpty && !(capturedCookies["JSESSIONID"] ?? "").isEmpty
+        case .facebook:
+            return !(capturedCookies["c_user"] ?? "").isEmpty
+        case .googleChat:
+            let token = (fieldValues["accessToken"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return capturedCookies["_session_verified"] == "1" || !token.isEmpty
+        default:
+            return !capturedCookies.isEmpty
+        }
     }
 
     private var effectiveDisplayName: String {

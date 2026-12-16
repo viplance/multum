@@ -96,6 +96,10 @@ struct SettingsView: View {
                             if let webView {
                                 appState.webBridge.adopt(webView: webView, for: account.id)
                             }
+                            if account.providerID == .teams {
+                                TeamsSessionRenewal.shared.clearFailure(for: account.id)
+                            }
+                            appState.markAccountConnected(account.id)
                             appState.syncWebAccount(id: account.id)
                         }
                     }
@@ -137,7 +141,12 @@ struct SettingsView: View {
     private func accountRow(_ account: Account) -> some View {
         let descriptor = appState.registry.descriptor(for: account.providerID)
         return HStack(spacing: 12) {
-            MessengerBadgeView(descriptor: descriptor, fallbackID: account.providerID, size: 32)
+            MessengerBadgeView(
+                descriptor: descriptor,
+                fallbackID: account.providerID,
+                size: 32,
+                isDimmed: appState.isAccountDisconnected(account.id)
+            )
                 .hoverTooltip(descriptor?.displayName ?? account.providerID.rawValue)
 
             VStack(alignment: .leading, spacing: 2) {

@@ -25,7 +25,6 @@ struct MultumChatApp: App {
         }
         #if os(macOS)
         .defaultSize(width: 1120, height: 740)
-        .windowResizability(.contentMinSize)
         #endif
 
         #if os(macOS)

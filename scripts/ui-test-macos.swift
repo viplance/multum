@@ -1,0 +1,195 @@
+import Cocoa
+import ApplicationServices
+
+func getFrame(_ el: AXUIElement) -> CGRect {
+    var posRef: CFTypeRef?
+    var sizeRef: CFTypeRef?
+    AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef)
+    AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef)
+    var pos = CGPoint.zero
+    var size = CGSize.zero
+    if let pv = posRef { AXValueGetValue(pv as! AXValue, .cgPoint, &pos) }
+    if let sv = sizeRef { AXValueGetValue(sv as! AXValue, .cgSize, &size) }
+    return CGRect(origin: pos, size: size)
+}
+
+func findFirst(_ el: AXUIElement, where pred: (AXUIElement, String, String) -> Bool) -> AXUIElement? {
+    var roleRef: CFTypeRef?
+    var idRef: CFTypeRef?
+    AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+    AXUIElementCopyAttributeValue(el, kAXIdentifierAttribute as CFString, &idRef)
+    let role = (roleRef as? String) ?? ""
+    let id = (idRef as? String) ?? ""
+    if pred(el, role, id) { return el }
+    var childrenRef: CFTypeRef?
+    if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+       let children = childrenRef as? [AXUIElement] {
+        for c in children {
+            if let hit = findFirst(c, where: pred) { return hit }
+        }
+    }
+    return nil
+}
+
+func clickAt(_ pt: CGPoint, right: Bool = false) {
+    let downType: CGEventType = right ? .rightMouseDown : .leftMouseDown
+    let upType: CGEventType = right ? .rightMouseUp : .leftMouseUp
+    let button: CGMouseButton = right ? .right : .left
+    let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: button)
+    let down = CGEvent(mouseEventSource: nil, mouseType: downType, mouseCursorPosition: pt, mouseButton: button)
+    let up = CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: pt, mouseButton: button)
+    move?.post(tap: .cghidEventTap)
+    usleep(50_000)
+    down?.post(tap: .cghidEventTap)
+    usleep(50_000)
+    up?.post(tap: .cghidEventTap)
+}
+
+func cleanupTestInstances() {
+    let pkill = Process()
+    pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+    pkill.arguments = ["-9", "-f", "ui-test-simulate-reaction-error"]
+    try? pkill.run()
+    pkill.waitUntilExit()
+}
+
+func runTest() -> Int32 {
+    guard AXIsProcessTrusted() else {
+        fputs("FAIL: Accessibility permission (AXIsProcessTrusted) is required to run macOS UI e2e tests.\n", stderr)
+        return 1
+    }
+
+    let binaryPath = CommandLine.arguments.dropFirst().first
+        ?? FileManager.default.currentDirectoryPath + "/build/Release/MultumChat.app/Contents/MacOS/MultumChat"
+
+    cleanupTestInstances()
+
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: binaryPath)
+    proc.arguments = ["--demo", "--ui-test-simulate-reaction-error"]
+    do {
+        try proc.run()
+    } catch {
+        fputs("FAIL: Could not launch \(binaryPath): \(error)\n", stderr)
+        return 1
+    }
+    defer {
+        if proc.isRunning {
+            proc.terminate()
+            usleep(200_000)
+            if proc.isRunning {
+                kill(proc.processIdentifier, SIGKILL)
+            }
+            proc.waitUntilExit()
+        }
+        cleanupTestInstances()
+    }
+
+    let appEl = AXUIElementCreateApplication(proc.processIdentifier)
+    var win: AXUIElement?
+    for _ in 0..<40 {
+        var winRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let w = winRef {
+            win = (w as! AXUIElement)
+            break
+        }
+        usleep(250_000)
+    }
+    guard let win else {
+        fputs("FAIL: No focused MultumChat window appeared.\n", stderr)
+        return 1
+    }
+
+    usleep(1_000_000)
+    NSRunningApplication(processIdentifier: proc.processIdentifier)?.activate(options: [.activateAllWindows])
+    usleep(400_000)
+
+    func snapshot(_ label: String) -> (window: CGRect, split: CGRect, composer: CGRect, filterBar: CGRect, banner: CGRect) {
+        let wf = getFrame(win)
+        let sg = findFirst(win) { _, role, _ in role == "AXSplitGroup" }.map(getFrame) ?? .zero
+        let tf = findFirst(win) { _, role, id in id == "composerTextField" || role == "AXTextField" }.map(getFrame) ?? .zero
+        let fb = findFirst(win) { _, _, id in id == "sidebarFilterBar" }.map(getFrame) ?? .zero
+        let bn = findFirst(win) { _, _, id in id == "sidebarSyncBanner" }.map(getFrame) ?? .zero
+        print("[\(label)] window=\(wf) split=\(sg) composer=\(tf) filterBar=\(fb) banner=\(bn)")
+        return (wf, sg, tf, fb, bn)
+    }
+
+    _ = snapshot("LAUNCH")
+
+    // Click 2nd chat row in sidebar (non-Email chat)
+    guard let sidebarScroll = findFirst(win, where: { el, role, _ in
+        role == "AXScrollArea" && getFrame(el).height > 200
+    }) else {
+        fputs("FAIL: Sidebar scroll area not found.\n", stderr)
+        return 1
+    }
+    let sf = getFrame(sidebarScroll)
+    clickAt(CGPoint(x: sf.midX, y: sf.minY + 135))
+    usleep(800_000)
+
+    let before = snapshot("AFTER_SELECT_CHAT")
+    guard !before.composer.isEmpty, before.window.contains(before.composer) else {
+        fputs("FAIL: Composer text field missing or outside window after selecting chat.\n", stderr)
+        return 1
+    }
+
+    // Find the last visible message static text in the detail pane
+    var allTexts: [AXUIElement] = []
+    func collectTexts(_ el: AXUIElement, minX: CGFloat, maxY: CGFloat) {
+        var roleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+        if (roleRef as? String) == "AXStaticText" {
+            let f = getFrame(el)
+            if f.minX > minX && f.height > 8 && f.maxY < maxY {
+                allTexts.append(el)
+            }
+        }
+        var childrenRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+           let children = childrenRef as? [AXUIElement] {
+            for c in children { collectTexts(c, minX: minX, maxY: maxY) }
+        }
+    }
+    collectTexts(win, minX: sf.maxX + 20, maxY: before.composer.minY - 12)
+
+    guard let lastMsgText = allTexts.max(by: { getFrame($0).midY < getFrame($1).midY }) else {
+        fputs("FAIL: No message text found in detail pane.\n", stderr)
+        return 1
+    }
+
+    let mf = getFrame(lastMsgText)
+    clickAt(CGPoint(x: mf.midX, y: mf.midY), right: true)
+    usleep(600_000)
+
+    guard let menuEl = findFirst(appEl, where: { _, role, _ in role == "AXMenu" }),
+          let reactionBtn = findFirst(menuEl, where: { el, role, _ in
+              (role == "AXButton" || role == "AXMenuItem") && getFrame(el).width > 10
+          }) else {
+        fputs("FAIL: Context reaction menu did not open.\n", stderr)
+        return 1
+    }
+
+    let bf = getFrame(reactionBtn)
+    clickAt(CGPoint(x: bf.midX, y: bf.midY))
+    usleep(1_200_000)
+
+    let after = snapshot("AFTER_REACTION")
+
+    if abs(after.split.height - after.window.height) > 2 || abs(after.split.minY - after.window.minY) > 2 {
+        fputs("FAIL: SplitGroup overflowed window bounds: split=\(after.split) window=\(after.window)\n", stderr)
+        return 2
+    }
+    if after.composer.isEmpty || !after.window.contains(after.composer) {
+        fputs("FAIL: Composer text field disappeared outside window: composer=\(after.composer) window=\(after.window)\n", stderr)
+        return 2
+    }
+    if !after.filterBar.isEmpty && after.filterBar.minY < after.window.minY + 32 {
+        fputs("FAIL: Sidebar filter bar overlapped top toolbar: filterBar=\(after.filterBar) window=\(after.window)\n", stderr)
+        return 2
+    }
+
+    print("PASS: macOS chat reaction layout e2e test succeeded.")
+    return 0
+}
+
+exit(runTest())

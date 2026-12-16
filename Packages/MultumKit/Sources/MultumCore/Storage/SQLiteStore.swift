@@ -234,6 +234,28 @@ public actor SQLiteStore {
                 try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN has_subchats INTEGER NOT NULL DEFAULT 0;")
             }
         }
+        try executeRaw(db: db, sql: """
+        UPDATE conversations
+        SET title = (
+            SELECT TRIM(m.sender_name)
+            FROM messages m
+            WHERE m.conversation_id = conversations.id
+              AND m.is_outgoing = 0
+              AND TRIM(m.sender_name) != ''
+              AND LOWER(TRIM(m.sender_name)) NOT IN ('you', 'me', 'microsoft teams', 'teams chat')
+            ORDER BY m.timestamp DESC
+            LIMIT 1
+        )
+        WHERE is_group = 0
+          AND (TRIM(title) = '' OR title = remote_id OR title = subtitle OR title IN ('Group', 'Chat', 'Conversation', 'Microsoft Teams', 'Teams Chat'))
+          AND EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.conversation_id = conversations.id
+              AND m.is_outgoing = 0
+              AND TRIM(m.sender_name) != ''
+              AND LOWER(TRIM(m.sender_name)) NOT IN ('you', 'me', 'microsoft teams', 'teams chat')
+          );
+        """)
     }
 
     private static func executeRaw(db: OpaquePointer?, sql: String) throws {
@@ -745,6 +767,29 @@ public actor SQLiteStore {
                 sqlite3_bind_text(ftsInsStmt, 4, m.subject ?? "", -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(ftsInsStmt, 5, m.body, -1, SQLITE_TRANSIENT)
                 _ = sqlite3_step(ftsInsStmt)
+            }
+            let titleBackfillStmt = try prepare("""
+            UPDATE conversations
+            SET title = ?
+            WHERE id = ?
+              AND is_group = 0
+              AND (TRIM(title) = '' OR title = remote_id OR title = subtitle OR title IN ('Group', 'Chat', 'Conversation', 'Microsoft Teams', 'Teams Chat'));
+            """)
+            defer { sqlite3_finalize(titleBackfillStmt) }
+            var resolvedSenderByConv: [UUID: String] = [:]
+            for m in messages where !m.isOutgoing {
+                let candidate = m.senderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty,
+                   !["you", "me", "microsoft teams", "teams chat"].contains(candidate.lowercased()) {
+                    resolvedSenderByConv[m.conversationID] = candidate
+                }
+            }
+            for (convID, senderName) in resolvedSenderByConv {
+                sqlite3_reset(titleBackfillStmt)
+                sqlite3_clear_bindings(titleBackfillStmt)
+                sqlite3_bind_text(titleBackfillStmt, 1, senderName, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(titleBackfillStmt, 2, convID.uuidString, -1, SQLITE_TRANSIENT)
+                _ = sqlite3_step(titleBackfillStmt)
             }
             if manageTransaction { try Self.executeRaw(db: db, sql: "COMMIT;") }
         } catch {
