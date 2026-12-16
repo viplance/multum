@@ -340,4 +340,45 @@ struct SQLiteStoreTests {
         #expect(offlineConv.presence == .offline)
     }
 
+    @Test("fetchMessages returns latest page in chronological order and paginates older messages via beforeTimestamp")
+    func fetchMessagesPaginatesLatestFirst() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: .telegram, displayName: "TG", accountIdentifier: "tg1")
+        try await store.upsertAccount(account)
+        let chat = Conversation(accountID: account.id, providerID: .telegram, remoteID: "chat-page", title: "Peer")
+        try await store.upsertConversation(chat)
+
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let batch = (1...5).map { idx in
+            Message(
+                conversationID: chat.id,
+                accountID: account.id,
+                providerID: .telegram,
+                remoteID: "msg-\(idx)",
+                senderID: "peer",
+                senderName: "Peer",
+                body: "Message \(idx)",
+                timestamp: base.addingTimeInterval(Double(idx * 10))
+            )
+        }
+        try await store.upsertMessages(batch)
+
+        let latestPage = try await store.fetchMessages(conversationID: chat.id, limit: 2)
+        #expect(latestPage.map(\.body) == ["Message 4", "Message 5"])
+
+        let olderPage = try await store.fetchMessages(
+            conversationID: chat.id,
+            limit: 2,
+            beforeTimestamp: latestPage.first?.timestamp
+        )
+        #expect(olderPage.map(\.body) == ["Message 2", "Message 3"])
+
+        let oldestPage = try await store.fetchMessages(
+            conversationID: chat.id,
+            limit: 2,
+            beforeTimestamp: olderPage.first?.timestamp
+        )
+        #expect(oldestPage.map(\.body) == ["Message 1"])
+    }
+
 }

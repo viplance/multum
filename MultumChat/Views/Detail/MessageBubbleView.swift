@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import ImageIO
 import SwiftUI
 import MultumCore
 #if os(macOS)
@@ -39,10 +40,30 @@ struct MessageBubbleView: View {
     @MainActor
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
+    private final class LinkifiedBox: NSObject {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    @MainActor
+    private static let linkifiedCache: NSCache<NSString, LinkifiedBox> = {
+        let cache = NSCache<NSString, LinkifiedBox>()
+        cache.countLimit = 400
+        return cache
+    }()
+
     @MainActor
     private static func linkifiedBody(_ text: String, isOutgoing: Bool) -> AttributedString {
+        guard !text.isEmpty else { return AttributedString(text) }
+        guard text.contains("://") || text.contains("www.") || text.contains(".") || text.contains("@") else {
+            return AttributedString(text)
+        }
+        let cacheKey = "\(isOutgoing ? 1 : 0):\(text)" as NSString
+        if let cached = linkifiedCache.object(forKey: cacheKey) {
+            return cached.value
+        }
         var attributed = AttributedString(text)
-        guard let detector = linkDetector, !text.isEmpty else {
+        guard let detector = linkDetector else {
             return attributed
         }
         let fullRange = NSRange(location: 0, length: (text as NSString).length)
@@ -56,6 +77,7 @@ struct MessageBubbleView: View {
             attributed[attrRange].underlineStyle = .single
             attributed[attrRange].foregroundColor = isOutgoing ? .white : .accentColor
         }
+        linkifiedCache.setObject(LinkifiedBox(attributed), forKey: cacheKey)
         return attributed
     }
 
@@ -1262,12 +1284,49 @@ struct AttachmentBubbleCard: View {
         Self.loadPlatformImage(path: path)
     }
 
+    private static let platformImageCache: NSCache<NSString, AnyObject> = {
+        let cache = NSCache<NSString, AnyObject>()
+        cache.countLimit = 120
+        return cache
+    }()
+
     static func loadPlatformImage(path: String) -> Image? {
+        let key = path as NSString
         #if os(macOS)
-        guard let nsImage = NSImage(contentsOfFile: path) else { return nil }
+        if let cached = platformImageCache.object(forKey: key) as? NSImage {
+            return Image(nsImage: cached)
+        }
+        let nsImage: NSImage?
+        if let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+           let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+               kCGImageSourceCreateThumbnailFromImageAlways: true,
+               kCGImageSourceThumbnailMaxPixelSize: 1024,
+               kCGImageSourceCreateThumbnailWithTransform: true
+           ] as CFDictionary) {
+            nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        } else {
+            nsImage = NSImage(contentsOfFile: path)
+        }
+        guard let nsImage else { return nil }
+        platformImageCache.setObject(nsImage, forKey: key)
         return Image(nsImage: nsImage)
         #else
-        guard let uiImage = UIImage(contentsOfFile: path) else { return nil }
+        if let cached = platformImageCache.object(forKey: key) as? UIImage {
+            return Image(uiImage: cached)
+        }
+        let uiImage: UIImage?
+        if let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+           let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+               kCGImageSourceCreateThumbnailFromImageAlways: true,
+               kCGImageSourceThumbnailMaxPixelSize: 1024,
+               kCGImageSourceCreateThumbnailWithTransform: true
+           ] as CFDictionary) {
+            uiImage = UIImage(cgImage: cgImage)
+        } else {
+            uiImage = UIImage(contentsOfFile: path)
+        }
+        guard let uiImage else { return nil }
+        platformImageCache.setObject(uiImage, forKey: key)
         return Image(uiImage: uiImage)
         #endif
     }

@@ -84,6 +84,9 @@ struct ChatDetailView: View {
     }
 
     private var messagesByRemoteID: [String: Message] {
+        guard appState.messages.contains(where: { $0.replyToMessageID != nil }) else {
+            return [:]
+        }
         var map: [String: Message] = [:]
         for msg in appState.messages where !msg.remoteID.isEmpty {
             map[msg.remoteID] = msg
@@ -658,7 +661,8 @@ struct ChatDetailView: View {
 
     @ViewBuilder
     private var topHistoryLoader: some View {
-        let canLoadOlder = descriptor?.webLoginURL != nil && account?.isDemo == false
+        let hasMoreLocal = appState.hasMoreLocalMessagesByConversation[conversation.id] == true
+        let canLoadOlder = hasMoreLocal || (descriptor?.webLoginURL != nil && account?.isDemo == false)
         if canLoadOlder {
             if let endNote = appState.historyEndNoteByConversation[conversation.id] {
                 Label(endNote, systemImage: "checkmark.circle")

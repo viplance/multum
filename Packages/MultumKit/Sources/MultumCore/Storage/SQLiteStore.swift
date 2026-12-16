@@ -1160,23 +1160,35 @@ public actor SQLiteStore {
         return convID
     }
 
-    public func fetchMessages(conversationID: UUID, limit: Int = 250) throws -> [Message] {
+    public func fetchMessages(
+        conversationID: UUID,
+        limit: Int = 250,
+        beforeTimestamp: Date? = nil
+    ) throws -> [Message] {
+        let whereClause = beforeTimestamp == nil
+            ? "WHERE conversation_id = ?"
+            : "WHERE conversation_id = ? AND timestamp < ?"
         let sql = """
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
                timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
                email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited
         FROM messages
-        WHERE conversation_id = ?
-        ORDER BY timestamp ASC
+        \(whereClause)
+        ORDER BY timestamp DESC
         LIMIT ?;
         """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_int(stmt, 2, Int32(limit))
+        if let beforeTimestamp {
+            sqlite3_bind_double(stmt, 2, beforeTimestamp.timeIntervalSince1970)
+            sqlite3_bind_int(stmt, 3, Int32(limit))
+        } else {
+            sqlite3_bind_int(stmt, 2, Int32(limit))
+        }
 
-        return decodeMessageRows(stmt)
+        return Array(decodeMessageRows(stmt).reversed())
     }
 
     /// Full-text search across messages via FTS5, returning matching conversation IDs.

@@ -159,6 +159,25 @@ public final class AppState {
     public private(set) var attachmentErrorByID: [UUID: String] = [:]
     public private(set) var refreshingAccountIDs: Set<UUID> = []
     public private(set) var disconnectedAccountIDs: Set<UUID> = []
+    public private(set) var hasMoreLocalMessagesByConversation: [UUID: Bool] = [:]
+
+    private let initialMessagePageSize = 50
+    private let olderMessagePageSize = 50
+    private var recentMessagesCache: [UUID: [Message]] = [:]
+    private var recentMessagesOrder: [UUID] = []
+    private var smartRepliesCache: [UUID: [String]] = [:]
+
+    private func cacheMessages(_ msgs: [Message], for conversationID: UUID) {
+        let tail = msgs.count > initialMessagePageSize ? Array(msgs.suffix(initialMessagePageSize)) : msgs
+        recentMessagesCache[conversationID] = tail
+        recentMessagesOrder.removeAll { $0 == conversationID }
+        recentMessagesOrder.append(conversationID)
+        if recentMessagesOrder.count > 12 {
+            let evicted = recentMessagesOrder.removeFirst()
+            recentMessagesCache.removeValue(forKey: evicted)
+            smartRepliesCache.removeValue(forKey: evicted)
+        }
+    }
 
     public func isAccountDisconnected(_ accountID: UUID) -> Bool {
         disconnectedAccountIDs.contains(accountID)
@@ -433,11 +452,16 @@ public final class AppState {
             dbStats = try await store.statsSummary()
             if let selID = selectedConversationID {
                 let generation = conversationSelectionGeneration
-                let loaded = try await store.fetchMessages(conversationID: selID, limit: 500)
+                let fetchLimit = max(messages.count, initialMessagePageSize)
+                let loaded = try await store.fetchMessages(conversationID: selID, limit: fetchLimit)
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
-                messages = loaded
+                if messages != loaded {
+                    messages = loaded
+                }
+                cacheMessages(loaded, for: selID)
                 let replies = await intelligenceEngine.quickReplies(for: loaded)
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
+                smartRepliesCache[selID] = replies
                 smartReplies = replies
             }
         } catch {
@@ -452,8 +476,13 @@ public final class AppState {
         messageRecoveryConversationID = nil
         selectedConversationID = id
         Task { await syncCoordinator?.setPrioritizedConversation(id) }
-        messages = []
-        smartReplies = []
+        if let id, let cached = recentMessagesCache[id], !cached.isEmpty {
+            messages = cached
+            smartReplies = smartRepliesCache[id] ?? []
+        } else {
+            messages = []
+            smartReplies = []
+        }
         isSelectedChatNearBottom = true
         replyTarget = nil
         editingTarget = nil
@@ -466,18 +495,26 @@ public final class AppState {
             return
         }
         do {
-            let loaded = try await store.fetchMessages(conversationID: id, limit: 500)
+            let loaded = try await store.fetchMessages(conversationID: id, limit: initialMessagePageSize)
             guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
-            messages = loaded
+            hasMoreLocalMessagesByConversation[id] = loaded.count >= initialMessagePageSize
+            if messages != loaded {
+                messages = loaded
+            }
+            cacheMessages(loaded, for: id)
             await markVisibleConversationRead()
             guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
             if let conversation = selectedConversation {
                 Task { await self.refreshReceiptStatuses(conversation: conversation) }
             }
             scheduleMediaPrefetch(for: id)
-            let replies = await intelligenceEngine.quickReplies(for: loaded)
-            guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
-            smartReplies = replies
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let replies = await self.intelligenceEngine.quickReplies(for: loaded)
+                self.smartRepliesCache[id] = replies
+                guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
+                self.smartReplies = replies
+            }
 
             if let conv = conversations.first(where: { $0.id == id }),
                let acc = account(for: conv.accountID),
@@ -626,8 +663,50 @@ public final class AppState {
               let id = selectedConversationID,
               let store,
               let conv = conversations.first(where: { $0.id == id }),
-              let acc = account(for: conv.accountID),
-              !acc.isDemo,
+              let acc = account(for: conv.accountID) else {
+            return
+        }
+
+        if hasMoreLocalMessagesByConversation[id] != false,
+           let oldest = messages.first {
+            isLoadingOlderMessages = true
+            let token = UUID()
+            activeOlderLoadToken = token
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.activeOlderLoadToken == token {
+                        self.isLoadingOlderMessages = false
+                        self.activeOlderLoadToken = nil
+                    }
+                }
+                if let localOlder = try? await store.fetchMessages(
+                    conversationID: id,
+                    limit: self.olderMessagePageSize,
+                    beforeTimestamp: oldest.timestamp
+                ), !localOlder.isEmpty {
+                    guard self.selectedConversationID == id else { return }
+                    let existingIDs = Set(self.messages.map(\.id))
+                    let uniqueOlder = localOlder.filter { !existingIDs.contains($0.id) }
+                    self.hasMoreLocalMessagesByConversation[id] = localOlder.count >= self.olderMessagePageSize
+                    if !uniqueOlder.isEmpty {
+                        self.messages = uniqueOlder + self.messages
+                        return
+                    }
+                } else if self.selectedConversationID == id {
+                    self.hasMoreLocalMessagesByConversation[id] = false
+                }
+                // Exhausted local SQLite history; fall through to network older fetch if supported.
+                if self.activeOlderLoadToken == token {
+                    self.isLoadingOlderMessages = false
+                    self.activeOlderLoadToken = nil
+                }
+                self.loadOlderMessagesForSelectedConversation(force: force)
+            }
+            return
+        }
+
+        guard !acc.isDemo,
               let desc = registry.descriptor(for: acc.providerID),
               desc.authStrategy == .qrOrPhone || shouldUseWebBridge(for: acc, descriptor: desc)
                 || registry.provider(for: acc.providerID) is any LocalClientProvider else {
@@ -1455,6 +1534,13 @@ public final class AppState {
             }
             await pendingNativePersistence?.value
             try await store.clearAccountHistory(accountID: id)
+            let accountConvIDs = Set(conversations.filter { $0.accountID == id }.map(\.id))
+            for convID in accountConvIDs {
+                recentMessagesCache.removeValue(forKey: convID)
+                smartRepliesCache.removeValue(forKey: convID)
+                hasMoreLocalMessagesByConversation.removeValue(forKey: convID)
+            }
+            recentMessagesOrder.removeAll { accountConvIDs.contains($0) }
             let previousIDs = Set(previous.map(\.id))
             historyEndNoteByConversation = historyEndNoteByConversation.filter { !previousIDs.contains($0.key) }
             lastOlderLoadByConversation = lastOlderLoadByConversation.filter { !previousIDs.contains($0.key) }
