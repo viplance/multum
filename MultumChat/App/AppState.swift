@@ -2680,6 +2680,30 @@ public final class AppState {
         }
     }
 
+    private var reactionImagePathCache: [String: String] = [:]
+
+    public func downloadReactionImage(accountID: UUID, remoteURL: String) async -> String? {
+        if let cached = reactionImagePathCache[remoteURL],
+           FileManager.default.fileExists(atPath: cached) {
+            return cached
+        }
+        guard let acc = account(for: accountID), !acc.isDemo,
+              acc.providerID == .teams else {
+            return nil
+        }
+        let creds = keychain.load(for: acc.id)
+        guard TeamsChatServiceClient.hasNativeToken(creds) else { return nil }
+        if let path = try? await TeamsChatServiceClient.downloadAttachment(
+            remoteURL: remoteURL,
+            filename: "reaction.png",
+            credentials: creds
+        ), !path.isEmpty {
+            reactionImagePathCache[remoteURL] = path
+            return path
+        }
+        return nil
+    }
+
     public func toggleReaction(emoji: String, on message: Message) async {
         guard let store,
               let conv = (selectedConversation?.id == message.conversationID ? selectedConversation : nil)

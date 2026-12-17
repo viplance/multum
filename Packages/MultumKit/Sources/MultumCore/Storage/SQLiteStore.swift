@@ -424,7 +424,8 @@ public actor SQLiteStore {
                     OR excluded.title = excluded.subtitle THEN conversations.title
                 WHEN TRIM(conversations.title) = '' OR conversations.title = conversations.remote_id
                     OR conversations.title = conversations.subtitle
-                    OR conversations.title IN ('Group', 'Chat', 'Conversation') THEN excluded.title
+                    OR conversations.title IN ('Group', 'Chat', 'Conversation')
+                    OR (excluded.provider_id = 'teams' AND excluded.is_group = 1) THEN excluded.title
                 ELSE conversations.title
             END,
             subtitle = COALESCE(excluded.subtitle, conversations.subtitle),

@@ -11,9 +11,9 @@
   - **WhatsApp** (local Multi-Device companion session with per-account isolation, supports multiple accounts)
   - **Facebook Messenger** (direct local Lightspeed + encrypted Messenger protocol; web sign-in, Keychain-backed device keys and optional history PIN)
   - **LinkedIn** (local Voyager Messaging adapter)
-  - **Microsoft Teams** (OAuth2 PKCE / Microsoft Graph & Teams Web + call links)
+  - **Microsoft Teams** (direct `chatsvc` protocol via `teams.cloud.microsoft` sign-in + silent renewal, AMS media/custom emoji reactions, and call links)
   - **Zoom** (Zoom Team Chat API + native `zoommtg://` audio/video meeting launch)
-  - **Google Chat** (OAuth2 PKCE for Workspace + local `chat.google.com` session for personal accounts + Meet calls)
+  - **Google Chat** (direct Dynamite protocol via `GoogleChatDynamiteClient` for personal & Workspace accounts + Meet calls)
 - **Modular SPI**: Add new messengers (e.g., **Slack**, Discord, Signal) by dropping one `MessengerProvider` module into `Packages/MultumKit/Sources/MultumProviders/`.
 
 ## Key Features

@@ -8,8 +8,9 @@ public struct TeamsProvider: MessengerProvider {
         id: .teams,
         displayName: "Microsoft Teams",
         shortName: "MT",
-        brandColorHex: "#6264A7",
-        sfSymbolName: "person.3.fill",
+        brandColorHex: "#5B5FC7",
+        sfSymbolName: "t.square.fill",
+        assetIconName: "TeamsIcon",
         authStrategy: .oauthPKCE,
         authFields: [
             AuthFieldDescriptor(key: "email", label: "Microsoft Account", placeholder: "you@company.com", isSecret: false, isRequired: false, isPrimaryIdentifier: true),

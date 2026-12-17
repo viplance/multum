@@ -50,7 +50,15 @@ struct AddAccountSheet: View {
                     Picker("Service", selection: $selectedProviderID) {
                         ForEach(descriptors) { desc in
                             HStack {
-                                Image(systemName: desc.sfSymbolName)
+                                if let assetName = desc.assetIconName {
+                                    Image(assetName)
+                                        .renderingMode(.template)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 16, height: 16)
+                                } else {
+                                    Image(systemName: desc.sfSymbolName)
+                                }
                                 Text(desc.displayName)
                             }
                             .tag(desc.id)

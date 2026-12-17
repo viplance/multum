@@ -13,7 +13,7 @@ This file is the canonical entry point for any AI coding agent or developer work
    - Secrets (passwords, cookies, OAuth tokens) live strictly in Apple Keychain (`KeychainStore`) isolated per `Account.id`.
    - Email uses direct local TLS `NWConnection` IMAP4rev1 + SMTP (`MultumProviders/Email`).
    - Facebook Messenger uses the embedded `messengerbridge` (`messagix` + `whatsmeow`) direct client; its WebView is for sign-in only. The encrypted-device database runs in memory and snapshots into per-account Keychain, along with Secure Storage history keys and the optional recovery PIN.
-   - Web-protocol messengers (WhatsApp, Telegram Web, LinkedIn, Google Chat personal) use per-account isolated `WKWebsiteDataStore.nonPersistent()` sessions and direct client transport—no Multum backend server.
+   - Direct-protocol messengers (Telegram MTProto, WhatsApp Multi-Device, LinkedIn Voyager, Microsoft Teams `chatsvc`, Google Chat Dynamite) use per-account Keychain credentials and direct client transport—no Multum backend server; `WKWebsiteDataStore.nonPersistent()` is used for isolated web sign-in sessions.
 2. **Modular Plugin Architecture (`MultumCore` SPI)**:
    - `ProviderID` is an open `RawRepresentable` struct, **never** a closed `enum`.
    - Adding a new messenger (e.g., **Slack**) requires adding **one folder** under `Packages/MultumKit/Sources/MultumProviders/<Name>/` and registering it in `ProviderBootstrap.swift`. Zero changes to `MultumCore` models, `SQLiteStore`, or SwiftUI views.
@@ -75,6 +75,7 @@ multum/
 
 | Command | Purpose |
 |---|---|
+| `pnpm run build:protocols` | Rebuild `MultumProtocols.xcframework` (WhatsApp, Telegram, Messenger, LinkedIn) via `gomobile`. |
 | `pnpm run build:icons` | Generate macOS & iOS `AppIcon.appiconset` PNGs from `Design/AppIcon/MultumChat-master.png`. |
 | `pnpm run build:tgcalls` | Download and unpack macOS `arm64` `ntgcalls` (`libntgcalls.dylib`) for Telegram P2P VoIP calls. |
 | `pnpm run generate` | Run `xcodegen generate` to regenerate `MultumChat.xcodeproj` from `project.yml`. |
@@ -83,6 +84,7 @@ multum/
 | `pnpm run start` | Build and launch macOS `MultumChat.app` with clean personal DB (`multum.sqlite`). |
 | `pnpm run start:demo` | Build and launch macOS `MultumChat.app` with isolated demo DB (`multum-demo.sqlite`, `--demo`). |
 | `pnpm run test` | Run `swift test --package-path Packages/MultumKit` (`:memory:` DB) + macOS `--self-test` binary check. |
+| `pnpm run test:ui` | Run macOS end-to-end UI tests against the built app. |
 | `pnpm run release` | Build, Developer ID sign (`--options runtime --timestamp`), package DMG, notarize (`falcon-notary`), staple. |
 | `pnpm run release:local` | Package signed local DMG without Apple notarization (`--skip-notarize`). |
 | `pnpm run build:appstore` | Build, sign, and package Mac App Store `.pkg` (`BUILD_NUMBER=<n>` required). |

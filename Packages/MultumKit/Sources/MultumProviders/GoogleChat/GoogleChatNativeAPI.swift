@@ -13,7 +13,7 @@ enum GoogleChatWire {
     static func number(_ field: Int, _ value: UInt64) -> Data { varint(UInt64(field * 8)) + varint(value) }
     static func bytes(_ field: Int, _ value: Data) -> Data { varint(UInt64(field * 8 + 2)) + varint(UInt64(value.count)) + value }
     static func string(_ field: Int, _ value: String) -> Data { bytes(field, Data(value.utf8)) }
-    static var header: Data { number(2, 3) + number(3, 2440378181258) + bytes(5, number(5, 3)) }
+    static var header: Data { number(2, 3) + number(3, 2440378181258) + bytes(5, number(1, 1) + number(5, 3) + number(7, 2)) }
     static func group(_ remoteID: String) throws -> Data {
         let parts = remoteID.replacingOccurrences(of: "gchat:", with: "").split(separator: "/")
         guard parts.count == 2, ["dm", "space", "spaces"].contains(String(parts[0])) else { throw ProviderError.protocolError("Invalid Google Chat group identifier.") }
@@ -398,7 +398,9 @@ public actor GoogleChatNativeAPI {
         for topic in GoogleChatWire.array(root,1).compactMap({ $0 as? [Any] }) {
             for fields in GoogleChatWire.array(topic,7).compactMap({ $0 as? [Any] }) {
                 let id = GoogleChatWire.string(GoogleChatWire.array(fields,1),2)
-                let body = GoogleChatWire.string(fields,10)
+                let rawBody = GoogleChatWire.string(fields,10)
+                let annotations = GoogleChatWire.array(fields,11).compactMap { $0 as? [Any] }
+                let body = Self.enrichBodyWithAnnotations(rawBody, annotations: annotations)
                 let sender = GoogleChatWire.array(fields,2)
                 let senderID = GoogleChatWire.string(GoogleChatWire.array(sender,1),1)
                 let time = GoogleChatWire.integer(fields,3)
@@ -425,5 +427,83 @@ public actor GoogleChatNativeAPI {
             }
         }
         return messages.sorted { $0.timestamp < $1.timestamp }
+    }
+
+    static func enrichBodyWithAnnotations(_ body: String, annotations: [[Any]]) -> String {
+        guard !annotations.isEmpty else { return body }
+
+        struct LinkSpan {
+            let startIndex: Int
+            let length: Int
+            let label: String
+            let url: String
+        }
+
+        var spanLinks: [LinkSpan] = []
+        var trailingLinks: [(label: String, url: String)] = []
+
+        for ann in annotations {
+            let startIndex = Int(GoogleChatWire.integer(ann, 2))
+            let length = Int(GoogleChatWire.integer(ann, 3))
+
+            var resolvedLabel = ""
+            var resolvedURL = ""
+
+            let drive = GoogleChatWire.array(ann, 4)
+            let driveID = GoogleChatWire.string(drive, 1)
+            if !driveID.isEmpty {
+                resolvedURL = "https://drive.google.com/open?id=\(driveID)"
+                let driveTitle = GoogleChatWire.string(drive, 2)
+                resolvedLabel = driveTitle.isEmpty ? "Google Drive Document" : driveTitle
+            } else {
+                let urlMeta = GoogleChatWire.array(ann, 7)
+                let rawURL = GoogleChatWire.string(GoogleChatWire.array(urlMeta, 7), 1)
+                if !rawURL.isEmpty {
+                    resolvedURL = rawURL
+                    let urlTitle = GoogleChatWire.string(urlMeta, 1)
+                    resolvedLabel = urlTitle.isEmpty ? rawURL : urlTitle
+                } else {
+                    let upload = GoogleChatWire.array(ann, 10)
+                    let clonedDriveID = GoogleChatWire.string(upload, 9)
+                    if !clonedDriveID.isEmpty {
+                        resolvedURL = "https://drive.google.com/open?id=\(clonedDriveID)"
+                        let name = GoogleChatWire.string(upload, 3)
+                        resolvedLabel = name.isEmpty ? "Document" : name
+                    }
+                }
+            }
+
+            guard !resolvedURL.isEmpty else { continue }
+            if length > 0 {
+                spanLinks.append(LinkSpan(startIndex: startIndex, length: length, label: resolvedLabel, url: resolvedURL))
+            } else {
+                trailingLinks.append((resolvedLabel, resolvedURL))
+            }
+        }
+
+        let mutable = NSMutableString(string: body)
+        for span in spanLinks.sorted(by: { $0.startIndex > $1.startIndex }) {
+            let range = NSRange(location: span.startIndex, length: span.length)
+            guard range.location >= 0, range.location + range.length <= mutable.length else {
+                trailingLinks.append((span.label, span.url))
+                continue
+            }
+            let anchor = mutable.substring(with: range)
+            let trimmedAnchor = anchor.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedAnchor.isEmpty {
+                trailingLinks.append((span.label, span.url))
+                continue
+            }
+            if !trimmedAnchor.contains("://") && !trimmedAnchor.hasPrefix("[") {
+                mutable.replaceCharacters(in: range, with: "[\(anchor)](\(span.url))")
+            }
+        }
+
+        var result = mutable as String
+        for item in trailingLinks where !result.contains(item.url) {
+            if !result.isEmpty { result += "\n" }
+            result += "[\(item.label)](\(item.url))"
+        }
+        return result
     }
 }

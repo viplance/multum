@@ -531,7 +531,19 @@ public enum TeamsChatServiceClient: Sendable {
             let lastMsg = item["lastMessage"] as? [String: Any]
             let props = item["properties"] as? [String: Any]
 
-            let topic = (threadProps?["topic"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawTopic = (threadProps?["topic"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let spaceTopic = (threadProps?["spaceThreadTopic"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let topicTopic = (threadProps?["topicThreadTopic"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let topic: String
+            if !rawTopic.isEmpty {
+                topic = rawTopic
+            } else if !spaceTopic.isEmpty && !topicTopic.isEmpty && spaceTopic.caseInsensitiveCompare(topicTopic) != .orderedSame {
+                topic = "\(spaceTopic) — \(topicTopic)"
+            } else if !spaceTopic.isEmpty {
+                topic = spaceTopic
+            } else {
+                topic = topicTopic
+            }
             let lastSender = (lastMsg?["imdisplayname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
             let rawContent = (lastMsg?["content"] as? String) ?? ""
@@ -1386,6 +1398,7 @@ public enum TeamsChatServiceClient: Sendable {
                 continue
             }
             let emoji = emojiForEmotionKey(rawKey)
+            let imageURL = customEmojiImageURL(forEmotionKey: rawKey)
             for user in users {
                 let mri = extractMRI(from: (user["mri"] as? String) ?? "")
                 let timeMs = (user["time"] as? Double) ?? 0
@@ -1396,7 +1409,8 @@ public enum TeamsChatServiceClient: Sendable {
                     senderID: mri.isEmpty ? "unknown" : mri,
                     senderName: isFromMe ? "You" : mri,
                     isFromMe: isFromMe,
-                    timestamp: date
+                    timestamp: date,
+                    imageURL: imageURL
                 ))
             }
         }
@@ -1469,7 +1483,59 @@ public enum TeamsChatServiceClient: Sendable {
             "facepalm": "🤦",
             "rocket": "🚀",
             "handsinair": "🙌",
-            "raisinghands": "🙌"
+            "raisinghands": "🙌",
+            "support": "🫂",
+            "womanridingbike": "🚴‍♀️",
+            "manridingbike": "🚴‍♂️",
+            "ridingbike": "🚴",
+            "highfive": "🙌",
+            "angel": "😇",
+            "brownmushroom4": "🍄",
+            "cakeslice": "🍰",
+            "car": "🚗",
+            "cigarette": "🚬",
+            "coolcat": "😎",
+            "cwl": "😂",
+            "detective": "🕵️",
+            "elephant": "🐘",
+            "emo": "🖤",
+            "faceinclouds": "😶‍🌫️",
+            "fistbump": "👊",
+            "follow": "👀",
+            "giggle": "🤭",
+            "hearteyesrobot": "😍",
+            "heartgreen": "💚",
+            "hearthands": "🫶",
+            "heartpurple": "💜",
+            "heartwhite": "🤍",
+            "hi": "👋",
+            "holidayspirit": "🎄",
+            "hug": "🤗",
+            "hungover": "🥴",
+            "laughrobot": "🤖",
+            "loudlycrying": "😭",
+            "mmm": "😋",
+            "nerdy": "🤓",
+            "peekingeye": "🫣",
+            "pinchedfingers": "🤌",
+            "rock": "🤘",
+            "runner": "🏃",
+            "sadcat": "😿",
+            "santa": "🎅",
+            "seenoevil": "🙈",
+            "smilingfacewithtear": "🥲",
+            "smirk": "😏",
+            "snake": "🐍",
+            "starmser": "⭐",
+            "sweatgrinning": "😅",
+            "think": "🤔",
+            "tongueout": "😛",
+            "upsidedownface": "🙃",
+            "vulcansalute": "🖖",
+            "worry": "😟",
+            "xmastree": "🎄",
+            "yoga": "🧘",
+            "check-mark": "✅"
         ]
 
         let baseLower: String
@@ -1481,6 +1547,21 @@ public enum TeamsChatServiceClient: Sendable {
 
         if let direct = namedMap[baseLower] {
             return direct
+        }
+        let uncoloned = baseLower.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+        if !uncoloned.isEmpty, let directUncoloned = namedMap[uncoloned] {
+            return directUncoloned
+        }
+
+        if let semiIdx = lower.firstIndex(of: ";") {
+            let shortName = String(key[key.startIndex..<key.index(key.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: semiIdx))])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let mapped = namedMap[shortName.lowercased()] {
+                return mapped
+            }
+            if !shortName.isEmpty {
+                return ":\(shortName):"
+            }
         }
 
         if let underscoreIdx = lower.firstIndex(of: "_") {
@@ -1498,17 +1579,30 @@ public enum TeamsChatServiceClient: Sendable {
             }
         }
 
-        if let semiIdx = lower.firstIndex(of: ";") {
-            let shortName = String(key[key.startIndex..<key.index(key.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: semiIdx))])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let mapped = namedMap[shortName.lowercased()] {
-                return mapped
-            }
-            if !shortName.isEmpty {
-                return ":\(shortName):"
-            }
-        }
-
         return key
+    }
+
+    /// Extracts the AMS media URL for a Teams custom org emoji key like
+    /// `pepe_happy;0-eus-d18-b1770967b80bb4618bbec35c005127c4`.
+    public static func customEmojiImageURL(forEmotionKey key: String) -> String? {
+        guard let semiIdx = key.firstIndex(of: ";") else { return nil }
+        let objectID = String(key[key.index(after: semiIdx)...])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard objectID.hasPrefix("0-"),
+              objectID.count > 10,
+              !objectID.contains("/"),
+              !objectID.contains(" ") else {
+            return nil
+        }
+        let lowerID = objectID.lowercased()
+        let host: String
+        if lowerID.hasPrefix("0-as-") || lowerID.hasPrefix("0-sea-") || lowerID.hasPrefix("0-ea-") {
+            host = "as-api.asm.skype.com"
+        } else if lowerID.hasPrefix("0-wus-") || lowerID.hasPrefix("0-cus-") || lowerID.hasPrefix("0-scus-") {
+            host = "us-api.asm.skype.com"
+        } else {
+            host = "eu-api.asm.skype.com"
+        }
+        return "https://\(host)/v1/objects/\(objectID)/views/imgpsh_fullsize_anim"
     }
 }

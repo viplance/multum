@@ -190,3 +190,18 @@ func TestLatestAndOlderMessagesWithoutInboxScan(t *testing.T) {
 		t.Fatalf("expected 1 older page (101 msgs, 1 prev-cursor call), got %d msgs and %d calls", len(older), api.calls)
 	}
 }
+
+func TestThreadURNNormalizesMiniProfileToFsdProfile(t *testing.T) {
+	s := &Session{
+		self:          li.NewURN("urn:li:fs_miniProfile:ACoAAB_test"),
+		conversations: map[string]li.Conversation{},
+	}
+	urn, _, err := s.threadURN("li:2-abc==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "urn:li:msg_conversation:(urn:li:fsd_profile:ACoAAB_test,2-abc==)"
+	if urn.String() != want {
+		t.Fatalf("got %q, want %q", urn.String(), want)
+	}
+}

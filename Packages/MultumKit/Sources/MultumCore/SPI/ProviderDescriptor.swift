@@ -114,6 +114,7 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
     public let shortName: String
     public let brandColorHex: String
     public let sfSymbolName: String
+    public let assetIconName: String?
     public let authStrategy: AuthStrategy
     public let authFields: [AuthFieldDescriptor]
     public let capabilities: ProviderCapabilities
@@ -131,6 +132,7 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
         shortName: String,
         brandColorHex: String,
         sfSymbolName: String,
+        assetIconName: String? = nil,
         authStrategy: AuthStrategy,
         authFields: [AuthFieldDescriptor],
         capabilities: ProviderCapabilities,
@@ -147,6 +149,7 @@ public struct ProviderDescriptor: Identifiable, Hashable, Codable, Sendable {
         self.shortName = shortName
         self.brandColorHex = brandColorHex
         self.sfSymbolName = sfSymbolName
+        self.assetIconName = assetIconName
         self.authStrategy = authStrategy
         self.authFields = authFields
         self.capabilities = capabilities

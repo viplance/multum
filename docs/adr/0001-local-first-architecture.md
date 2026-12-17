@@ -1,7 +1,9 @@
 # ADR 0001: Local-First Architecture (Zero / Minimal External Server)
 
-- **Status**: Accepted (Updated 2026-12-15)
+- **Status**: Accepted (Updated 2026-12-17)
 - **Date**: 2026-12-12
+
+> **Update (2026-12-17)**: Facebook Messenger (`messengerbridge`, ADR 0008), LinkedIn (`linkedinbridge`, ADR 0009), Microsoft Teams (`TeamsChatServiceClient`), and personal Google Chat (`GoogleChatDynamiteClient`) now all use direct client protocols. Isolated `WKWebsiteDataStore.nonPersistent()` sessions are used for web sign-in cookie capture and fallback only.
 
 ## Context
 Unified messenger apps often rely on a hosted cloud bridge (e.g., Matrix homeserver + Beeper bridges) where user credentials, cookies, and message histories are proxied through a third-party server. That introduces server hosting costs, privacy exposure, latency, and a single point of failure.

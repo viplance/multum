@@ -251,7 +251,11 @@ func (s *Session) threadURN(remoteID string) (li.URN, li.ConversationState, erro
 	if strings.HasPrefix(remoteID, "li:") && !s.self.IsEmpty() {
 		id := strings.TrimSpace(strings.TrimPrefix(remoteID, "li:"))
 		if id != "" {
-			return li.NewURN(fmt.Sprintf("urn:li:msg_conversation:(%s,%s)", s.self.String(), id)), "", nil
+			selfURN := s.self.String()
+			if selfID := s.self.ID(); selfID != "" {
+				selfURN = "urn:li:fsd_profile:" + selfID
+			}
+			return li.NewURN(fmt.Sprintf("urn:li:msg_conversation:(%s,%s)", selfURN, id)), "", nil
 		}
 	}
 	return li.URN{}, "", errors.New("LinkedIn conversation is absent from the native inbox; sync the account first")

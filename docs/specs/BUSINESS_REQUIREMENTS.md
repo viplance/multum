@@ -23,9 +23,9 @@ Multum Chat consolidates personal and work communications across major messaging
 ### FR-2: Local-First Operation (Zero / Minimal External Server)
 - All messages, conversations, account metadata, and full-text search indexes are stored locally on the user's device in SQLite WAL (`multum.sqlite`) + Apple Keychain.
 - **Email**: Direct TLS connections to user-configured IMAP4rev1 and SMTP servers using Apple `Network.framework`.
-- **Native Go Protocol Bridges (`MultumProtocols.xcframework`)**: Direct on-device **WhatsApp Multi-Device** (`whatsmeow`), **Telegram MTProto** (`gotd/td`), and **Facebook Messenger** (`messagix` + `whatsmeow`) clients persisted locally per account without intermediary Multum relay servers.
-- **Official API Messengers** (Teams, Zoom, Google Chat Workspace, Telegram Bot/MTProto): Direct OAuth2 PKCE / API transport from the client device without an intermediary Multum server.
-- **Web-Session Messengers** (Google Chat personal): Isolated per-account `WKWebsiteDataStore.nonPersistent()` browser sessions (`WebSessionBridge`) with DOM extraction/sending and Keychain-persisted cookies.
+- **Native Go Protocol Bridges (`MultumProtocols.xcframework`)**: Direct on-device **WhatsApp Multi-Device** (`whatsmeow`), **Telegram MTProto** (`gotd/td`), **Facebook Messenger** (`messagix` + `whatsmeow`), and **LinkedIn Voyager** (`linkedingo`) clients persisted locally per account without intermediary Multum relay servers.
+- **Direct Client Protocols & Official APIs** (Teams `chatsvc`, Google Chat Dynamite / Workspace, Zoom): Direct OAuth2 PKCE, `chatsvc`, and Dynamite API transport from the client device without an intermediary Multum server.
+- **Web Sign-In & Fallback (`WebSessionBridge`)**: Isolated per-account `WKWebsiteDataStore.nonPersistent()` browser sessions for interactive sign-in cookie/token capture (Teams, LinkedIn, Facebook, Google Chat personal) and DOM fallback only when direct protocol tokens are unavailable.
 
 ### FR-3: Day-1 Supported Messengers (8 Platforms)
 1. **Email** (`email`) — IMAP/SMTP (`Network.framework`)
@@ -33,9 +33,9 @@ Multum Chat consolidates personal and work communications across major messaging
 3. **WhatsApp** (`whatsapp`) — Native Multi-Device protocol (`whatsmeow` in `MultumProtocols.xcframework`)
 4. **Facebook Messenger** (`facebook`) — Direct local Lightspeed/native mailbox transport and encrypted Messenger transport via `messagix` + `whatsmeow`; WebView is used for sign-in and user-confirmed encrypted-history recovery.
 5. **LinkedIn** (`linkedin`) — Direct local Voyager API transport using embedded `linkedingo`. Isolated web sign-in supplies per-account session cookies; conversation/message sync, reactions, read markers, text/reply sending, file uploads and media downloads use the native client.
-6. **Microsoft Teams** (`teams`) — Microsoft Graph / Teams Web + OAuth2
+6. **Microsoft Teams** (`teams`) — Direct `chatsvc` protocol (`teams.cloud.microsoft/api/chatsvc/...`, `skypetoken` + `authtoken` captured via web sign-in and silent renewal) + optional Microsoft Graph OAuth2
 7. **Zoom** (`zoom`) — Zoom Team Chat API + native meeting launch
-8. **Google Chat** (`googleChat`) — Google Chat API / Dynamite (Workspace) + isolated Web DOM session (`WebSessionBridge`) for personal accounts
+8. **Google Chat** (`googleChat`) — Direct Google Chat Dynamite protocol (`GoogleChatDynamiteClient`) for personal & Workspace accounts (with OAuth2 / web sign-in cookies and `WebSessionBridge` fallback)
 
 ### FR-4: Audio & Video Calls
 - Users can initiate **audio** and **video** calls directly from the inline chat detail header for any provider whose `ProviderCapabilities` includes `.audioCalls` or `.videoCalls`.

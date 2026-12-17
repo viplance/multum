@@ -80,19 +80,22 @@ public struct MessageReaction: Hashable, Codable, Sendable {
     public let senderName: String
     public let isFromMe: Bool
     public let timestamp: Date
+    public let imageURL: String?
 
     public init(
         emoji: String,
         senderID: String,
         senderName: String,
         isFromMe: Bool,
-        timestamp: Date = Date()
+        timestamp: Date = Date(),
+        imageURL: String? = nil
     ) {
         self.emoji = emoji
         self.senderID = senderID
         self.senderName = senderName
         self.isFromMe = isFromMe
         self.timestamp = timestamp
+        self.imageURL = imageURL
     }
 }
 

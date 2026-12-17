@@ -26,14 +26,16 @@
 |  - Zoom               |                               |  - LocalIntel (AI)  |
 |  - GoogleChat         |                               |  - NotificationCrd  |
 |  - [Future: Slack]    |                               |  - MessageTimestamp |
-+-----------+-----------+                               |  - DemoDataSeeder   |
-            |                                           +---------------------+
-            | links binaryTarget
++-----------+-----------+                               |  - ReactionUsageStr |
+            |                                           |  - DemoDataSeeder   |
+            | links binaryTarget                        +---------------------+
             v
 +-----------------------------------------------------------------------------+
 |            MultumProtocols.xcframework (NativeBridges/MultumProtocols)      |
 |  - whatsmeowbridge/bridge.go (go.mau.fi/whatsmeow + modernc.org/sqlite)     |
 |  - telegrambridge/bridge.go  (github.com/gotd/td + MTProto VoIP signaling)  |
+|  - messengerbridge/bridge.go (go.mau.fi/mautrix-meta messagix + whatsmeow)  |
+|  - linkedinbridge/bridge.go  (go.mau.fi/mautrix-linkedin linkedingo)       |
 |  - libntgcalls.dylib         (loaded dynamically on macOS arm64)            |
 +-----------------------------------------------------------------------------+
 ```
@@ -41,8 +43,8 @@
 ## 2. Package & Target Structure
 
 `Packages/MultumKit` is a local Swift Package with two library products and one binary target:
-1. **`MultumCore`**: Pure Swift 6 domain layer. Zero provider-specific imports and zero UI framework imports (`SwiftUI`/`AppKit`/`UIKit` are excluded; relies on `Foundation`, `SQLite3`, `Security`, `UserNotifications`, `AVFoundation`, `NaturalLanguage`, `UniformTypeIdentifiers`, `FoundationModels` guarded by `#if canImport(...)`, and `CallKit` guarded by `#if os(iOS)`). Includes `MessageTimestampFormatter`.
-2. **`MultumProviders`**: Houses each messenger integration in its own subdirectory (`Email`, `Telegram`, `WhatsApp`, `Facebook`, `LinkedIn`, `Teams`, `Zoom`, `GoogleChat`). Includes `TelegramVoIPEngine` (plus `VoiceNoiseAndEchoSuppressor` and `OctavePitchShifter` on macOS), `TelegramNativeSession`, `WhatsAppNativeSession`, `FacebookNativeService`, `LinkedInNativeService`, and `GoogleChatDynamiteClient`. Only `ProviderBootstrap.swift` knows the list of built-in providers.
+1. **`MultumCore`**: Pure Swift 6 domain layer. Zero provider-specific imports and zero UI framework imports (`SwiftUI`/`AppKit`/`UIKit` are excluded; relies on `Foundation`, `SQLite3`, `Security`, `UserNotifications`, `AVFoundation`, `NaturalLanguage`, `UniformTypeIdentifiers`, `FoundationModels` guarded by `#if canImport(...)`, and `CallKit` guarded by `#if os(iOS)`). Includes `MessageTimestampFormatter` and `ReactionUsageStore`.
+2. **`MultumProviders`**: Houses each messenger integration in its own subdirectory (`Email`, `Telegram`, `WhatsApp`, `Facebook`, `LinkedIn`, `Teams`, `Zoom`, `GoogleChat`). Includes `TelegramVoIPEngine` (plus `VoiceNoiseAndEchoSuppressor` and `OctavePitchShifter` on macOS), `TelegramNativeSession`, `WhatsAppNativeSession`, `FacebookNativeService`, `LinkedInNativeService`, `TeamsChatServiceClient`, and `GoogleChatDynamiteClient`. Only `ProviderBootstrap.swift` knows the list of built-in providers.
    - LinkedIn conforms to `LocalClientProvider` and `NativeAttachmentDownloading`. `linkedingo` validates the current profile, pages through conversations and message history, and maps plain attributed text, senders, subjects, replies, media, reaction summaries and special-message notices into shared models. API cookies stay in per-account Keychain and native cookie jars. Media references are stable opaque message/index identifiers; signed URLs remain in the native session and refresh without changing attachment identity. No DOM sync or remote proxy is used. Reaction summaries without individual reactor data preserve counts with explicitly anonymous member entries. Cursor loops and unsupported responses produce errors instead of silently truncating history.
 
 3. **`MultumProtocols`**: Binary XCFramework target (`Packages/MultumKit/Binaries/MultumProtocols.xcframework`) built from `NativeBridges/MultumProtocols/` via `gomobile bind`.
@@ -71,11 +73,15 @@ public protocol MessengerProvider: Sendable {
     func initiateCall(account: Account, conversation: Conversation, mediaKind: CallMediaKind, credentials: AccountCredentials) async throws -> CallSession
     func markConversationRead(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws
     func sendAttachment(account: Account, conversation: Conversation, fileURL: URL, caption: String, replyTo: Message?, subject: String?, credentials: AccountCredentials) async throws -> Message
+    func deleteMessages(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws
+    func pinMessage(account: Account, conversation: Conversation, message: Message, isPinned: Bool, credentials: AccountCredentials) async throws
+    func toggleReaction(account: Account, conversation: Conversation, message: Message, emoji: String, credentials: AccountCredentials) async throws
+    func editMessage(account: Account, conversation: Conversation, message: Message, newBody: String, credentials: AccountCredentials) async throws
     func disconnect(account: Account) async
 }
 ```
 
-Default protocol extension implementations are provided for `markConversationRead(...)` (no-op) and `sendAttachment(...)` (constructs a local `Message` with a `MessageAttachment`), so minimal providers only need to override them when custom remote read-sync or file upload transport is required.
+Default protocol extension implementations are provided for `markConversationRead(...)`, `deleteMessages(...)`, `pinMessage(...)`, `toggleReaction(...)`, `editMessage(...)`, and `sendAttachment(...)`, so minimal providers only need to override them when custom transport is required. `ProviderDescriptor` supports `assetIconName: String?` (for custom vector brand icons such as `TeamsIcon`) and `supportedReactions: [String]`.
 
 ### Extensibility Guarantee
 - `ProviderID` is a `struct` (`RawRepresentable<String>`), not an `enum`.
@@ -117,6 +123,9 @@ Stored at `~/Library/Application Support/MultumChat/multum.sqlite` (macOS, or `m
    - `is_pinned INTEGER NOT NULL DEFAULT 0`
    - `is_archived INTEGER NOT NULL DEFAULT 0`
    - `avatar_url TEXT`
+   - `parent_remote_id TEXT`
+   - `has_subchats INTEGER NOT NULL DEFAULT 0`
+   - `presence TEXT NOT NULL DEFAULT 'unknown'`
    - `UNIQUE(account_id, remote_id)`
 3. `messages`:
    - `id TEXT PRIMARY KEY`
@@ -141,6 +150,8 @@ Stored at `~/Library/Application Support/MultumChat/multum.sqlite` (macOS, or `m
    - `thread_id TEXT`
    - `attachments_json TEXT NOT NULL`
    - `reactions_json TEXT NOT NULL DEFAULT '[]'`
+   - `is_pinned INTEGER NOT NULL DEFAULT 0`
+   - `is_edited INTEGER NOT NULL DEFAULT 0`
    - `UNIQUE(account_id, remote_id)`
 4. `messages_fts`:
    - `CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(message_id UNINDEXED, conversation_id UNINDEXED, sender_name, subject, body);`

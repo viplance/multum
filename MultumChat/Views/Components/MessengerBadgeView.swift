@@ -19,9 +19,18 @@ struct MessengerBadgeView: View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
                 .fill(color.gradient)
-            Image(systemName: iconName)
-                .font(.system(size: size * 0.52, weight: .semibold))
-                .foregroundStyle(.white)
+            if let assetName = descriptor?.assetIconName {
+                Image(assetName)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 0.62, height: size * 0.62)
+                    .foregroundStyle(.white)
+            } else {
+                Image(systemName: iconName)
+                    .font(.system(size: size * 0.52, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
             if isDimmed {
                 RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
                     .fill(Color.black.opacity(0.45))

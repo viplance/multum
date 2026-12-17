@@ -173,4 +173,37 @@ struct GoogleChatNativeAPITests {
         #expect(presences["u3"] == .busy)
         #expect(presences["u4"] == .offline)
     }
+
+    @Test("Decodes Google Chat url_metadata and drive_metadata annotations into clickable links")
+    func decodesDocumentAndUrlAnnotationsInMessages() throws {
+        let account = Account(providerID: .googleChat, displayName: "GC", accountIdentifier: "me@example.com")
+        let conversation = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:space/AAAA", title: "Team")
+
+        let text = "CV_Itexus_Dmitry_K.docx На позицию БЭКА\nCV_Itexus_Uladzislau_K.docx На позицию ФУЛЛСТЕКА"
+        let ann1 = GoogleChatWire.number(2, 0)
+            + GoogleChatWire.number(3, 23)
+            + GoogleChatWire.bytes(7, GoogleChatWire.string(1, "CV_Itexus_Dmitry_K.docx") + GoogleChatWire.bytes(7, GoogleChatWire.string(1, "https://docs.google.com/document/d/doc-1")))
+        let ann2Start = UInt64(("CV_Itexus_Dmitry_K.docx На позицию БЭКА\n" as NSString).length)
+        let ann2 = GoogleChatWire.number(2, ann2Start)
+            + GoogleChatWire.number(3, 27)
+            + GoogleChatWire.bytes(4, GoogleChatWire.string(1, "drive-file-2") + GoogleChatWire.string(2, "CV_Itexus_Uladzislau_K.docx"))
+
+        let msgID = GoogleChatWire.bytes(1, GoogleChatWire.bytes(4, GoogleChatWire.string(2, "t1")))
+            + GoogleChatWire.string(2, "m-links")
+        let sender = GoogleChatWire.bytes(1, GoogleChatWire.string(1, "peer-1")) + GoogleChatWire.string(2, "Daniil")
+        let msg = GoogleChatWire.bytes(1, msgID)
+            + GoogleChatWire.bytes(2, sender)
+            + GoogleChatWire.number(3, 1_700_000_000_000_000)
+            + GoogleChatWire.string(10, text)
+            + GoogleChatWire.bytes(11, ann1)
+            + GoogleChatWire.bytes(11, ann2)
+        let topic = GoogleChatWire.bytes(1, GoogleChatWire.string(2, "t1")) + GoogleChatWire.bytes(7, msg)
+        let payload = GoogleChatWire.bytes(1, topic)
+
+        let decoded = try GoogleChatProtoResponse.decode(payload, tag: "dfe.t.lt")
+        let parsed = GoogleChatNativeAPI.parseMessages(decoded, account: account, conversation: conversation, selfID: "self-id")
+        let parsedMsg = try #require(parsed.first)
+        #expect(parsedMsg.body.contains("[CV_Itexus_Dmitry_K.docx](https://docs.google.com/document/d/doc-1)"))
+        #expect(parsedMsg.body.contains("[CV_Itexus_Uladzislau_K.docx](https://drive.google.com/open?id=drive-file-2)"))
+    }
 }

@@ -290,7 +290,11 @@ struct TeamsChatServiceTests {
                             ["key": "1faf_hundredpointssymbol", "users": [["mri": "8:orgid:u1", "time": 1734250510000.0]]],
                             ["key": "praying", "users": [["mri": "8:orgid:u2", "time": 1734250520000.0]]],
                             ["key": "1f525_fire", "users": [["mri": "8:orgid:u3", "time": 1734250530000.0]]],
-                            ["key": "1f680_unknowncustom", "users": [["mri": "8:orgid:u4", "time": 1734250540000.0]]]
+                            ["key": "1f680_unknowncustom", "users": [["mri": "8:orgid:u4", "time": 1734250540000.0]]],
+                            ["key": "support", "users": [["mri": "8:orgid:u5", "time": 1734250550000.0]]],
+                            ["key": "womanridingbike", "users": [["mri": "8:orgid:u6", "time": 1734250560000.0]]],
+                            ["key": "starMSER", "users": [["mri": "8:orgid:u7", "time": 1734250570000.0]]],
+                            ["key": "pepe_happy;0-eus-d18-b1770967b80bb4618bbec35c005127c4", "users": [["mri": "8:orgid:u8", "time": 1734250580000.0]]]
                         ]
                     ]
                 ]
@@ -301,7 +305,47 @@ struct TeamsChatServiceTests {
 
         #expect(msgs.count == 1)
         let emojis = msgs[0].reactions.map(\.emoji)
-        #expect(emojis == ["💯", "🙏", "🔥", "🚀"])
+        #expect(emojis == ["💯", "🙏", "🔥", "🚀", "🫂", "🚴‍♀️", "⭐", ":pepe_happy:"])
+        #expect(msgs[0].reactions.last?.imageURL == "https://eu-api.asm.skype.com/v1/objects/0-eus-d18-b1770967b80bb4618bbec35c005127c4/views/imgpsh_fullsize_anim")
+    }
+
+    @Test("Resolves Teams channel titles from spaceThreadTopic and topicThreadTopic when topic is absent")
+    func resolvesSpaceAndTopicThreadTitles() {
+        let account = Account(providerID: .teams, displayName: "Work", accountIdentifier: "me@company.com")
+        let payload: [String: Any] = [
+            "conversations": [
+                [
+                    "id": "19:abc@thread.tacv2",
+                    "threadProperties": [
+                        "threadType": "space",
+                        "spaceThreadTopic": "[EDU]",
+                        "topicThreadTopic": "★ General"
+                    ],
+                    "lastMessage": [
+                        "imdisplayname": "Darya Shut",
+                        "content": "Welcome!",
+                        "originalarrivaltime": "2026-12-16T12:00:00.000Z"
+                    ]
+                ],
+                [
+                    "id": "19:def@thread.tacv2",
+                    "threadProperties": [
+                        "threadType": "space",
+                        "spaceThreadTopic": "[EDU] AI Hub"
+                    ],
+                    "lastMessage": [
+                        "imdisplayname": "Darya Shut",
+                        "content": "Update",
+                        "originalarrivaltime": "2026-12-16T11:00:00.000Z"
+                    ]
+                ]
+            ]
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: payload)
+        let convs = TeamsChatServiceClient.parseConversationsJSON(data, accountID: account.id, selfMRI: nil)
+        #expect(convs.count == 2)
+        #expect(convs[0].title == "[EDU] — ★ General")
+        #expect(convs[1].title == "[EDU] AI Hub")
     }
 
     @Test("Normalizes Teams URL@-prefixed group picture URLs")

@@ -3,6 +3,7 @@ import AVKit
 import ImageIO
 import SwiftUI
 import MultumCore
+import MultumProviders
 #if os(macOS)
 import AppKit
 #else
@@ -53,6 +54,9 @@ struct MessageBubbleView: View {
     }()
 
     @MainActor
+    private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\((https?://[^)\s]+)\)"#)
+
+    @MainActor
     private static func linkifiedBody(_ text: String, isOutgoing: Bool) -> AttributedString {
         guard !text.isEmpty else { return AttributedString(text) }
         guard text.contains("://") || text.contains("www.") || text.contains(".") || text.contains("@") else {
@@ -62,8 +66,46 @@ struct MessageBubbleView: View {
         if let cached = linkifiedCache.object(forKey: cacheKey) {
             return cached.value
         }
+
+        let nsText = text as NSString
+        let matches = markdownLinkRegex?.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length)) ?? []
+        let result: AttributedString
+        if matches.isEmpty {
+            result = plainLinkifiedSegment(text, isOutgoing: isOutgoing)
+        } else {
+            var combined = AttributedString()
+            var cursor = 0
+            for match in matches {
+                if match.range.location > cursor {
+                    let prefix = nsText.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+                    combined.append(plainLinkifiedSegment(prefix, isOutgoing: isOutgoing))
+                }
+                let anchor = nsText.substring(with: match.range(at: 1))
+                let urlStr = nsText.substring(with: match.range(at: 2))
+                var linkPart = AttributedString(anchor)
+                if let url = URL(string: urlStr) {
+                    linkPart.link = url
+                    linkPart.underlineStyle = .single
+                    linkPart.foregroundColor = isOutgoing ? .white : .accentColor
+                }
+                combined.append(linkPart)
+                cursor = match.range.location + match.range.length
+            }
+            if cursor < nsText.length {
+                let suffix = nsText.substring(with: NSRange(location: cursor, length: nsText.length - cursor))
+                combined.append(plainLinkifiedSegment(suffix, isOutgoing: isOutgoing))
+            }
+            result = combined
+        }
+
+        linkifiedCache.setObject(LinkifiedBox(result), forKey: cacheKey)
+        return result
+    }
+
+    @MainActor
+    private static func plainLinkifiedSegment(_ text: String, isOutgoing: Bool) -> AttributedString {
         var attributed = AttributedString(text)
-        guard let detector = linkDetector else {
+        guard let detector = linkDetector, !text.isEmpty else {
             return attributed
         }
         let fullRange = NSRange(location: 0, length: (text as NSString).length)
@@ -77,7 +119,6 @@ struct MessageBubbleView: View {
             attributed[attrRange].underlineStyle = .single
             attributed[attrRange].foregroundColor = isOutgoing ? .white : .accentColor
         }
-        linkifiedCache.setObject(LinkifiedBox(attributed), forKey: cacheKey)
         return attributed
     }
 
@@ -129,24 +170,14 @@ struct MessageBubbleView: View {
     /// and strips internal Teams custom emoji suffixes like `catjam;0-eus-d18-...`.
     private static func normalizedReactionEmoji(_ raw: String) -> String {
         if raw == "\u{2764}" { return "\u{2764}\u{FE0F}" }
-        let lower = raw.lowercased()
-        let base = lower.range(of: "-tone").map { String(lower[..<$0.lowerBound]) } ?? lower
-        if base == "yes" || base == "like" || base == "thumbsup" { return "👍" }
-        if base == "handsinair" || base == "raisinghands" { return "🙌" }
-        if let semiIdx = raw.firstIndex(of: ";") {
-            let suffix = raw[raw.index(after: semiIdx)...]
-            if suffix.contains("-"), suffix.count > 10 {
-                let name = String(raw[..<semiIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { return ":\(name):" }
-            }
-        }
-        return raw
+        return TeamsChatServiceClient.emojiForEmotionKey(raw)
     }
 
-    private var groupedReactions: [(emoji: String, count: Int, isMine: Bool)] {
+    private var groupedReactions: [(emoji: String, count: Int, isMine: Bool, imageURL: String?)] {
         var order: [String] = []
         var counts: [String: Int] = [:]
         var mine: Set<String> = []
+        var imageURLs: [String: String] = [:]
         for item in message.reactions where !item.emoji.isEmpty {
             let emoji = Self.normalizedReactionEmoji(item.emoji)
             if counts[emoji] == nil {
@@ -156,9 +187,13 @@ struct MessageBubbleView: View {
             if item.isFromMe {
                 mine.insert(emoji)
             }
+            if imageURLs[emoji] == nil,
+               let url = item.imageURL ?? TeamsChatServiceClient.customEmojiImageURL(forEmotionKey: item.emoji) {
+                imageURLs[emoji] = url
+            }
         }
         return order.map { emoji in
-            (emoji: emoji, count: counts[emoji] ?? 1, isMine: mine.contains(emoji))
+            (emoji: emoji, count: counts[emoji] ?? 1, isMine: mine.contains(emoji), imageURL: imageURLs[emoji])
         }
     }
 
@@ -387,8 +422,16 @@ struct MessageBubbleView: View {
                                 onReact?(entry.emoji)
                             } label: {
                                 HStack(spacing: 3) {
-                                    Text(entry.emoji)
-                                        .font(.caption)
+                                    if let imageURL = entry.imageURL {
+                                        TeamsCustomEmojiView(
+                                            accountID: message.accountID,
+                                            remoteURL: imageURL,
+                                            fallbackText: entry.emoji
+                                        )
+                                    } else {
+                                        Text(entry.emoji)
+                                            .font(.caption)
+                                    }
                                     if entry.count > 1 {
                                         Text("\(entry.count)")
                                             .font(.caption2.weight(.semibold))
@@ -2068,5 +2111,44 @@ private struct OptionalSelectionTapModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+private struct TeamsCustomEmojiView: View {
+    @Environment(AppState.self) private var appState
+    let accountID: UUID
+    let remoteURL: String
+    let fallbackText: String
+
+    @State private var localPath: String?
+
+    var body: some View {
+        Group {
+            if let localPath, let image = platformImage(at: localPath) {
+                image
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 16, height: 16)
+            } else {
+                Text(fallbackText)
+                    .font(.caption)
+            }
+        }
+        .task(id: remoteURL) {
+            if localPath == nil {
+                localPath = await appState.downloadReactionImage(accountID: accountID, remoteURL: remoteURL)
+            }
+        }
+    }
+
+    private func platformImage(at path: String) -> Image? {
+        #if os(macOS)
+        guard let ns = NSImage(contentsOfFile: path) else { return nil }
+        return Image(nsImage: ns)
+        #else
+        guard let ui = UIImage(contentsOfFile: path) else { return nil }
+        return Image(uiImage: ui)
+        #endif
     }
 }
