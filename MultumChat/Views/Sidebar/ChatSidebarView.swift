@@ -1,6 +1,10 @@
 import SwiftUI
 import MultumCore
 import MultumProviders
+import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 struct ChatSidebarView: View {
     private struct RecoveryTarget: Identifiable {
@@ -457,6 +461,27 @@ struct ChatSidebarView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(dropTargetedConversationID == conv.id ? Color.accentColor.opacity(0.12) : Color.clear)
         )
+        #if os(macOS)
+        .onDrop(of: [UTType.text], delegate: ForwardChatDropDelegate(
+            isTargeted: Binding(
+                get: { dropTargetedConversationID == conv.id },
+                set: { targeted in
+                    if targeted { dropTargetedConversationID = conv.id }
+                    else if dropTargetedConversationID == conv.id { dropTargetedConversationID = nil }
+                }
+            ),
+            onDrop: { payload, immediately in
+                Task {
+                    await appState.stageForwardDraft(
+                        messageIDs: payload.messageIDs,
+                        attachmentRefs: payload.attachments,
+                        into: conv,
+                        sendImmediately: immediately
+                    )
+                }
+            }
+        ))
+        #else
         .dropDestination(for: String.self) { items, _ in
             guard let raw = items.first,
                   let payload = ForwardDragPayload.decode(from: raw) else {
@@ -483,6 +508,7 @@ struct ChatSidebarView: View {
                 dropTargetedConversationID = nil
             }
         }
+        #endif
     }
 }
 
@@ -577,3 +603,59 @@ private struct FilterChip: View {
         return isSelected ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12)
     }
 }
+
+#if os(macOS)
+private struct ForwardChatDropDelegate: DropDelegate {
+    @Binding var isTargeted: Bool
+    let onDrop: (ForwardDragPayload, Bool) -> Void
+
+    private static let instantCursor: NSCursor = {
+        let arrow = NSCursor.arrow
+        let image = NSImage(size: NSSize(width: 40, height: 40))
+        image.lockFocus()
+        arrow.image.draw(
+            at: NSPoint(x: 0, y: image.size.height - arrow.image.size.height),
+            from: .zero, operation: .sourceOver, fraction: 1
+        )
+        if let bolt = NSImage(systemSymbolName: "bolt.circle.fill", accessibilityDescription: "Send immediately") {
+            let coloredBolt = bolt.withSymbolConfiguration(
+                NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange])
+            ) ?? bolt
+            coloredBolt.draw(in: NSRect(x: 16, y: 0, width: 20, height: 20))
+        }
+        image.unlockFocus()
+        return NSCursor(image: image, hotSpot: arrow.hotSpot)
+    }()
+
+    func dropEntered(info: DropInfo) {
+        isTargeted = true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let immediately = NSEvent.modifierFlags.contains(.shift)
+        if immediately { Self.instantCursor.set() }
+        else { NSCursor.dragCopy.set() }
+        // A move proposal suppresses the system's copy badge; forwarding still copies the content.
+        return DropProposal(operation: immediately ? .move : .copy)
+    }
+
+    func dropExited(info: DropInfo) {
+        isTargeted = false
+        NSCursor.arrow.set()
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        let immediately = NSEvent.modifierFlags.contains(.shift)
+        NSCursor.arrow.set()
+        guard let provider = info.itemProviders(for: [UTType.text]).first,
+              provider.canLoadObject(ofClass: NSString.self) else { return false }
+        provider.loadObject(ofClass: NSString.self) { value, _ in
+            guard let raw = value as? String,
+                  let payload = ForwardDragPayload.decode(from: raw) else { return }
+            Task { @MainActor in onDrop(payload, immediately) }
+        }
+        return true
+    }
+}
+#endif

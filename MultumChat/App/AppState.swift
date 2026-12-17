@@ -876,10 +876,11 @@ public final class AppState {
         fileURLs: [URL],
         caption: String = "",
         explicitReplyTo: Message? = nil,
-        explicitSubject: String? = nil
+        explicitSubject: String? = nil,
+        targetConversation: Conversation? = nil
     ) async {
         guard !fileURLs.isEmpty,
-              let conv = selectedConversation,
+              let conv = targetConversation ?? selectedConversation,
               let acc = account(for: conv.accountID)
         else {
             return
@@ -931,7 +932,8 @@ public final class AppState {
                     fileURL: item.url,
                     caption: isFirstOverall ? caption : "",
                     explicitReplyTo: isFirstOverall ? explicitReplyTo : nil,
-                    explicitSubject: isFirstOverall ? explicitSubject : nil
+                    explicitSubject: isFirstOverall ? explicitSubject : nil,
+                    targetConversation: targetConversation
                 )
             }
             if batches.count > 1 && batchIndex < batches.count - 1 {
@@ -1164,22 +1166,22 @@ public final class AppState {
         guard !combinedText.isEmpty || !resolvedURLs.isEmpty else { return }
 
         if sendImmediately {
-            await selectConversation(targetConversation.id)
             if !resolvedURLs.isEmpty {
                 await sendAttachments(
                     fileURLs: resolvedURLs,
                     caption: combinedText,
                     explicitReplyTo: nil,
-                    explicitSubject: nil
+                    explicitSubject: nil,
+                    targetConversation: targetConversation
                 )
             } else {
                 await sendMessage(
                     text: combinedText,
                     explicitReplyTo: nil,
-                    explicitSubject: nil
+                    explicitSubject: nil,
+                    targetConversation: targetConversation
                 )
             }
-            forwardSelectionClearToken += 1
             return
         }
 
