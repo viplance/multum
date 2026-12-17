@@ -23,6 +23,44 @@ struct TeamsSessionRenewalTests {
 
     private let account = Account(providerID: .teams, displayName: "Test", accountIdentifier: "test")
 
+    @Test("Pre-expiry refresh failures do not interrupt a still-valid Teams session")
+    @MainActor func validTokenSurvivesRefreshFailure() async throws {
+        actor Counter { var calls = 0; func increment() { calls += 1 } }
+        let counter = Counter()
+        let keychain = KeychainStore(inMemoryOnly: true)
+        let current = AccountCredentials(cookies: ["_teams_skypetoken": jwt(expiry: Date().timeIntervalSince1970 + 120)])
+        try keychain.save(current, for: account.id)
+        let renewal = TeamsSessionRenewal { _, _, _ in
+            await counter.increment()
+            throw ProviderError.authenticationFailed("Simulated silent renewal failure")
+        }
+        let result = try await renewal.credentials(account: account, supplied: current, force: false, keychain: keychain)
+        #expect(result == current)
+        // A server-rejected token still requires renewal and propagates its failure.
+        do {
+            _ = try await renewal.credentials(account: account, supplied: current, force: true, keychain: keychain)
+            Issue.record("A rejected token must not be reused")
+        } catch {}
+        #expect(await counter.calls == 1)
+        // Subsequent ordinary reads continue during backoff until actual expiry.
+        #expect(try await renewal.credentials(account: account, supplied: current, force: false, keychain: keychain) == current)
+        #expect(await counter.calls == 1)
+    }
+
+    @Test("Actually expired tokens never fall back to failed credentials")
+    @MainActor func expiredTokenCannotBeReused() async throws {
+        let keychain = KeychainStore(inMemoryOnly: true)
+        let expired = AccountCredentials(cookies: ["_teams_skypetoken": jwt(expiry: Date().timeIntervalSince1970 - 1)])
+        try keychain.save(expired, for: account.id)
+        let renewal = TeamsSessionRenewal { _, _, _ in
+            throw ProviderError.authenticationFailed("Simulated silent renewal failure")
+        }
+        do {
+            _ = try await renewal.credentials(account: account, supplied: expired, force: false, keychain: keychain)
+            Issue.record("An expired session requires a successful renewal")
+        } catch {}
+    }
+
     @Test("A rejected read retries once with renewed credentials")
     func retry401() async throws {
         let provider = TeamsProvider { _, credentials, force in

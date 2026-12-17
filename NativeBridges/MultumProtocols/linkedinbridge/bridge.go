@@ -36,6 +36,7 @@ type reaction struct {
 	Timestamp  int64  `json:"timestamp"`
 }
 type message struct {
+	IsEdited             bool         `json:"isEdited"`
 	RemoteID             string       `json:"remoteID"`
 	ConversationRemoteID string       `json:"conversationRemoteID"`
 	SenderID             string       `json:"senderID"`
@@ -68,6 +69,7 @@ type clientAPI interface {
 	GetMessagesWithPrevCursor(context.Context, li.URN, string, int) (*li.CollectionResponse[li.MessageMetadata, li.Message], error)
 	SendMessage(context.Context, li.URN, li.SendMessageBody, []li.SendRenderContent, string, li.ConversationState) (*li.MessageSentResponse, error)
 	UploadMedia(context.Context, li.MediaUploadType, string, string, int, io.Reader) (li.URN, error)
+	EditMessage(context.Context, li.URN, li.SendMessageBody) error
 	SendReaction(context.Context, li.URN, string) error
 	RemoveReaction(context.Context, li.URN, string) error
 	MarkConversationRead(context.Context, ...li.URN) (*li.MarkThreadReadResponse, error)
@@ -556,7 +558,7 @@ func validURL(raw string) bool {
 func (s *Session) convert(m li.Message, remoteID string) message {
 	name, _ := participant(m.Sender)
 	mine := m.Sender.EntityURN.ID() == s.self.ID()
-	out := message{RemoteID: m.EntityURN.String(), ConversationRemoteID: remoteID, SenderID: m.Sender.EntityURN.String(), SenderName: name, Body: m.Body.Text, Timestamp: float64(m.DeliveredAt.UnixMilli()) / 1000, IsOutgoing: mine, DeliveryStatus: "sent", Attachments: []attachment{}, Reactions: []reaction{}}
+	out := message{RemoteID: m.EntityURN.String(), ConversationRemoteID: remoteID, SenderID: m.Sender.EntityURN.String(), SenderName: name, Body: m.Body.Text, Timestamp: float64(m.DeliveredAt.UnixMilli()) / 1000, IsOutgoing: mine, DeliveryStatus: "sent", IsEdited: m.MessageBodyRenderFormat == li.MessageBodyRenderFormatEdited, Attachments: []attachment{}, Reactions: []reaction{}}
 	if !mine || s.seenMessageIDs[remoteID][m.EntityURN.String()] || (s.readThrough[remoteID] > 0 && !m.DeliveredAt.IsZero() && m.DeliveredAt.UnixMilli() <= s.readThrough[remoteID]) {
 		out.DeliveryStatus = "read"
 	}
@@ -684,6 +686,42 @@ func (s *Session) send(ctx context.Context, remoteID, body, replyID string, rend
 	s.mu.Unlock()
 	return response.Data.EntityURN.String(), nil
 }
+
+// EditText updates the existing message. A failed request must not change the local cache.
+func (s *Session) EditText(messageID, body string) error {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return errors.New("LinkedIn edited message cannot be empty")
+	}
+	urn := li.NewURN(messageID)
+	if urn.IsEmpty() || !strings.HasPrefix(messageID, "urn:li:") {
+		return errors.New("LinkedIn message identifier is invalid")
+	}
+	ctx, cancel := context.WithTimeout(s.context(), 30*time.Second)
+	defer cancel()
+	client, self, err := s.ensureStarted(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	original, cached := s.messages[messageID]
+	s.mu.Unlock()
+	if cached && original.Sender.EntityURN.ID() != self.ID() {
+		return errors.New("Only your own LinkedIn messages can be edited")
+	}
+	if err = client.EditMessage(ctx, urn, li.SendMessageBody{Text: body}); err != nil {
+		return apiError(err)
+	}
+	s.mu.Lock()
+	if current, ok := s.messages[messageID]; ok {
+		current.Body = li.AttributedText{Text: body}
+		current.MessageBodyRenderFormat = li.MessageBodyRenderFormatEdited
+		s.messages[messageID] = current
+	}
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *Session) SendText(remoteID, body, replyID string) (string, error) {
 	ctx, cancel := context.WithTimeout(s.context(), 45*time.Second)
 	defer cancel()

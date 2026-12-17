@@ -113,9 +113,10 @@ public struct NativeMessagePayload: Decodable, Sendable {
     public let attachments: [NativeMessageAttachmentPayload]
     public let reactions: [NativeReactionPayload]
     public let isPinned: Bool
+    public let isEdited: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case remoteID, conversationRemoteID, senderID, senderName, body, timestamp, isOutgoing, deliveryStatus, replyToMessageID, replyToSenderName, replyToPreview, attachments, reactions, isPinned
+        case remoteID, conversationRemoteID, senderID, senderName, body, timestamp, isOutgoing, deliveryStatus, replyToMessageID, replyToSenderName, replyToPreview, attachments, reactions, isPinned, isEdited
     }
 
     public init(from decoder: Decoder) throws {
@@ -134,6 +135,7 @@ public struct NativeMessagePayload: Decodable, Sendable {
         self.attachments = try c.decodeIfPresent([NativeMessageAttachmentPayload].self, forKey: .attachments) ?? []
         self.reactions = try c.decodeIfPresent([NativeReactionPayload].self, forKey: .reactions) ?? []
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.isEdited = try c.decodeIfPresent(Bool.self, forKey: .isEdited) ?? false
     }
 }
 
@@ -284,7 +286,8 @@ enum NativePayloadDecoder {
                 replyToPreview: dto.replyToPreview.isEmpty ? nil : dto.replyToPreview,
                 attachments: atts,
                 reactions: reactions,
-                isPinned: dto.isPinned
+                isPinned: dto.isPinned,
+                isEdited: dto.isEdited
             )
         }
     }

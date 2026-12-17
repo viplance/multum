@@ -5,6 +5,38 @@ import Testing
 
 @Suite("LinkedIn native Voyager mapping")
 struct LinkedInNativeTests {
+    @Test("LinkedIn edits keep their server identity, attachment data, and edited marker")
+    func mapsEditedMessage() throws {
+        let account = Account(providerID: .linkedin, displayName: "LinkedIn", accountIdentifier: "test")
+        let conversation = Conversation(accountID: account.id, providerID: .linkedin, remoteID: "li:chat", title: "Peer")
+        let json = #"[{"remoteID":"urn:li:msg_message:(self,chat,message)","conversationRemoteID":"li:chat","senderID":"self","senderName":"You","body":"Updated text","timestamp":1700000000.123,"isOutgoing":true,"isEdited":true,"attachments":[],"reactions":[]}]"#
+        let messages = try LinkedInNativeMapper.messages(json: json, account: account, conversation: conversation)
+        let message = try #require(messages.first)
+        #expect(message.isEdited)
+        #expect(message.remoteID == "urn:li:msg_message:(self,chat,message)")
+        #expect(message.body == "Updated text")
+        #expect(message.updatingDeliveryStatus(.read).isEdited)
+        #expect(message.updatingReactions([]).isEdited)
+    }
+
+    @Test("LinkedIn editing rejects other accounts and unsent messages before opening a session")
+    func editPreflightValidation() async {
+        let account = Account(providerID: .linkedin, displayName: "LinkedIn", accountIdentifier: "test")
+        let conversation = Conversation(accountID: account.id, providerID: .linkedin, remoteID: "li:chat", title: "Peer")
+        let provider = LinkedInProvider()
+        for message in [
+            Message(conversationID: conversation.id, accountID: account.id, providerID: .linkedin, remoteID: "urn:li:msg_message:peer", senderID: "peer", senderName: "Peer", body: "Original"),
+            Message(conversationID: conversation.id, accountID: account.id, providerID: .linkedin, remoteID: "local-pending", senderID: "self", senderName: "You", body: "Original", isOutgoing: true)
+        ] {
+            do {
+                try await provider.editMessage(account: account, conversation: conversation, message: message, newBody: "Updated", credentials: .empty)
+                Issue.record("An invalid edit was accepted")
+            } catch ProviderError.unsupportedCapability { }
+              catch ProviderError.protocolError { }
+              catch { Issue.record("Preflight unexpectedly reached a session: \(error)") }
+        }
+    }
+
     @Test("LinkedIn opts into local synchronization and shared attachment downloading")
     func localTransport() {
         let provider = LinkedInProvider()

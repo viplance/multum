@@ -78,6 +78,17 @@ public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading
         try await LinkedInNativeService.shared.react(account: account, message: message, emoji: emoji, credentials: credentials)
     }
 
+    public func editMessage(account: Account, conversation: Conversation, message: Message, newBody: String, credentials: AccountCredentials) async throws {
+        guard message.isOutgoing else { throw ProviderError.unsupportedCapability("Only your own LinkedIn messages can be edited.") }
+        guard message.accountID == account.id, message.conversationID == conversation.id,
+              !message.remoteID.hasPrefix("local-") else {
+            throw ProviderError.protocolError("LinkedIn message does not belong to this account or has not been sent yet.")
+        }
+        let body = newBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { throw ProviderError.protocolError("Edited message cannot be empty.") }
+        try await LinkedInNativeService.shared.edit(account: account, message: message, body: body, credentials: credentials)
+    }
+
     public func markConversationRead(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws {
         try await LinkedInNativeService.shared.markRead(account: account, conversation: conversation, credentials: credentials)
     }

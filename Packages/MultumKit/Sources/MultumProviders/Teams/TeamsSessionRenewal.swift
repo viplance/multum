@@ -16,8 +16,12 @@ public final class TeamsSessionRenewal {
     private let logger = Logger(subsystem: "enotix.MultumChat", category: "TeamsSessionRenewal")
     private var pending: [UUID: Task<AccountCredentials, Error>] = [:]
     private var failures: [UUID: (token: String, date: Date)] = [:]
+    typealias RenewalOperation = @MainActor @Sendable (Account, AccountCredentials, KeychainStore) async throws -> AccountCredentials
+    private let renewalOperation: RenewalOperation?
 
-    nonisolated static func needsRenewal(_ token: String?, now: Date = Date()) -> Bool {
+    init(renewalOperation: RenewalOperation? = nil) { self.renewalOperation = renewalOperation }
+
+    nonisolated static func needsRenewal(_ token: String?, now: Date = Date(), renewalWindow: TimeInterval = 300) -> Bool {
         guard let token else { return true }
         let parts = token.split(separator: ".")
         guard parts.count >= 2 else { return true }
@@ -26,7 +30,7 @@ public final class TeamsSessionRenewal {
         guard let data = Data(base64Encoded: payload),
               let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let exp = claims["exp"] as? Double else { return true }
-        return exp <= now.timeIntervalSince1970 + 300
+        return exp <= now.timeIntervalSince1970 + renewalWindow
     }
 
     public func clearFailure(for accountID: UUID) {
@@ -37,23 +41,39 @@ public final class TeamsSessionRenewal {
         guard !account.isDemo else { return supplied }
         let stored = keychain.load(for: account.id)
         let token = TeamsChatServiceClient.skypeToken(from: stored) ?? ""
-        // Another concurrent request may already have replaced the rejected token.
-        if !token.isEmpty, !Self.needsRenewal(token), !force || token != TeamsChatServiceClient.skypeToken(from: supplied) { return stored }
+        let rejectedCurrentToken = force && token == TeamsChatServiceClient.skypeToken(from: supplied)
+        let backoff = failures[account.id].map { $0.token == token && Date().timeIntervalSince($0.date) < 120 } ?? false
+        if !Self.needsRenewal(token, renewalWindow: 0), !rejectedCurrentToken {
+            // A five-minute refresh window is not an expiry. Keep working while renewal runs.
+            if Self.needsRenewal(token), pending[account.id] == nil, !backoff {
+                _ = startRenewal(account: account, original: stored, keychain: keychain)
+            }
+            return stored
+        }
         if let task = pending[account.id] { return try await task.value }
-        if let failure = failures[account.id], failure.token == token, Date().timeIntervalSince(failure.date) < 120 {
+        if backoff {
             throw ProviderError.authenticationFailed("Teams could not renew the saved session. Open Teams sign-in in Settings to continue.")
         }
-        let task = Task { try await self.renew(account: account, original: stored, keychain: keychain) }
-        pending[account.id] = task
-        defer { pending[account.id] = nil }
-        do {
-            let result = try await task.value
-            failures[account.id] = nil
-            return result
-        } catch {
-            if !(error is CancellationError) { failures[account.id] = (token, Date()) }
-            throw error
+        return try await startRenewal(account: account, original: stored, keychain: keychain).value
+    }
+
+    private func startRenewal(account: Account, original: AccountCredentials, keychain: KeychainStore) -> Task<AccountCredentials, Error> {
+        let token = TeamsChatServiceClient.skypeToken(from: original) ?? ""
+        let task = Task { @MainActor in
+            defer { pending[account.id] = nil }
+            do {
+                let result: AccountCredentials
+                if let renewalOperation { result = try await renewalOperation(account, original, keychain) }
+                else { result = try await renew(account: account, original: original, keychain: keychain) }
+                failures[account.id] = nil
+                return result
+            } catch {
+                if !(error is CancellationError) { failures[account.id] = (token, Date()) }
+                throw error
+            }
         }
+        pending[account.id] = task
+        return task
     }
 
     private static func isTeamsHost(_ host: String?) -> Bool {

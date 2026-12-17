@@ -202,7 +202,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: attachments,
             reactions: newReactions,
-            isPinned: isPinned
+            isPinned: isPinned,
+            isEdited: isEdited
         )
     }
 
@@ -231,7 +232,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: newAttachments,
             reactions: reactions,
-            isPinned: isPinned
+            isPinned: isPinned,
+            isEdited: isEdited
         )
     }
 
@@ -260,7 +262,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: attachments,
             reactions: reactions,
-            isPinned: isPinned
+            isPinned: isPinned,
+            isEdited: isEdited
         )
     }
 
