@@ -8,10 +8,12 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case system = "System"
 
     var id: String { rawValue }
+    @MainActor var localizedTitle: String { L(rawValue) }
 }
 
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var localization
     @Environment(\.dismiss) private var dismiss
     var showsDoneButton: Bool = true
     @State private var selectedTab: SettingsTab = .accounts
@@ -26,9 +28,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Settings Section", selection: $selectedTab) {
+                Picker(L("Settings Section"), selection: $selectedTab) {
                     ForEach(SettingsTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                        Text(tab.localizedTitle).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -47,11 +49,11 @@ struct SettingsView: View {
                     intelligenceAndPerformanceTab
                 }
             }
-            .navigationTitle("Multum Settings")
+            .navigationTitle(L("Multum Settings"))
             .toolbar {
                 if showsDoneButton {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+                        Button(L("Done")) { dismiss() }
                     }
                 }
             }
@@ -114,7 +116,7 @@ struct SettingsView: View {
                 Button {
                     showingAddAccount = true
                 } label: {
-                    Label("Add Messenger or Email Account", systemImage: "plus.circle.fill")
+                    Label(L("Add Messenger or Email Account"), systemImage: "plus.circle.fill")
                         .font(.headline)
                 }
                 .buttonStyle(.borderless)
@@ -124,9 +126,9 @@ struct SettingsView: View {
             .padding(.vertical, 10)
 
             List {
-                Section("Configured Accounts (\(appState.accounts.count))") {
+                Section(L("Configured Accounts (%d)", appState.accounts.count)) {
                     if appState.accounts.isEmpty {
-                        Text("No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more.")
+                        Text(L("No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more."))
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(appState.accounts) { account in
@@ -244,10 +246,23 @@ struct SettingsView: View {
     }
 
     private var configTab: some View {
-        Form {
-            Section("Video") {
+        @Bindable var loc = localization
+        return Form {
+            Section(L("Language")) {
+                Picker(L("App Language"), selection: $loc.selectedLanguage) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang == .system ? L("System Default") : lang.nativeDisplayName)
+                            .tag(lang)
+                    }
+                }
+                Text(L("Choose the interface language or follow your macOS/iOS system language automatically."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(L("Video")) {
                 HStack {
-                    Text("Preload videos smaller than")
+                    Text(L("Preload videos smaller than"))
                     Spacer()
                     TextField(
                         "",
@@ -271,17 +286,17 @@ struct SettingsView: View {
                     #else
                     .keyboardType(.numberPad)
                     #endif
-                    Text(videoPrefetchMaxMB == 0 ? "Off" : "MB")
+                    Text(videoPrefetchMaxMB == 0 ? L("Off") : L("MB"))
                         .foregroundStyle(.secondary)
                     Stepper("", value: $videoPrefetchMaxMB, in: 0...500, step: 5)
                         .labelsHidden()
                 }
-                Text("Videos smaller than this size download automatically in chat. Set to 0 MB to disable.")
+                Text(L("Videos smaller than this size download automatically in chat. Set to 0 MB to disable."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Toggle("Auto-play videos", isOn: $autoPlayVideosEnabled)
-                Text("Automatically start playing downloaded videos inline (muted).")
+                Toggle(L("Auto-play videos"), isOn: $autoPlayVideosEnabled)
+                Text(L("Automatically start playing downloaded videos inline (muted)."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -291,29 +306,29 @@ struct SettingsView: View {
 
     private var intelligenceAndPerformanceTab: some View {
         Form {
-            Section("On-Device AI") {
-                LabeledContent("AI Engine", value: appState.engineStatusText)
-                Toggle("Show Smart Reply Chips", isOn: $smartRepliesEnabled)
-                Text("All conversation summaries and quick-reply suggestions run 100% locally on your Apple device.")
+            Section(L("On-Device AI")) {
+                LabeledContent(L("AI Engine"), value: appState.engineStatusText)
+                Toggle(L("Show Smart Reply Chips"), isOn: $smartRepliesEnabled)
+                Text(L("All conversation summaries and quick-reply suggestions run 100% locally on your Apple device."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Energy & Local Storage") {
-                LabeledContent("Database Profile", value: appState.storageProfile.displayLabel)
-                LabeledContent("Low Power Mode", value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "Active (60s sync)" : "Normal (15s sync)")
-                LabeledContent("SQLite Mode", value: "WAL + FTS5 Local Index")
-                LabeledContent("Cached Records", value: "\(appState.dbStats.accounts) accounts · \(appState.dbStats.conversations) chats · \(appState.dbStats.messages) msgs")
+            Section(L("Energy & Local Storage")) {
+                LabeledContent(L("Database Profile"), value: appState.storageProfile.displayLabel)
+                LabeledContent(L("Low Power Mode"), value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "Active (60s sync)" : "Normal (15s sync)")
+                LabeledContent(L("SQLite Mode"), value: "WAL + FTS5 Local Index")
+                LabeledContent(L("Cached Records"), value: "\(appState.dbStats.accounts) accounts · \(appState.dbStats.conversations) chats · \(appState.dbStats.messages) msgs")
             }
 
             if appState.storageProfile == .demo || appState.accounts.contains(where: \.isDemo) {
-                Section("Demo Workspace") {
+                Section(L("Demo Workspace")) {
                     if appState.storageProfile == .demo {
-                        Button("Reset / Load Demo Accounts & Chats") {
+                        Button(L("Reset / Load Demo Accounts & Chats")) {
                             Task { await appState.resetDemoWorkspace() }
                         }
                     }
-                    Button("Remove Demo Data", role: .destructive) {
+                    Button(L("Remove Demo Data"), role: .destructive) {
                         Task { await appState.clearDemoData() }
                     }
                 }

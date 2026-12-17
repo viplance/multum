@@ -5,6 +5,19 @@ options:
     macOS: "15.0"
     iOS: "18.0"
   developmentLanguage: en
+  knownRegions:
+    - en
+    - be
+    - ru
+    - uk
+    - pl
+    - tr
+    - fr
+    - de
+    - es
+    - pt
+    - zh-Hans
+    - ar
   xcodeVersion: "16.0"
 
 packages:
@@ -32,8 +45,7 @@ targets:
       - path: MultumChat/App
       - path: MultumChat/Services
       - path: MultumChat/Views
-      - path: MultumChat/Resources/Assets.xcassets
-      - path: MultumChat/Resources/PrivacyInfo.xcprivacy
+      - path: MultumChat/Resources
     dependencies:
       - package: MultumKit
         product: MultumCore
@@ -58,8 +70,7 @@ targets:
       - path: MultumChat/App
       - path: MultumChat/Services
       - path: MultumChat/Views
-      - path: MultumChat/Resources/Assets.xcassets
-      - path: MultumChat/Resources/PrivacyInfo.xcprivacy
+      - path: MultumChat/Resources
     dependencies:
       - package: MultumKit
         product: MultumCore

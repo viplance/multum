@@ -46,8 +46,8 @@ struct AddAccountSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Messenger Platform") {
-                    Picker("Service", selection: $selectedProviderID) {
+                Section(L("Messenger Platform")) {
+                    Picker(L("Service"), selection: $selectedProviderID) {
                         ForEach(descriptors) { desc in
                             HStack {
                                 if let assetName = desc.assetIconName {
@@ -73,14 +73,14 @@ struct AddAccountSheet: View {
                     }
                 }
 
-                Section("Account Identity") {
+                Section(L("Account Identity")) {
                     TextField(currentDescriptor?.accountLabelPlaceholder ?? "Account Label", text: $displayName)
                     if currentDescriptor?.identifierRequired == true {
                         TextField(currentDescriptor?.identifierFieldLabel ?? "Account Identifier", text: $identifier)
                     } else if !identifier.isEmpty {
                         LabeledContent("Account", value: identifier)
                     }
-                    Toggle("Enable Notifications for this Account", isOn: $notificationsEnabled)
+                    Toggle(L("Enable Notifications for this Account"), isOn: $notificationsEnabled)
                 }
 
                 if !connectionFields.isEmpty {
@@ -157,7 +157,7 @@ struct AddAccountSheet: View {
             .navigationTitle(editingAccount == nil ? "Add Account" : "Edit Account")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button(L("Cancel")) {
                         if editingAccount == nil {
                             appState.clearBufferedNativeEvents(for: draftAccountID)
                             appState.nativeProtocols.disconnect(accountID: draftAccountID)

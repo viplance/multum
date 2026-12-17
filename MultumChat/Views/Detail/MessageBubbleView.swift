@@ -380,8 +380,8 @@ struct MessageBubbleView: View {
                             .foregroundStyle((message.isOutgoing || isStickerOnlyMessage) ? .white.opacity(0.95) : .secondary)
                             .padding(.trailing, isStickerOnlyMessage ? 4 : 8)
                             .padding(.bottom, isStickerOnlyMessage ? 4 : 7)
-                            .accessibilityLabel("Edited")
-                            .help("Edited")
+                            .accessibilityLabel(L("Edited"))
+                            .help(L("Edited"))
                     }
                 }
                 .overlay(
@@ -394,7 +394,7 @@ struct MessageBubbleView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.caption2)
-                        Text("Not delivered")
+                        Text(L("Not delivered"))
                             .font(.caption2)
                         if let onRetry {
                             Button {
@@ -554,7 +554,7 @@ struct MessageBubbleView: View {
     private func messageActionMenuItems(includeForwardAndSelect: Bool = true) -> some View {
         let trimmedBody = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedBody.isEmpty {
-            Button("Copy Text", systemImage: "doc.on.doc") {
+            Button(L("Copy Text"), systemImage: "doc.on.doc") {
                 #if os(macOS)
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(message.body, forType: .string)
@@ -566,35 +566,35 @@ struct MessageBubbleView: View {
                message.deliveryStatus != .sending,
                message.deliveryStatus != .failed,
                let onEdit {
-                Button("Edit Text", systemImage: "pencil") {
+                Button(L("Edit Text"), systemImage: "pencil") {
                     onEdit()
                 }
             }
         }
         if includeForwardAndSelect, let onForwardMessage {
-            Button("Forward", systemImage: "arrowshape.turn.up.right") {
+            Button(L("Forward"), systemImage: "arrowshape.turn.up.right") {
                 onForwardMessage()
             }
         }
         if includeForwardAndSelect, let onToggleSelectMessage {
             Button(
-                isMessageSelected ? "Deselect" : "Select",
+                isMessageSelected ? L("Deselect") : L("Select"),
                 systemImage: isMessageSelected ? "checkmark.circle.fill" : "checkmark.circle"
             ) {
                 onToggleSelectMessage()
             }
         }
         if message.isOutgoing && message.deliveryStatus == .failed, let onRetry {
-            Button("Retry", systemImage: "arrow.clockwise") {
+            Button(L("Retry"), systemImage: "arrow.clockwise") {
                 onRetry()
             }
         }
-        Button("Reply", systemImage: "arrowshape.turn.up.left") {
+        Button(L("Reply"), systemImage: "arrowshape.turn.up.left") {
             onReply()
         }
         if let onTogglePin {
             Button(
-                message.isPinned ? "Unpin Message" : "Pin Message",
+                message.isPinned ? L("Unpin Message") : L("Pin Message"),
                 systemImage: message.isPinned ? "pin.slash" : "pin"
             ) {
                 onTogglePin()
@@ -602,7 +602,7 @@ struct MessageBubbleView: View {
         }
         if let onDelete {
             Divider()
-            Button("Delete Message", systemImage: "trash", role: .destructive) {
+            Button(L("Delete Message"), systemImage: "trash", role: .destructive) {
                 onDelete()
             }
         }
@@ -612,7 +612,7 @@ struct MessageBubbleView: View {
         var items: [ContextMenuItemSpec] = []
         let trimmedBody = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedBody.isEmpty {
-            items.append(.action(title: "Copy Text", systemImage: "doc.on.doc") {
+            items.append(.action(title: L("Copy Text"), systemImage: "doc.on.doc") {
                 #if os(macOS)
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(message.body, forType: .string)
@@ -624,35 +624,35 @@ struct MessageBubbleView: View {
                message.deliveryStatus != .sending,
                message.deliveryStatus != .failed,
                let onEdit {
-                items.append(.action(title: "Edit Text", systemImage: "pencil") {
+                items.append(.action(title: L("Edit Text"), systemImage: "pencil") {
                     onEdit()
                 })
             }
         }
         if includeForwardAndSelect, let onForwardMessage {
-            items.append(.action(title: "Forward", systemImage: "arrowshape.turn.up.right") {
+            items.append(.action(title: L("Forward"), systemImage: "arrowshape.turn.up.right") {
                 onForwardMessage()
             })
         }
         if includeForwardAndSelect, let onToggleSelectMessage {
             items.append(.action(
-                title: isMessageSelected ? "Deselect" : "Select",
+                title: isMessageSelected ? L("Deselect") : L("Select"),
                 systemImage: isMessageSelected ? "checkmark.circle.fill" : "checkmark.circle"
             ) {
                 onToggleSelectMessage()
             })
         }
         if message.isOutgoing && message.deliveryStatus == .failed, let onRetry {
-            items.append(.action(title: "Retry", systemImage: "arrow.clockwise") {
+            items.append(.action(title: L("Retry"), systemImage: "arrow.clockwise") {
                 onRetry()
             })
         }
-        items.append(.action(title: "Reply", systemImage: "arrowshape.turn.up.left") {
+        items.append(.action(title: L("Reply"), systemImage: "arrowshape.turn.up.left") {
             onReply()
         })
         if let onTogglePin {
             items.append(.action(
-                title: message.isPinned ? "Unpin Message" : "Pin Message",
+                title: message.isPinned ? L("Unpin Message") : L("Pin Message"),
                 systemImage: message.isPinned ? "pin.slash" : "pin"
             ) {
                 onTogglePin()
@@ -660,7 +660,7 @@ struct MessageBubbleView: View {
         }
         if let onDelete {
             items.append(.divider)
-            items.append(.action(title: "Delete Message", systemImage: "trash", isDestructive: true) {
+            items.append(.action(title: L("Delete Message"), systemImage: "trash", isDestructive: true) {
                 onDelete()
             })
         }
@@ -1178,7 +1178,7 @@ struct AttachmentBubbleCard: View {
             Button {
                 onForward()
             } label: {
-                Label("Forward", systemImage: "arrowshape.turn.up.right")
+                Label(L("Forward"), systemImage: "arrowshape.turn.up.right")
             }
         }
         if let onToggleSelect {
@@ -1602,7 +1602,7 @@ private struct VideoMessageAttachmentView: View {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.system(size: 34))
                             .foregroundStyle(.white)
-                        Text("Download Video")
+                        Text(L("Download Video"))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
@@ -1967,7 +1967,7 @@ private struct VoiceMessageAttachmentView: View {
                         onSave(localURL)
                     })
                 } else if hasRemotePayload && !isDownloading {
-                    specs.append(.action(title: "Download Voice Message", systemImage: "arrow.down.circle") {
+                    specs.append(.action(title: L("Download Voice Message"), systemImage: "arrow.down.circle") {
                         onDownload()
                     })
                 }
@@ -1998,7 +1998,7 @@ private struct VoiceMessageAttachmentView: View {
                         }
                         #endif
                     } else if hasRemotePayload && !isDownloading {
-                        Button("Download Voice Message", systemImage: "arrow.down.circle") {
+                        Button(L("Download Voice Message"), systemImage: "arrow.down.circle") {
                             onDownload()
                         }
                     }

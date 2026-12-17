@@ -52,7 +52,7 @@ struct ChatSidebarView: View {
                     }
                 } else if showingArchivedChats {
                     if appState.archivedConversations.isEmpty {
-                        Text("No archived chats")
+                        Text(L("No archived chats"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 12)
@@ -126,7 +126,7 @@ struct ChatSidebarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    TextField("Search chats & emails", text: $state.searchText)
+                    TextField(L("Search chats & emails"), text: $state.searchText)
                         .textFieldStyle(.plain)
                         .font(.subheadline)
                         .focused($isSearchFocused)
@@ -176,24 +176,24 @@ struct ChatSidebarView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .hoverTooltip("Search chats & emails")
+                        .hoverTooltip(L("Search chats & emails"))
 
                         FilterChip(
-                            title: "All",
+                            title: L("All"),
                             isSelected: appState.selectedProviderFilter == nil && !appState.showOnlyUnread
                         ) {
                             appState.selectedProviderFilter = nil
                             appState.showOnlyUnread = false
                         }
-                        .hoverTooltip("All chats")
+                        .hoverTooltip(L("All chats"))
 
                         FilterChip(
-                            title: "Unread",
+                            title: L("Unread"),
                             isSelected: appState.showOnlyUnread
                         ) {
                             appState.showOnlyUnread.toggle()
                         }
-                        .hoverTooltip("Unread chats")
+                        .hoverTooltip(L("Unread chats"))
                     }
                     .padding(.leading, 12)
                     .padding(.vertical, 8)
@@ -298,7 +298,7 @@ struct ChatSidebarView: View {
 
                     Spacer()
 
-                    Label("Archived (\(appState.archivedConversations.count))", systemImage: "archivebox.fill")
+                    Label(L("Archived (%d)", appState.archivedConversations.count), systemImage: "archivebox.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -381,7 +381,7 @@ struct ChatSidebarView: View {
             .buttonStyle(.borderless)
             .fixedSize()
             .accessibilityIdentifier("sidebarSettingsButton")
-            .hoverTooltip("Accounts & Settings")
+            .hoverTooltip(L("Accounts & Settings"))
         }
         .fixedSize()
     }

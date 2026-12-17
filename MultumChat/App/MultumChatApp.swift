@@ -5,6 +5,7 @@ import MultumProviders
 @main
 struct MultumChatApp: App {
     @State private var appState = AppState()
+    @State private var localization = LocalizationManager.shared
 
     init() {
         ProviderBootstrap.registerAll()
@@ -19,6 +20,9 @@ struct MultumChatApp: App {
         WindowGroup {
             RootSplitView()
                 .environment(appState)
+                .environment(localization)
+                .environment(\.locale, localization.effectiveLocale)
+                .environment(\.layoutDirection, localization.isRTL ? .rightToLeft : .leftToRight)
                 .task {
                     await appState.bootstrap()
                 }
@@ -31,6 +35,9 @@ struct MultumChatApp: App {
         Settings {
             SettingsView(showsDoneButton: false)
                 .environment(appState)
+                .environment(localization)
+                .environment(\.locale, localization.effectiveLocale)
+                .environment(\.layoutDirection, localization.isRTL ? .rightToLeft : .leftToRight)
         }
         #endif
     }

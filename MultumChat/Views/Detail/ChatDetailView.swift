@@ -328,7 +328,7 @@ struct ChatDetailView: View {
             .tint(.purple)
             .controlSize(.small)
             .fixedSize()
-            .accessibilityLabel("AI Summary")
+            .accessibilityLabel(L("AI Summary"))
             .hoverTooltip("Summarize conversation with Apple On-Device Intelligence")
         }
         .labelStyle(.iconOnly)
@@ -341,14 +341,14 @@ struct ChatDetailView: View {
 
             Spacer()
 
-            Label("Drag to Chat", systemImage: "hand.draw")
+            Label(L("Drag to Chat"), systemImage: "hand.draw")
                 .font(.caption.weight(.medium))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(Capsule().fill(Color.secondary.opacity(0.14)))
                 .foregroundStyle(.secondary)
                 .draggable(currentSelectionPayload().encodedString())
-                .hoverTooltip("Drag onto any chat in the sidebar to forward")
+                .hoverTooltip(L("Drag onto any chat in the sidebar to forward"))
 
             Button {
                 pendingForwardPayload = currentSelectionPayload()
@@ -463,7 +463,7 @@ struct ChatDetailView: View {
                 if appState.messages.isEmpty && appState.isLoadingMessages {
                     VStack(spacing: 10) {
                         ProgressView()
-                        Text("Loading messages...")
+                        Text(L("Loading messages..."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -686,7 +686,7 @@ struct ChatDetailView: View {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
-                            Text("Loading earlier messages...")
+                            Text(L("Loading earlier messages..."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -694,7 +694,7 @@ struct ChatDetailView: View {
                         Button {
                             appState.loadOlderMessagesForSelectedConversation(force: true)
                         } label: {
-                            Label("Load earlier messages", systemImage: "arrow.up.circle")
+                            Label(L("Load earlier messages"), systemImage: "arrow.up.circle")
                                 .font(.caption)
                         }
                         .buttonStyle(.bordered)
@@ -759,7 +759,7 @@ struct ChatDetailView: View {
                         .font(.caption)
                         .foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Editing message")
+                        Text(L("Editing message"))
                             .font(.caption2.bold())
                         Text(editingTarget.body)
                             .font(.caption2)
@@ -786,7 +786,7 @@ struct ChatDetailView: View {
                         .fill(Color.accentColor)
                         .frame(width: 3, height: 24)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Replying to \(replyTarget.senderName)")
+                        Text(L("Replying to %@", replyTarget.senderName))
                             .font(.caption2.bold())
                         Text(replyTarget.body.isEmpty ? (replyTarget.attachments.first.map { "📎 \($0.filename)" } ?? "Message") : replyTarget.body)
                             .font(.caption2)
@@ -807,7 +807,7 @@ struct ChatDetailView: View {
             }
 
             if isEmailConversation {
-                TextField("Email Subject (optional for new thread)", text: $draftSubject)
+                TextField(L("Email Subject (optional for new thread)"), text: $draftSubject)
                     .textFieldStyle(.roundedBorder)
                     .font(.caption)
             }
@@ -873,7 +873,7 @@ struct ChatDetailView: View {
                     .padding(12)
                 }
 
-                TextField("Write a message...", text: $draftText, axis: .vertical)
+                TextField(L("Write a message..."), text: $draftText, axis: .vertical)
                     .accessibilityIdentifier("composerTextField")
                     .focused($isComposerFocused)
                     .lineLimit(1...4)
