@@ -7,11 +7,6 @@ import AppKit
 import UIKit
 #endif
 
-private struct ChatScrollMetrics: Equatable {
-    let contentHeight: CGFloat
-    let distanceFromBottom: CGFloat
-}
-
 private struct PendingComposerAttachment: Identifiable, Equatable {
     let id = UUID()
     let url: URL
@@ -31,6 +26,7 @@ struct ChatDetailView: View {
     @State private var isFileImporterPresented: Bool = false
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
+    @State private var isMessageStreamScrolling = false
     @State private var selectedMessageIDs: Set<UUID> = []
     @State private var selectedAttachments: Set<ForwardAttachmentRef> = []
     @State private var pendingForwardPayload: ForwardDragPayload?
@@ -660,8 +656,12 @@ struct ChatDetailView: View {
                     .padding(16)
                 }
             }
+            .environment(\.chatIsScrolling, isMessageStreamScrolling)
+            .onScrollPhaseChange { _, phase in
+                isMessageStreamScrolling = phase != .idle
+            }
             .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .defaultScrollAnchor(isMessageStreamScrolling || !appState.isSelectedChatNearBottom ? .top : .bottom, for: .sizeChanges)
             .onGeometryChange(for: CGFloat.self) { geo in
                 geo.size.width
             } action: { _, newWidth in
@@ -669,18 +669,12 @@ struct ChatDetailView: View {
                     chatAreaWidth = newWidth
                 }
             }
-            .onScrollGeometryChange(for: ChatScrollMetrics.self) { geo in
-                let distance = geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height)
-                return ChatScrollMetrics(
-                    contentHeight: geo.contentSize.height.rounded(),
-                    distanceFromBottom: distance.rounded()
-                )
-            } action: { oldMetrics, newMetrics in
-                let contentGrew = newMetrics.contentHeight > oldMetrics.contentHeight + 1
-                if contentGrew && appState.isSelectedChatNearBottom && loadedStreamConversationID == conversation.id {
-                    scrollToBottom(proxy: proxy, animated: false)
-                } else {
-                    appState.setSelectedChatNearBottom(newMetrics.distanceFromBottom <= 140)
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height) <= 140
+            } action: { _, nearBottom in
+                // Report only threshold crossings, rather than invalidating the chat on every pixel.
+                if appState.isSelectedChatNearBottom != nearBottom {
+                    appState.setSelectedChatNearBottom(nearBottom)
                 }
             }
             .id(conversation.id)

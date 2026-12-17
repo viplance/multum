@@ -1460,8 +1460,15 @@ private struct VideoMessageAttachmentView: View {
     @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
     @State private var player: AVPlayer?
     @State private var posterImage: Image?
+    @State private var remotePosterImage: Image?
     @State private var durationSeconds: Double?
-    @State private var shouldAutoPlayAfterDownload = false
+    @Environment(\.chatIsScrolling) private var isScrolling
+    @State private var isVisible = false
+    @State private var playbackRequested = false
+
+    private var playbackURL: URL? {
+        isVisible && !isScrolling && (autoPlayVideosEnabled || playbackRequested) ? localURL : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1529,31 +1536,37 @@ private struct VideoMessageAttachmentView: View {
                     )
             }
         }
-        .onAppear {
-            if autoPlayVideosEnabled, let localURL, player == nil {
-                startPlayback(url: localURL, muted: true)
+        .task(id: thumbnailURL) {
+            remotePosterImage = nil
+            if let thumbnailURL,
+               let image = await ChatMediaPreviewCache.shared.image(for: thumbnailURL, isVideo: false),
+               !Task.isCancelled {
+                remotePosterImage = Image(decorative: image, scale: 1.0)
             }
         }
-        .onChange(of: localURL) { _, newURL in
-            if let newURL {
-                if shouldAutoPlayAfterDownload {
-                    shouldAutoPlayAfterDownload = false
-                    startPlayback(url: newURL, muted: false)
-                } else if autoPlayVideosEnabled && player == nil {
-                    startPlayback(url: newURL, muted: true)
-                }
-            }
-        }
-        .onChange(of: autoPlayVideosEnabled) { _, enabled in
-            if enabled {
-                if let localURL, player == nil {
-                    startPlayback(url: localURL, muted: true)
-                }
-            } else {
+        .onScrollVisibilityChange(threshold: 0.25) { visible in
+            isVisible = visible
+            if !visible {
                 player?.pause()
+                player = nil
+            }
+        }
+        .task(id: playbackURL) {
+            guard let url = playbackURL else {
+                player?.pause()
+                return
+            }
+            // Wait for scrolling/layout to settle before constructing native playback controls.
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard !Task.isCancelled else { return }
+            if let player {
+                player.play()
+            } else {
+                startPlayback(url: url, muted: !playbackRequested)
             }
         }
         .onDisappear {
+            isVisible = false
             player?.pause()
             player = nil
         }
@@ -1575,13 +1588,14 @@ private struct VideoMessageAttachmentView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else {
                 Button {
+                    playbackRequested = true
                     startPlayback(url: url)
                 } label: {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(Color.black.opacity(0.75))
 
-                        if let poster = posterImage ?? thumbnailURL.flatMap({ AttachmentBubbleCard.loadPlatformImage(path: $0.path) }) {
+                        if let poster = posterImage ?? remotePosterImage {
                             poster
                                 .resizable()
                                 .scaledToFill()
@@ -1623,18 +1637,16 @@ private struct VideoMessageAttachmentView: View {
     private var undownloadedCard: some View {
         Button {
             if hasRemotePayload && !isDownloading {
-                shouldAutoPlayAfterDownload = true
+                playbackRequested = true
                 onDownload()
             }
         } label: {
             ZStack {
-                if let thumbURL = thumbnailURL,
-                   let thumb = AttachmentBubbleCard.loadPlatformImage(path: thumbURL.path)
-                {
+                if let thumb = remotePosterImage {
                     thumb
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 280, height: 170)
+                        .frame(width: 300, height: 190)
                         .clipped()
                         .overlay(Color.black.opacity(0.32))
                 } else {
@@ -1671,7 +1683,7 @@ private struct VideoMessageAttachmentView: View {
                     }
                 }
             }
-            .frame(width: 280, height: 170)
+            .frame(width: 300, height: 190)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(alignment: .bottomLeading) {
                 Text(compactMetaText)
@@ -1720,11 +1732,9 @@ private struct VideoMessageAttachmentView: View {
                 durationSeconds = secs
             }
         }
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 640, height: 480)
-        if let result = try? await generator.image(at: .zero) {
-            posterImage = Image(decorative: result.image, scale: 1.0)
+        guard !Task.isCancelled else { return }
+        if let image = await ChatMediaPreviewCache.shared.image(for: url, isVideo: true), !Task.isCancelled {
+            posterImage = Image(decorative: image, scale: 1.0)
         }
     }
 }
@@ -1742,6 +1752,10 @@ private struct NativeVideoPlayerView: NSViewRepresentable {
         return view
     }
 
+    static func dismantleNSView(_ nsView: AVPlayerView, coordinator: ()) {
+        nsView.player = nil
+    }
+
     func updateNSView(_ nsView: AVPlayerView, context: Context) {
         if nsView.player !== player {
             nsView.player = player
@@ -1757,6 +1771,10 @@ private struct NativeVideoPlayerView: UIViewControllerRepresentable {
         controller.showsPlaybackControls = true
         controller.player = player
         return controller
+    }
+
+    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: ()) {
+        controller.player = nil
     }
 
     func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
@@ -2274,7 +2292,7 @@ private struct MediaGalleryTileView: View {
     let onTap: () -> Void
     let dragPayload: String?
 
-    @State private var videoThumbnail: Image?
+    @State private var previewImage: Image?
 
     private var localURL: URL? {
         guard let path = attachment.localPath,
@@ -2294,10 +2312,10 @@ private struct MediaGalleryTileView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.black.opacity(0.18))
 
-                if let url = localURL {
+                if localURL != nil {
                     if isVideo {
-                        if let videoThumbnail {
-                            videoThumbnail
+                        if let previewImage {
+                            previewImage
                                 .resizable()
                                 .scaledToFill()
                         } else {
@@ -2307,8 +2325,8 @@ private struct MediaGalleryTileView: View {
                             .font(.system(size: min(32, tileSize * 0.3)))
                             .foregroundStyle(.white)
                             .shadow(radius: 4)
-                    } else if let img = loadPlatformImage(url: url) {
-                        img
+                    } else if let previewImage {
+                        previewImage
                             .resizable()
                             .scaledToFill()
                     }
@@ -2359,37 +2377,11 @@ private struct MediaGalleryTileView: View {
             return NSItemProvider()
         }
         .task(id: localURL) {
-            guard isVideo, videoThumbnail == nil, let url = localURL else { return }
-            videoThumbnail = await generateVideoThumbnail(url: url)
-        }
-    }
-
-    private func loadPlatformImage(url: URL) -> Image? {
-        #if os(macOS)
-        guard let ns = NSImage(contentsOf: url) else { return nil }
-        return Image(nsImage: ns)
-        #else
-        guard let ui = UIImage(contentsOfFile: url.path) else { return nil }
-        return Image(uiImage: ui)
-        #endif
-    }
-
-    private func generateVideoThumbnail(url: URL) async -> Image? {
-        await Task.detached(priority: .utility) {
-            let asset = AVURLAsset(url: url)
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 360, height: 360)
-            guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else {
-                return nil
+            previewImage = nil
+            guard let url = localURL else { return }
+            if let image = await ChatMediaPreviewCache.shared.image(for: url, isVideo: isVideo), !Task.isCancelled {
+                previewImage = Image(decorative: image, scale: 1.0)
             }
-            #if os(macOS)
-            let ns = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-            return Image(nsImage: ns)
-            #else
-            let ui = UIImage(cgImage: cgImage)
-            return Image(uiImage: ui)
-            #endif
-        }.value
+        }
     }
 }
