@@ -462,11 +462,17 @@ struct ChatSidebarView: View {
                   let payload = ForwardDragPayload.decode(from: raw) else {
                 return false
             }
+            #if os(macOS)
+            let sendImmediately = NSEvent.modifierFlags.contains(.shift)
+            #else
+            let sendImmediately = false
+            #endif
             Task {
                 await appState.stageForwardDraft(
                     messageIDs: payload.messageIDs,
                     attachmentRefs: payload.attachments,
-                    into: conv
+                    into: conv,
+                    sendImmediately: sendImmediately
                 )
             }
             return true

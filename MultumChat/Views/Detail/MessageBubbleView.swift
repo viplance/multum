@@ -32,8 +32,8 @@ struct MessageBubbleView: View {
     var onTogglePin: (() -> Void)? = nil
     var onToggleSelectAttachment: ((MessageAttachment) -> Void)? = nil
     var onForwardAttachment: ((MessageAttachment) -> Void)? = nil
-    var dragPayloadString: (() -> String)? = nil
-    var attachmentDragPayloadString: ((MessageAttachment) -> String)? = nil
+    var dragPayload: String? = nil
+    var attachmentDragPayloads: [UUID: String] = [:]
     @Environment(\.supportedReactions) private var supportedReactions
     @State private var reactionUsageVersion = 0
 
@@ -235,19 +235,12 @@ struct MessageBubbleView: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if isSelectionMode {
-                Button {
-                    onToggleSelectMessage?()
-                } label: {
-                    Image(systemName: isMessageSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(isMessageSelected ? Color.accentColor : Color.secondary)
+            if message.isOutgoing {
+                Spacer(minLength: 48)
+                if isSelectionMode {
+                    selectionCheckButton
                 }
-                .buttonStyle(.plain)
-                .padding(.bottom, 6)
             }
-
-            if message.isOutgoing { Spacer(minLength: 48) }
 
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
                 if showSenderName {
@@ -295,7 +288,7 @@ struct MessageBubbleView: View {
                                 onSave: { url in onSaveAttachment?(attachment, url) },
                                 onToggleSelect: { onToggleSelectAttachment?(attachment) },
                                 onForward: { onForwardAttachment?(attachment) },
-                                dragPayloadString: attachmentDragPayloadString.map { fn in { fn(attachment) } },
+                                dragPayload: attachmentDragPayloads[attachment.id],
                                 reactionContextMenu: { AnyView(reactionContextMenuRow) },
                                 messageContextMenu: { AnyView(messageActionMenuItems(includeForwardAndSelect: false)) },
                                 onReact: onReact,
@@ -360,7 +353,7 @@ struct MessageBubbleView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(isMessageSelected ? Color.accentColor : Color.clear, lineWidth: 2)
                 )
-                .modifier(OptionalDraggableModifier(payloadProvider: dragPayloadString))
+                .modifier(OptionalDraggableModifier(payload: dragPayload))
 
                 if message.isOutgoing && message.deliveryStatus == .failed {
                     HStack(spacing: 6) {
@@ -428,7 +421,12 @@ struct MessageBubbleView: View {
                 }
             }
 
-            if !message.isOutgoing { Spacer(minLength: 48) }
+            if !message.isOutgoing {
+                if isSelectionMode {
+                    selectionCheckButton
+                }
+                Spacer(minLength: 48)
+            }
         }
         .contentShape(Rectangle())
         .nativeReactionContextMenu(
@@ -446,6 +444,18 @@ struct MessageBubbleView: View {
         .modifier(OptionalSelectionTapModifier(isEnabled: isSelectionMode) {
             onToggleSelectMessage?()
         })
+    }
+
+    private var selectionCheckButton: some View {
+        Button {
+            onToggleSelectMessage?()
+        } label: {
+            Image(systemName: isMessageSelected ? "checkmark.circle.fill" : "circle")
+                .font(.title3)
+                .foregroundStyle(isMessageSelected ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder
@@ -672,7 +682,7 @@ struct AttachmentBubbleCard: View {
     let onSave: (URL) -> Void
     var onToggleSelect: (() -> Void)? = nil
     var onForward: (() -> Void)? = nil
-    var dragPayloadString: (() -> String)? = nil
+    var dragPayload: String? = nil
     var reactionContextMenu: (() -> AnyView)? = nil
     var messageContextMenu: (() -> AnyView)? = nil
     var onReact: ((String) -> Void)? = nil
@@ -826,7 +836,7 @@ struct AttachmentBubbleCard: View {
                     .padding(6)
             }
         }
-        .modifier(OptionalDraggableModifier(payloadProvider: dragPayloadString))
+        .modifier(OptionalDraggableModifier(payload: dragPayload))
     }
 
     @ViewBuilder
@@ -2035,12 +2045,12 @@ private struct VoiceMessageAttachmentView: View {
 }
 
 private struct OptionalDraggableModifier: ViewModifier {
-    let payloadProvider: (() -> String)?
+    let payload: String?
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if let payloadProvider {
-            content.draggable(payloadProvider())
+        if let payload, !payload.isEmpty {
+            content.draggable(payload)
         } else {
             content
         }

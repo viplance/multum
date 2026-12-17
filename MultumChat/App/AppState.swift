@@ -147,6 +147,7 @@ public final class AppState {
     public var replyTarget: Message?
     public var editingTarget: Message?
     public var pendingStagedDraft: StagedForwardDraft? = nil
+    public var forwardSelectionClearToken: Int = 0
     public var activeSummary: IntelligenceSummary?
     public var smartReplies: [String] = []
     public var isGeneratingSmartReplies: Bool = false
@@ -1116,7 +1117,8 @@ public final class AppState {
     public func stageForwardDraft(
         messageIDs: [UUID],
         attachmentRefs: [ForwardAttachmentRef],
-        into targetConversation: Conversation
+        into targetConversation: Conversation,
+        sendImmediately: Bool = false
     ) async {
         var messageByID: [UUID: Message] = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         let neededIDs = Set(messageIDs).union(attachmentRefs.map(\.messageID))
@@ -1160,6 +1162,26 @@ public final class AppState {
 
         let combinedText = textParts.joined(separator: "\n\n")
         guard !combinedText.isEmpty || !resolvedURLs.isEmpty else { return }
+
+        if sendImmediately {
+            await selectConversation(targetConversation.id)
+            if !resolvedURLs.isEmpty {
+                await sendAttachments(
+                    fileURLs: resolvedURLs,
+                    caption: combinedText,
+                    explicitReplyTo: nil,
+                    explicitSubject: nil
+                )
+            } else {
+                await sendMessage(
+                    text: combinedText,
+                    explicitReplyTo: nil,
+                    explicitSubject: nil
+                )
+            }
+            forwardSelectionClearToken += 1
+            return
+        }
 
         pendingStagedDraft = StagedForwardDraft(
             conversationID: targetConversation.id,

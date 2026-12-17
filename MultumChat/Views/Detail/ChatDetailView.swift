@@ -190,6 +190,9 @@ struct ChatDetailView: View {
         .onChange(of: appState.pendingStagedDraft?.id) { _, _ in
             consumeStagedDraftIfNeeded()
         }
+        .onChange(of: appState.forwardSelectionClearToken) { _, _ in
+            clearSelection()
+        }
         #if os(macOS)
         .toolbar {
             macOSHeaderToolbar
@@ -567,19 +570,25 @@ struct ChatDetailView: View {
                                         pendingForwardPayload = ForwardDragPayload(messageIDs: [], attachments: [ref])
                                     }
                                 },
-                                dragPayloadString: {
-                                    if isSelectionMode && selectedMessageIDs.contains(msg.id) {
+                                dragPayload: {
+                                    if isSelectionMode && (
+                                        selectedMessageIDs.contains(msg.id)
+                                        || msg.attachments.contains(where: { selectedAttachments.contains(ForwardAttachmentRef(messageID: msg.id, attachmentID: $0.id)) })
+                                    ) {
                                         return currentSelectionPayload().encodedString()
                                     }
                                     return ForwardDragPayload(messageIDs: [msg.id], attachments: []).encodedString()
-                                },
-                                attachmentDragPayloadString: { att in
+                                }(),
+                                attachmentDragPayloads: Dictionary(uniqueKeysWithValues: msg.attachments.map { att in
                                     let ref = ForwardAttachmentRef(messageID: msg.id, attachmentID: att.id)
-                                    if isSelectionMode && selectedAttachments.contains(ref) {
-                                        return currentSelectionPayload().encodedString()
+                                    let payload: String
+                                    if isSelectionMode && (selectedAttachments.contains(ref) || selectedMessageIDs.contains(msg.id)) {
+                                        payload = currentSelectionPayload().encodedString()
+                                    } else {
+                                        payload = ForwardDragPayload(messageIDs: [], attachments: [ref]).encodedString()
                                     }
-                                    return ForwardDragPayload(messageIDs: [], attachments: [ref]).encodedString()
-                                }
+                                    return (att.id, payload)
+                                })
                             )
                             .id(msg.id)
                             .task(id: msg.id) {
