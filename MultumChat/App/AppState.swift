@@ -463,6 +463,12 @@ public final class AppState {
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
                 smartRepliesCache[selID] = replies
                 smartReplies = replies
+                if isSelectedChatNearBottom,
+                   let selConv = conversations.first(where: { $0.id == selID }),
+                   selConv.unreadCount > 0,
+                   ConversationReadPolicy.canMarkRead(selConv, messages: loaded) {
+                    await markVisibleConversationRead()
+                }
             }
         } catch {
             lastSyncBanner = error.localizedDescription
@@ -646,7 +652,11 @@ public final class AppState {
         if descriptor.authStrategy == .qrOrPhone {
             nativeProtocols.markConversationRead(account: account, conversation: conversation, messages: displayed)
         } else if let provider = registry.provider(for: account.providerID) {
-            try? await provider.markConversationRead(account: account, conversation: conversation, messages: displayed, credentials: keychain.load(for: account.id))
+            do {
+                try await provider.markConversationRead(account: account, conversation: conversation, messages: displayed, credentials: keychain.load(for: account.id))
+            } catch {
+                print("[AppState] markConversationRead failed for \(account.providerID.rawValue): \(error.localizedDescription)")
+            }
         }
     }
 

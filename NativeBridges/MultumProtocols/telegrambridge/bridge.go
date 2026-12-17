@@ -860,7 +860,7 @@ func (t *TelegramClient) SendReaction(chatRemoteID string, messageID int, emoji 
 	}
 
 	var rxns []tg.ReactionClass
-	trimmed := strings.TrimSpace(emoji)
+	trimmed := normalizeTelegramReactionEmoji(emoji)
 	if trimmed != "" {
 		rxns = []tg.ReactionClass{&tg.ReactionEmoji{Emoticon: trimmed}}
 	}
@@ -872,10 +872,35 @@ func (t *TelegramClient) SendReaction(chatRemoteID string, messageID int, emoji 
 		AddToRecent: len(rxns) > 0,
 	}
 	_, err := t.client.API().MessagesSendReaction(ctx, req)
+	if err != nil && strings.Contains(err.Error(), "REACTION_INVALID") && strings.Contains(trimmed, "\uFE0F") {
+		stripped := strings.ReplaceAll(trimmed, "\uFE0F", "")
+		if stripped != "" && stripped != trimmed {
+			req.Reaction = []tg.ReactionClass{&tg.ReactionEmoji{Emoticon: stripped}}
+			_, err = t.client.API().MessagesSendReaction(ctx, req)
+		}
+	}
 	if err != nil && strings.Contains(err.Error(), "MESSAGE_NOT_MODIFIED") {
 		return nil
 	}
 	return err
+}
+
+func normalizeTelegramReactionEmoji(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch trimmed {
+	case "❤️":
+		return "❤"
+	case "❤️‍🔥":
+		return "❤\u200d🔥"
+	case "⚡️":
+		return "⚡"
+	case "✍️":
+		return "✍"
+	case "☃️":
+		return "☃"
+	default:
+		return trimmed
+	}
 }
 
 // SetArchived moves a Telegram dialog between Main (folder 0) and Archived (folder 1).

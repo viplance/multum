@@ -728,12 +728,21 @@ func (s *Session) MarkRead(remoteID string) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	_, hasCached := s.conversations[remoteID]
+	s.mu.Unlock()
+	if !hasCached {
+		_, _ = s.SyncConversationsJSON()
+	}
 	urn, _, err := s.threadURN(remoteID)
 	if err != nil {
 		return err
 	}
 	_, err = client.MarkConversationRead(ctx, urn)
-	return apiError(err)
+	if err != nil {
+		return apiError(err)
+	}
+	return nil
 }
 func (s *Session) DownloadMedia(payload string) ([]byte, error) {
 	s.mu.Lock()
