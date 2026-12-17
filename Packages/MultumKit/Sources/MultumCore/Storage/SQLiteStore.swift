@@ -487,6 +487,54 @@ public actor SQLiteStore {
         }
     }
 
+    /// Merge provider-confirmed aliases within one account, retaining the canonical chat's identity and name.
+    @discardableResult
+    public func mergeConversationAliases(accountID: UUID, canonicalRemoteID: String, aliases: [String]) throws -> UUID? {
+        try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            var target = try fetchConversations(accountID: accountID, remoteID: canonicalRemoteID).first
+            for alias in Set(aliases) where alias != canonicalRemoteID {
+                guard let source = try fetchConversations(accountID: accountID, remoteID: alias).first else { continue }
+                if target == nil {
+                    let stmt = try prepare("UPDATE conversations SET remote_id = ? WHERE id = ?;")
+                    defer { sqlite3_finalize(stmt) }
+                    sqlite3_bind_text(stmt, 1, canonicalRemoteID, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_text(stmt, 2, source.id.uuidString, -1, SQLITE_TRANSIENT)
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+                    target = try fetchConversations(accountID: accountID, remoteID: canonicalRemoteID).first
+                    continue
+                }
+                guard let destination = target else { continue }
+                for sql in [
+                    "UPDATE messages SET conversation_id = ? WHERE conversation_id = ?;",
+                    "UPDATE messages_fts SET conversation_id = ? WHERE conversation_id = ?;",
+                    "UPDATE conversations SET unread_count = unread_count + (SELECT unread_count FROM conversations WHERE id = ?), is_pinned = MAX(is_pinned, (SELECT is_pinned FROM conversations WHERE id = ?)) WHERE id = ?;",
+                    "DELETE FROM conversations WHERE id = ?;"
+                ] {
+                    let stmt = try prepare(sql)
+                    defer { sqlite3_finalize(stmt) }
+                    if sql.hasPrefix("UPDATE conversations") {
+                        sqlite3_bind_text(stmt, 1, source.id.uuidString, -1, SQLITE_TRANSIENT)
+                        sqlite3_bind_text(stmt, 2, source.id.uuidString, -1, SQLITE_TRANSIENT)
+                        sqlite3_bind_text(stmt, 3, destination.id.uuidString, -1, SQLITE_TRANSIENT)
+                    } else if sql.hasPrefix("DELETE") {
+                        sqlite3_bind_text(stmt, 1, source.id.uuidString, -1, SQLITE_TRANSIENT)
+                    } else {
+                        sqlite3_bind_text(stmt, 1, destination.id.uuidString, -1, SQLITE_TRANSIENT)
+                        sqlite3_bind_text(stmt, 2, source.id.uuidString, -1, SQLITE_TRANSIENT)
+                    }
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+                }
+                try refreshConversationPreview(conversationID: destination.id)
+            }
+            try Self.executeRaw(db: db, sql: "COMMIT;")
+            return target?.id
+        } catch {
+            try? Self.executeRaw(db: db, sql: "ROLLBACK;")
+            throw error
+        }
+    }
+
     public func clearEmptyConversations(accountID: UUID) throws {
         let sql = "DELETE FROM conversations WHERE account_id = ? AND last_message_preview = '';"
         let stmt = try prepare(sql)

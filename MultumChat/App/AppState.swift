@@ -1737,6 +1737,26 @@ public final class AppState {
     }
 
     private func persistNativeConversation(_ update: NativeConversationUpdate, store: SQLiteStore) async {
+        if !update.aliasRemoteIDs.isEmpty {
+            let selectedAlias = selectedConversation.map {
+                $0.accountID == update.accountID && update.aliasRemoteIDs.contains($0.remoteID)
+            } ?? false
+            do {
+                if let canonicalID = try await store.mergeConversationAliases(
+                    accountID: update.accountID, canonicalRemoteID: update.remoteID, aliases: update.aliasRemoteIDs
+                ), selectedAlias {
+                    await reloadAll()
+                    await selectConversation(canonicalID)
+                }
+            } catch {
+                lastSyncBanner = "Could not merge contact identities: \(error.localizedDescription)"
+                return
+            }
+        }
+        if update.identityOnly {
+            scheduleDebouncedReload()
+            return
+        }
         let acc = self.account(for: update.accountID)
         let providerID = acc?.providerID ?? (update.remoteID.hasPrefix("tg-") ? .telegram : .whatsapp)
         let accLabel = acc?.displayName ?? providerID.rawValue

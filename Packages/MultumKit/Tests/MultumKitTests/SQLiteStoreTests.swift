@@ -5,6 +5,50 @@ import Foundation
 @Suite("SQLiteStore Multi-Account & FTS5")
 struct SQLiteStoreTests {
 
+    @Test("Provider aliases merge messages and search into the saved contact within one account")
+    func mergeContactAliases() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: .whatsapp, displayName: "WA", accountIdentifier: "test")
+        let second = Account(providerID: .whatsapp, displayName: "Other", accountIdentifier: "other")
+        try await store.upsertAccount(account)
+        try await store.upsertAccount(second)
+        let saved = Conversation(accountID: account.id, providerID: .whatsapp, remoteID: "123@s.whatsapp.net", title: "Saved contact", unreadCount: 1)
+        let duplicate = Conversation(accountID: account.id, providerID: .whatsapp, remoteID: "456@lid", title: "Business name", unreadCount: 2, isPinned: true)
+        let otherAccount = Conversation(accountID: second.id, providerID: .whatsapp, remoteID: "456@lid", title: "Other account")
+        for chat in [saved, duplicate, otherAccount] { try await store.upsertConversation(chat) }
+        let attachment = MessageAttachment(filename: "image.jpg", mimeType: "image/jpeg", localPath: "/tmp/alias-test.jpg")
+        let message = Message(conversationID: duplicate.id, accountID: account.id, providerID: .whatsapp,
+                              remoteID: "incoming", senderID: "456@lid", senderName: "Business name", body: "aliassearchtoken", attachments: [attachment])
+        try await store.upsertMessages([message])
+        let result = try await store.mergeConversationAliases(accountID: account.id, canonicalRemoteID: saved.remoteID, aliases: [duplicate.remoteID])
+        #expect(result == saved.id)
+        let chats = try await store.fetchConversations(accountID: account.id)
+        #expect(chats.count == 1)
+        #expect(chats[0].title == "Saved contact")
+        #expect(chats[0].isPinned)
+        #expect(chats[0].unreadCount == 3)
+        let messages = try await store.fetchMessages(conversationID: saved.id)
+        #expect(messages.count == 1)
+        #expect(messages[0].id == message.id)
+        #expect(messages[0].attachments == message.attachments)
+        #expect(try await store.searchConversationIDs(query: "aliassearchtoken") == [saved.id])
+        #expect(try await store.fetchConversations(accountID: second.id).count == 1)
+        try await store.mergeConversationAliases(accountID: account.id, canonicalRemoteID: saved.remoteID, aliases: [duplicate.remoteID])
+        #expect(try await store.fetchMessages(conversationID: saved.id).count == 1)
+    }
+
+    @Test("A lone alias is renamed without losing its chat or message IDs")
+    func renameLoneContactAlias() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: .whatsapp, displayName: "WA", accountIdentifier: "test")
+        try await store.upsertAccount(account)
+        let chat = Conversation(accountID: account.id, providerID: .whatsapp, remoteID: "456@lid", title: "Contact")
+        try await store.upsertConversation(chat)
+        let result = try await store.mergeConversationAliases(accountID: account.id, canonicalRemoteID: "123@s.whatsapp.net", aliases: [chat.remoteID])
+        #expect(result == chat.id)
+        #expect(try await store.fetchConversations(accountID: account.id).first?.remoteID == "123@s.whatsapp.net")
+    }
+
     @Test("Repeated media sync preserves downloaded files and attachment identity without reviving replaced media")
     func mediaCacheSurvivesSync() async throws {
         let store = try SQLiteStore(path: ":memory:")

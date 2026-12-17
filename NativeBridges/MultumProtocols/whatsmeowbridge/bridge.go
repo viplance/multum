@@ -69,15 +69,17 @@ type reactionDTO struct {
 }
 
 type conversationDTO struct {
-	RemoteID             string `json:"remoteID"`
-	Title                string `json:"title"`
-	IsGroup              bool   `json:"isGroup"`
-	UnreadCount          int    `json:"unreadCount"`
-	LastMessageTimestamp int64  `json:"lastMessageTimestamp"`
-	LastMessagePreview   string `json:"lastMessagePreview"`
-	IsArchived           *bool  `json:"isArchived,omitempty"`
-	IsPinned             *bool  `json:"isPinned,omitempty"`
-	AvatarURL            string `json:"avatarURL,omitempty"`
+	AliasRemoteIDs       []string `json:"aliasRemoteIDs,omitempty"`
+	IdentityOnly         bool     `json:"identityOnly,omitempty"`
+	RemoteID             string   `json:"remoteID"`
+	Title                string   `json:"title"`
+	IsGroup              bool     `json:"isGroup"`
+	UnreadCount          int      `json:"unreadCount"`
+	LastMessageTimestamp int64    `json:"lastMessageTimestamp"`
+	LastMessagePreview   string   `json:"lastMessagePreview"`
+	IsArchived           *bool    `json:"isArchived,omitempty"`
+	IsPinned             *bool    `json:"isPinned,omitempty"`
+	AvatarURL            string   `json:"avatarURL,omitempty"`
 }
 
 type attachmentDTO struct {
@@ -121,10 +123,10 @@ type WhatsMeowClient struct {
 	container *sqlstore.Container
 	client    *whatsmeow.Client
 
-	mu              sync.Mutex
-	started         bool
-	ctx             context.Context
-	cancel          context.CancelFunc
+	mu                 sync.Mutex
+	started            bool
+	ctx                context.Context
+	cancel             context.CancelFunc
 	avatarMu           sync.Mutex
 	avatarAttempted    map[string]bool
 	avatarSem          chan struct{}
@@ -698,12 +700,14 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 	case *events.Connected:
 		w.handler.OnConnected(w.accountID, w.OwnPhone(), w.client.Store.PushName)
 		go w.presenceTickerLoop()
+		go w.emitContactIdentities()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			_ = w.client.FetchAppState(ctx, appstate.WAPatchRegularHigh, true, false)
 			_ = w.client.FetchAppState(ctx, appstate.WAPatchRegular, true, false)
 			_ = w.client.FetchAppState(ctx, appstate.WAPatchRegularLow, true, false)
+			w.emitContactIdentities()
 		}()
 
 	case *events.LoggedOut:
@@ -729,22 +733,22 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 
 	case *events.DeleteForMe:
 		if evt != nil && evt.MessageID != "" {
-			w.handler.OnMessageDeleted(w.accountID, evt.ChatJID.String(), evt.MessageID)
+			w.handler.OnMessageDeleted(w.accountID, w.canonicalRemoteID(evt.ChatJID.String()), evt.MessageID)
 		}
 
 	case *events.Archive:
 		if evt != nil && evt.Action != nil {
-			w.handler.OnArchiveState(w.accountID, evt.JID.String(), evt.Action.GetArchived())
+			w.handler.OnArchiveState(w.accountID, w.canonicalRemoteID(evt.JID.String()), evt.Action.GetArchived())
 		}
 
 	case *events.Pin:
 		if evt != nil && evt.Action != nil {
-			w.handler.OnPinState(w.accountID, evt.JID.String(), evt.Action.GetPinned())
+			w.handler.OnPinState(w.accountID, w.canonicalRemoteID(evt.JID.String()), evt.Action.GetPinned())
 		}
 
 	case *events.CallOffer:
 		if evt != nil && !evt.From.IsEmpty() {
-			chatRemoteID := evt.From.ToNonAD().String()
+			chatRemoteID := w.canonicalRemoteID(evt.From.ToNonAD().String())
 			peerName := w.resolveChatTitle(evt.From.ToNonAD(), "", chatRemoteID)
 			w.handler.OnIncomingCall(w.accountID, chatRemoteID, peerName, evt.CallID, false)
 		}
@@ -779,7 +783,7 @@ func (w *WhatsMeowClient) processReceipt(evt *events.Receipt) {
 		return
 	}
 	raw, err := json.Marshal(receiptDTO{
-		ConversationRemoteID: evt.Chat.String(),
+		ConversationRemoteID: w.canonicalRemoteID(evt.Chat.String()),
 		MessageRemoteIDs:     ids,
 		Status:               status,
 	})
@@ -817,6 +821,20 @@ func (w *WhatsMeowClient) processIncomingMessage(evt *events.Message) {
 	if evt == nil || evt.Info.Chat.IsEmpty() {
 		return
 	}
+	if !evt.Info.IsGroup && w.client != nil && w.client.Store.LIDs != nil {
+		alternate := evt.Info.SenderAlt
+		if evt.Info.IsFromMe {
+			alternate = evt.Info.RecipientAlt
+		}
+		chat := evt.Info.Chat.ToNonAD()
+		alternate = alternate.ToNonAD()
+		ctx := context.Background()
+		if chat.Server == types.HiddenUserServer && alternate.Server == types.DefaultUserServer {
+			_ = w.client.Store.LIDs.PutLIDMapping(ctx, chat, alternate)
+		} else if chat.Server == types.DefaultUserServer && alternate.Server == types.HiddenUserServer {
+			_ = w.client.Store.LIDs.PutLIDMapping(ctx, alternate, chat)
+		}
+	}
 	msg := unwrapMessage(evt.Message)
 	if msg == nil {
 		msg = unwrapMessage(evt.RawMessage)
@@ -837,7 +855,7 @@ func (w *WhatsMeowClient) processIncomingMessage(evt *events.Message) {
 		}
 		if protoMsg := msg.GetProtocolMessage(); protoMsg != nil && protoMsg.GetType() == waE2E.ProtocolMessage_REVOKE {
 			if key := protoMsg.GetKey(); key != nil && key.GetID() != "" {
-				w.handler.OnMessageDeleted(w.accountID, evt.Info.Chat.String(), key.GetID())
+				w.handler.OnMessageDeleted(w.accountID, w.canonicalRemoteID(evt.Info.Chat.String()), key.GetID())
 			}
 			return
 		}
@@ -845,7 +863,7 @@ func (w *WhatsMeowClient) processIncomingMessage(evt *events.Message) {
 	if rawUnwrapped := unwrapMessage(evt.RawMessage); rawUnwrapped != nil && rawUnwrapped != msg {
 		if protoMsg := rawUnwrapped.GetProtocolMessage(); protoMsg != nil && protoMsg.GetType() == waE2E.ProtocolMessage_REVOKE {
 			if key := protoMsg.GetKey(); key != nil && key.GetID() != "" {
-				w.handler.OnMessageDeleted(w.accountID, evt.Info.Chat.String(), key.GetID())
+				w.handler.OnMessageDeleted(w.accountID, w.canonicalRemoteID(evt.Info.Chat.String()), key.GetID())
 			}
 			return
 		}
@@ -1562,7 +1580,7 @@ func (w *WhatsMeowClient) handlePresenceEvent(evt *events.Presence) {
 	w.presenceMu.Unlock()
 
 	if changed {
-		w.handler.OnPresence(w.accountID, key, presence)
+		w.handler.OnPresence(w.accountID, w.canonicalRemoteID(key), presence)
 	}
 }
 
@@ -1598,14 +1616,24 @@ func (w *WhatsMeowClient) presenceTickerLoop() {
 			}
 			w.presenceMu.Unlock()
 			for _, ch := range changes {
-				w.handler.OnPresence(w.accountID, ch.remoteID, ch.presence)
+				w.handler.OnPresence(w.accountID, w.canonicalRemoteID(ch.remoteID), ch.presence)
 			}
 		}
 	}
 }
 
 func (w *WhatsMeowClient) emitConversation(conv conversationDTO) {
-	if conv.AvatarURL == "" {
+	original := conv.RemoteID
+	conv.RemoteID = w.canonicalRemoteID(original)
+	if jid, err := types.ParseJID(conv.RemoteID); err == nil && jid.Server == types.DefaultUserServer {
+		if lid := w.pairedLID(jid); !lid.IsEmpty() {
+			conv.AliasRemoteIDs = []string{lid.String()}
+		}
+		if original != conv.RemoteID {
+			conv.Title = w.resolveChatTitle(jid, "", conv.Title)
+		}
+	}
+	if !conv.IdentityOnly && conv.AvatarURL == "" {
 		if path := w.avatarCachePath(conv.RemoteID); path != "" {
 			if st, err := os.Stat(path); err == nil && st.Size() > 0 {
 				conv.AvatarURL = path
@@ -1625,6 +1653,9 @@ func (w *WhatsMeowClient) emitMessages(msgs []messageDTO) {
 	if len(msgs) == 0 {
 		return
 	}
+	for i := range msgs {
+		msgs[i].ConversationRemoteID = w.canonicalRemoteID(msgs[i].ConversationRemoteID)
+	}
 	raw, err := json.Marshal(msgs)
 	if err != nil {
 		return
@@ -1633,6 +1664,7 @@ func (w *WhatsMeowClient) emitMessages(msgs []messageDTO) {
 }
 
 func (w *WhatsMeowClient) emitReaction(reaction reactionDTO) {
+	reaction.ConversationRemoteID = w.canonicalRemoteID(reaction.ConversationRemoteID)
 	raw, err := json.Marshal(reaction)
 	if err != nil {
 		return

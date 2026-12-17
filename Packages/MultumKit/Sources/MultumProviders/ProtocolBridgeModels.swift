@@ -18,6 +18,8 @@ public struct NativeConversationUpdate: Sendable {
     public let parentRemoteID: String?
     public let hasSubchats: Bool
     public let presence: UserPresence
+    public var aliasRemoteIDs: [String] = []
+    public var identityOnly: Bool = false
 }
 
 public struct NativeMessageAttachmentPayload: Decodable, Sendable {
@@ -147,6 +149,8 @@ struct NativeConversationPayload: Decodable {
     let parentRemoteID: String?
     let hasSubchats: Bool?
     let presence: String?
+    let aliasRemoteIDs: [String]?
+    let identityOnly: Bool?
 }
 
 public enum NativeProtocolMapper {
@@ -187,7 +191,9 @@ enum NativePayloadDecoder {
                 avatarURL: (dto.avatarURL?.isEmpty == false) ? dto.avatarURL : nil,
                 parentRemoteID: (dto.parentRemoteID?.isEmpty == false) ? dto.parentRemoteID : nil,
                 hasSubchats: dto.hasSubchats ?? false,
-                presence: dto.presence.flatMap { UserPresence(rawValue: $0) } ?? .unknown
+                presence: dto.presence.flatMap { UserPresence(rawValue: $0) } ?? .unknown,
+                aliasRemoteIDs: dto.aliasRemoteIDs ?? [],
+                identityOnly: dto.identityOnly ?? false
             )
         } catch {
             protocolBridgeLogger.error("Failed to decode native conversation JSON: \(error.localizedDescription, privacy: .public)")
