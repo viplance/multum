@@ -1129,14 +1129,19 @@ public final class AppState {
             }
         }
 
+        // Attachment drags still represent the source message's media and caption.
+        // Include the caption once when several attachments from that message are selected.
+        var captionedMessageIDs = selectedMessageIDSet
         for ref in standaloneRefs {
             guard let parentMsg = messageByID[ref.messageID],
                   let att = parentMsg.attachments.first(where: { $0.id == ref.attachmentID }),
                   let fileURL = await resolveLocalFileURL(for: att, in: parentMsg) else {
                 continue
             }
+            let caption = captionedMessageIDs.insert(parentMsg.id).inserted
+                ? Self.forwardableBodyText(for: parentMsg) : ""
             for recipient in recipients {
-                await sendAttachment(fileURL: fileURL, caption: "", targetConversation: recipient)
+                await sendAttachment(fileURL: fileURL, caption: caption, targetConversation: recipient)
                 sentSomething = true
             }
         }
@@ -1187,6 +1192,7 @@ public final class AppState {
             }
         }
 
+        var captionedMessageIDs = selectedMessageIDSet
         for ref in standaloneRefs {
             guard let parentMsg = messageByID[ref.messageID],
                   let att = parentMsg.attachments.first(where: { $0.id == ref.attachmentID }),
@@ -1194,6 +1200,10 @@ public final class AppState {
                 continue
             }
             resolvedURLs.append(url)
+            if captionedMessageIDs.insert(parentMsg.id).inserted {
+                let caption = Self.forwardableBodyText(for: parentMsg)
+                if !caption.isEmpty { textParts.append(caption) }
+            }
         }
 
         let combinedText = textParts.joined(separator: "\n\n")
