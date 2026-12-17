@@ -34,6 +34,7 @@ struct ChatDetailView: View {
     @State private var selectedMessageIDs: Set<UUID> = []
     @State private var selectedAttachments: Set<ForwardAttachmentRef> = []
     @State private var pendingForwardPayload: ForwardDragPayload?
+    @State private var chatAreaWidth: CGFloat = 680
     @FocusState private var isComposerFocused: Bool
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
@@ -474,7 +475,14 @@ struct ChatDetailView: View {
                             topHistoryLoader
                         }
                         let quoteMap = messagesByRemoteID
-                        ForEach(appState.messages) { msg in
+                        let displayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
+                        ForEach(displayGroups) { group in
+                            let msg = group.primaryMessage
+                            let attachmentSourceByID = Dictionary(
+                                group.galleryItems.map { ($0.attachment.id, $0.message) },
+                                uniquingKeysWith: { first, _ in first }
+                            )
+                            let groupMessageIDs = Set(group.messages.map(\.id))
                             MessageBubbleView(
                                 message: msg,
                                 brandHex: descriptor?.brandColorHex ?? "#3B82F6",
@@ -482,6 +490,8 @@ struct ChatDetailView: View {
                                 quotedMessage: msg.replyToMessageID.flatMap { quoteMap[$0] },
                                 downloadingAttachmentIDs: appState.downloadingAttachmentIDs,
                                 attachmentErrors: appState.attachmentErrorByID,
+                                galleryItems: group.isGallery ? group.galleryItems : nil,
+                                chatAreaWidth: chatAreaWidth,
                                 onReply: {
                                     appState.editingTarget = nil
                                     appState.replyTarget = msg
@@ -490,20 +500,29 @@ struct ChatDetailView: View {
                                     Task { await appState.toggleReaction(emoji: emoji, on: msg) }
                                 } : nil,
                                 onDelete: {
-                                    Task { await appState.deleteMessage(msg) }
+                                    Task {
+                                        for m in group.messages {
+                                            await appState.deleteMessage(m)
+                                        }
+                                    }
                                 },
-                                onEdit: {
+                                onEdit: group.messages.count == 1 ? {
                                     appState.replyTarget = nil
                                     appState.editingTarget = msg
                                     draftText = msg.body
                                     focusComposer()
-                                },
+                                } : nil,
                                 onRetry: {
-                                    Task { await appState.retryMessage(msg) }
+                                    Task {
+                                        for m in group.messages where m.deliveryStatus == .failed {
+                                            await appState.retryMessage(m)
+                                        }
+                                    }
                                 },
                                 onDownloadAttachment: { att in
+                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
                                     Task {
-                                        if let path = await appState.downloadAttachment(message: msg, attachment: att),
+                                        if let path = await appState.downloadAttachment(message: sourceMsg, attachment: att),
                                            !AttachmentBubbleCard.isAudioFile(att),
                                            !AttachmentBubbleCard.isVideoFile(att),
                                            !AttachmentBubbleCard.isAnimatedSticker(att)
@@ -512,17 +531,18 @@ struct ChatDetailView: View {
                                                 id: att.id,
                                                 attachment: att.updatingLocalPath(path),
                                                 fileURL: URL(fileURLWithPath: path),
-                                                timestamp: msg.timestamp
+                                                timestamp: sourceMsg.timestamp
                                             ))
                                         }
                                     }
                                 },
                                 onPreviewAttachment: { att, url in
+                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
                                     openAttachmentPreview(AttachmentPreviewItem(
                                         id: att.id,
                                         attachment: att,
                                         fileURL: url,
-                                        timestamp: msg.timestamp
+                                        timestamp: sourceMsg.timestamp
                                     ))
                                 },
                                 onSaveAttachment: { att, url in
@@ -531,31 +551,32 @@ struct ChatDetailView: View {
                                     #endif
                                 },
                                 isSelectionMode: isSelectionMode,
-                                isMessageSelected: selectedMessageIDs.contains(msg.id),
+                                isMessageSelected: !groupMessageIDs.isDisjoint(with: selectedMessageIDs),
                                 selectedAttachmentIDs: Set(
                                     selectedAttachments
-                                        .filter { $0.messageID == msg.id }
+                                        .filter { groupMessageIDs.contains($0.messageID) }
                                         .map(\.attachmentID)
                                 ),
                                 onToggleSelectMessage: {
-                                    if selectedMessageIDs.contains(msg.id) {
-                                        selectedMessageIDs.remove(msg.id)
+                                    if !groupMessageIDs.isDisjoint(with: selectedMessageIDs) {
+                                        selectedMessageIDs.subtract(groupMessageIDs)
                                     } else {
-                                        selectedMessageIDs.insert(msg.id)
+                                        selectedMessageIDs.formUnion(groupMessageIDs)
                                     }
                                 },
                                 onForwardMessage: {
-                                    if isSelectionMode && selectedMessageIDs.contains(msg.id) {
+                                    if isSelectionMode && !groupMessageIDs.isDisjoint(with: selectedMessageIDs) {
                                         pendingForwardPayload = currentSelectionPayload()
                                     } else {
-                                        pendingForwardPayload = ForwardDragPayload(messageIDs: [msg.id], attachments: [])
+                                        pendingForwardPayload = ForwardDragPayload(messageIDs: group.messages.map(\.id), attachments: [])
                                     }
                                 },
                                 onTogglePin: {
                                     Task { await appState.togglePinMessage(msg) }
                                 },
                                 onToggleSelectAttachment: { att in
-                                    let ref = ForwardAttachmentRef(messageID: msg.id, attachmentID: att.id)
+                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
+                                    let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
                                     if selectedAttachments.contains(ref) {
                                         selectedAttachments.remove(ref)
                                     } else {
@@ -563,7 +584,8 @@ struct ChatDetailView: View {
                                     }
                                 },
                                 onForwardAttachment: { att in
-                                    let ref = ForwardAttachmentRef(messageID: msg.id, attachmentID: att.id)
+                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
+                                    let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
                                     if isSelectionMode && selectedAttachments.contains(ref) {
                                         pendingForwardPayload = currentSelectionPayload()
                                     } else {
@@ -572,17 +594,21 @@ struct ChatDetailView: View {
                                 },
                                 dragPayload: {
                                     if isSelectionMode && (
-                                        selectedMessageIDs.contains(msg.id)
-                                        || msg.attachments.contains(where: { selectedAttachments.contains(ForwardAttachmentRef(messageID: msg.id, attachmentID: $0.id)) })
+                                        !groupMessageIDs.isDisjoint(with: selectedMessageIDs)
+                                        || msg.attachments.contains(where: { att in
+                                            let sourceMsg = attachmentSourceByID[att.id] ?? msg
+                                            return selectedAttachments.contains(ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id))
+                                        })
                                     ) {
                                         return currentSelectionPayload().encodedString()
                                     }
-                                    return ForwardDragPayload(messageIDs: [msg.id], attachments: []).encodedString()
+                                    return ForwardDragPayload(messageIDs: group.messages.map(\.id), attachments: []).encodedString()
                                 }(),
                                 attachmentDragPayloads: Dictionary(uniqueKeysWithValues: msg.attachments.map { att in
-                                    let ref = ForwardAttachmentRef(messageID: msg.id, attachmentID: att.id)
+                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
+                                    let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
                                     let payload: String
-                                    if isSelectionMode && (selectedAttachments.contains(ref) || selectedMessageIDs.contains(msg.id)) {
+                                    if isSelectionMode && (selectedAttachments.contains(ref) || selectedMessageIDs.contains(sourceMsg.id)) {
                                         payload = currentSelectionPayload().encodedString()
                                     } else {
                                         payload = ForwardDragPayload(messageIDs: [], attachments: [ref]).encodedString()
@@ -590,9 +616,11 @@ struct ChatDetailView: View {
                                     return (att.id, payload)
                                 })
                             )
-                            .id(msg.id)
-                            .task(id: msg.id) {
-                                await appState.prefetchVisibleMedia(in: msg)
+                            .id(group.id)
+                            .task(id: group.id) {
+                                for m in group.messages {
+                                    await appState.prefetchVisibleMedia(in: m)
+                                }
                             }
                         }
                         Color.clear
@@ -604,6 +632,13 @@ struct ChatDetailView: View {
             }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .onGeometryChange(for: CGFloat.self) { geo in
+                geo.size.width
+            } action: { _, newWidth in
+                if abs(chatAreaWidth - newWidth) > 2 {
+                    chatAreaWidth = newWidth
+                }
+            }
             .onScrollGeometryChange(for: ChatScrollMetrics.self) { geo in
                 let distance = geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height)
                 return ChatScrollMetrics(

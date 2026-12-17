@@ -17,6 +17,8 @@ struct MessageBubbleView: View {
     var quotedMessage: Message? = nil
     var downloadingAttachmentIDs: Set<UUID> = []
     var attachmentErrors: [UUID: String] = [:]
+    var galleryItems: [MediaGalleryItem]? = nil
+    var chatAreaWidth: CGFloat = 680
     let onReply: () -> Void
     var onReact: ((String) -> Void)? = nil
     var onDelete: (() -> Void)? = nil
@@ -268,6 +270,17 @@ struct MessageBubbleView: View {
             && message.replyToMessageID == nil
     }
 
+    private var resolvedGalleryItems: [MediaGalleryItem]? {
+        if let galleryItems, galleryItems.count >= 2 {
+            return galleryItems
+        }
+        if message.attachments.count >= 2,
+           message.attachments.allSatisfy({ MediaGalleryGrouper.isPhotoOrVideo($0) }) {
+            return message.attachments.map { MediaGalleryItem(message: message, attachment: $0) }
+        }
+        return nil
+    }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if message.isOutgoing {
@@ -310,7 +323,20 @@ struct MessageBubbleView: View {
                         )
                     }
 
-                    if !message.attachments.isEmpty {
+                    if let items = resolvedGalleryItems {
+                        MediaGalleryGridView(
+                            items: items,
+                            chatAreaWidth: chatAreaWidth,
+                            isOutgoing: message.isOutgoing,
+                            downloadingAttachmentIDs: downloadingAttachmentIDs,
+                            selectedAttachmentIDs: selectedAttachmentIDs,
+                            isSelectionMode: isSelectionMode,
+                            onDownload: { att in onDownloadAttachment?(att) },
+                            onPreview: { att, url in onPreviewAttachment?(att, url) },
+                            onToggleSelect: { att in onToggleSelectAttachment?(att) },
+                            attachmentDragPayloads: attachmentDragPayloads
+                        )
+                    } else if !message.attachments.isEmpty {
                         ForEach(message.attachments) { attachment in
                             AttachmentBubbleCard(
                                 attachment: attachment,
@@ -2150,5 +2176,195 @@ private struct TeamsCustomEmojiView: View {
         guard let ui = UIImage(contentsOfFile: path) else { return nil }
         return Image(uiImage: ui)
         #endif
+    }
+}
+
+private struct MediaGalleryGridView: View {
+    let items: [MediaGalleryItem]
+    let chatAreaWidth: CGFloat
+    let isOutgoing: Bool
+    let downloadingAttachmentIDs: Set<UUID>
+    let selectedAttachmentIDs: Set<UUID>
+    let isSelectionMode: Bool
+    let onDownload: (MessageAttachment) -> Void
+    let onPreview: (MessageAttachment, URL) -> Void
+    let onToggleSelect: (MessageAttachment) -> Void
+    let attachmentDragPayloads: [UUID: String]
+
+    @State private var isExpanded = false
+
+    var body: some View {
+        let layout = MediaGalleryLayout(
+            itemCount: items.count,
+            chatWidth: Double(chatAreaWidth),
+            isExpanded: isExpanded
+        )
+        let visibleCount = min(items.count, layout.maxVisibleCount)
+        let visibleItems = Array(items.prefix(visibleCount))
+        let hiddenCount = items.count - visibleCount
+        let gridColumns = Array(
+            repeating: GridItem(.fixed(layout.tileSize), spacing: layout.spacing),
+            count: layout.columns
+        )
+
+        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: layout.spacing) {
+            ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
+                let isOverflowTile = hiddenCount > 0 && index == visibleItems.count - 1
+                MediaGalleryTileView(
+                    attachment: item.attachment,
+                    tileSize: layout.tileSize,
+                    isDownloading: downloadingAttachmentIDs.contains(item.attachment.id),
+                    isSelected: selectedAttachmentIDs.contains(item.attachment.id),
+                    isSelectionMode: isSelectionMode,
+                    overflowCount: isOverflowTile ? (hiddenCount + 1) : 0,
+                    onTap: {
+                        if isOverflowTile {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isExpanded = true
+                            }
+                        } else if isSelectionMode {
+                            onToggleSelect(item.attachment)
+                        } else if let path = item.attachment.localPath,
+                                  FileManager.default.fileExists(atPath: path) {
+                            onPreview(item.attachment, URL(fileURLWithPath: path))
+                        } else {
+                            onDownload(item.attachment)
+                        }
+                    },
+                    dragPayload: attachmentDragPayloads[item.attachment.id]
+                )
+            }
+        }
+        .frame(width: layout.galleryWidth, alignment: .leading)
+    }
+}
+
+private struct MediaGalleryTileView: View {
+    let attachment: MessageAttachment
+    let tileSize: CGFloat
+    let isDownloading: Bool
+    let isSelected: Bool
+    let isSelectionMode: Bool
+    let overflowCount: Int
+    let onTap: () -> Void
+    let dragPayload: String?
+
+    @State private var videoThumbnail: Image?
+
+    private var localURL: URL? {
+        guard let path = attachment.localPath,
+              FileManager.default.fileExists(atPath: path) else {
+            return nil
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    private var isVideo: Bool {
+        MediaGalleryGrouper.isVideo(attachment)
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.black.opacity(0.18))
+
+                if let url = localURL {
+                    if isVideo {
+                        if let videoThumbnail {
+                            videoThumbnail
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Color.black.opacity(0.7)
+                        }
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: min(32, tileSize * 0.3)))
+                            .foregroundStyle(.white)
+                            .shadow(radius: 4)
+                    } else if let img = loadPlatformImage(url: url) {
+                        img
+                            .resizable()
+                            .scaledToFill()
+                    }
+                } else if isDownloading {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: isVideo ? "video.fill" : "photo")
+                            .font(.system(size: min(22, tileSize * 0.22)))
+                            .foregroundStyle(.white.opacity(0.85))
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+
+                if overflowCount > 0 {
+                    Rectangle()
+                        .fill(Color.black.opacity(0.55))
+                    Text("+\(overflowCount)")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                }
+
+                if isSelectionMode {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 18))
+                                .foregroundStyle(isSelected ? Color.accentColor : Color.white)
+                                .shadow(radius: 2)
+                                .padding(5)
+                        }
+                        Spacer()
+                    }
+                }
+            }
+            .frame(width: tileSize, height: tileSize)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onDrag {
+            if let dragPayload {
+                return NSItemProvider(object: dragPayload as NSString)
+            }
+            return NSItemProvider()
+        }
+        .task(id: localURL) {
+            guard isVideo, videoThumbnail == nil, let url = localURL else { return }
+            videoThumbnail = await generateVideoThumbnail(url: url)
+        }
+    }
+
+    private func loadPlatformImage(url: URL) -> Image? {
+        #if os(macOS)
+        guard let ns = NSImage(contentsOf: url) else { return nil }
+        return Image(nsImage: ns)
+        #else
+        guard let ui = UIImage(contentsOfFile: url.path) else { return nil }
+        return Image(uiImage: ui)
+        #endif
+    }
+
+    private func generateVideoThumbnail(url: URL) async -> Image? {
+        await Task.detached(priority: .utility) {
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 360, height: 360)
+            guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else {
+                return nil
+            }
+            #if os(macOS)
+            let ns = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            return Image(nsImage: ns)
+            #else
+            let ui = UIImage(cgImage: cgImage)
+            return Image(uiImage: ui)
+            #endif
+        }.value
     }
 }
