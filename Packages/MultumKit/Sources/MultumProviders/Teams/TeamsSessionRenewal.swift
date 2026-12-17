@@ -33,6 +33,34 @@ public final class TeamsSessionRenewal {
         return exp <= now.timeIntervalSince1970 + renewalWindow
     }
 
+    nonisolated public static func hasUsableSignInToken(_ token: String?, now: Date = Date()) -> Bool {
+        !needsRenewal(token, now: now, renewalWindow: 0)
+    }
+
+    /// Explicit reauthentication must not restore a stale Teams shell from IndexedDB/service workers.
+    public func prepareInteractiveSignIn(account: Account, keychain: KeychainStore) async {
+        await prepareInteractiveSignIn(account: account, keychain: keychain) { accountID in
+            let store = WKWebsiteDataStore(forIdentifier: accountID)
+            await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        }
+    }
+
+    func prepareInteractiveSignIn(
+        account: Account, keychain: KeychainStore,
+        resetWebsiteData: @MainActor (UUID) async -> Void
+    ) async {
+        // Stop the hidden web client before resetting its store; it must not repopulate stale state.
+        if let task = pending[account.id] {
+            task.cancel()
+            _ = await task.result
+        }
+        guard !Task.isCancelled else { return }
+        let token = TeamsChatServiceClient.skypeToken(from: keychain.load(for: account.id))
+        let failedCurrentSession = failures[account.id].map { $0.token == (token ?? "") } ?? false
+        guard !Self.hasUsableSignInToken(token) || failedCurrentSession else { return }
+        await resetWebsiteData(account.id)
+    }
+
     public func clearFailure(for accountID: UUID) {
         failures.removeValue(forKey: accountID)
     }
@@ -76,7 +104,7 @@ public final class TeamsSessionRenewal {
         return task
     }
 
-    private static func isTeamsHost(_ host: String?) -> Bool {
+    nonisolated public static func isTeamsHost(_ host: String?) -> Bool {
         guard let host = host?.lowercased(), !host.isEmpty else { return false }
         return host == "teams.cloud.microsoft"
             || host.hasSuffix(".teams.cloud.microsoft")

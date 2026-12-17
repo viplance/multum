@@ -16,6 +16,7 @@ private let desktopSafariUserAgent =
 /// (cookies, IndexedDB, and localStorage).
 struct WebAuthSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
     let account: Account
     let descriptor: ProviderDescriptor
     let loginURL: URL
@@ -31,6 +32,7 @@ struct WebAuthSheet: View {
     @State private var isValidatingSignIn = false
     @State private var signInError: String?
     @State private var didComplete = false
+    @State private var isPreparingWebSession: Bool
     @State private var recoverySession: (any WebAccountRecoverySession)?
 
     init(
@@ -43,6 +45,7 @@ struct WebAuthSheet: View {
         self.account = account
         self.descriptor = descriptor
         self.loginURL = loginURL
+        self._isPreparingWebSession = State(initialValue: descriptor.id == .teams && recoverySession == nil)
         self._recoverySession = State(initialValue: recoverySession)
         self.onCaptureSession = onCaptureSession
         self._dataStore = State(initialValue: WKWebsiteDataStore(forIdentifier: account.id))
@@ -77,7 +80,12 @@ struct WebAuthSheet: View {
                     .padding(12)
                     Divider()
                 }
-                IsolatedWebView(url: recoverySession?.url ?? loginURL, dataStore: dataStore, holder: webViewHolder, recoverySession: recoverySession)
+                if isPreparingWebSession {
+                    ProgressView("Preparing Microsoft sign-in…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    IsolatedWebView(url: recoverySession?.url ?? loginURL, dataStore: dataStore, holder: webViewHolder, recoverySession: recoverySession)
+                }
             }
                 .navigationTitle(sheetTitle)
                 .toolbar {
@@ -99,11 +107,17 @@ struct WebAuthSheet: View {
                         Button("Done") {
                             Task { await captureAndClose() }
                         }
-                        .disabled((recoverySession.map { !$0.isComplete || $0.isWorking } ?? false) || (descriptor.id == .linkedin && !canCompleteLinkedIn) || isValidatingSignIn)
+                        .disabled((recoverySession.map { !$0.isComplete || $0.isWorking } ?? false) || (descriptor.id == .linkedin && !canCompleteLinkedIn) || isValidatingSignIn || isPreparingWebSession)
                     }
                 }
         }
         .task {
+            if isPreparingWebSession {
+                statusText = "Preparing Microsoft sign-in…"
+                await TeamsSessionRenewal.shared.prepareInteractiveSignIn(account: account, keychain: appState.keychain)
+                guard !Task.isCancelled else { return }
+                isPreparingWebSession = false
+            }
             if recoverySession == nil { await monitorLoginCompletion() }
         }
         .onDisappear { recoverySession?.invalidate(); webViewHolder.uiDelegate.closePopups() }
@@ -262,34 +276,11 @@ struct WebAuthSheet: View {
             }
 
         case .teams:
-            guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
-            let js = """
-            (() => {
-                try {
-                    const host = (window.location.hostname || '').toLowerCase();
-                    const isTeamsHost = host === 'teams.cloud.microsoft'
-                        || host.endsWith('.teams.cloud.microsoft')
-                        || host === 'teams.live.com'
-                        || host.endsWith('.teams.live.com')
-                        || host === 'teams.microsoft.com'
-                        || host.endsWith('.teams.microsoft.com');
-                    if (!isTeamsHost) {
-                        return 'waiting';
-                    }
-                    if (document.querySelector('input[type="email"], input[type="password"], input[name="otc"], input[autocomplete="one-time-code"]')) {
-                        return 'waiting';
-                    }
-                    const rows = Array.from(document.querySelectorAll('[data-tid*="chat-list-item"], [role="treeitem"], [data-tid*="chat-list"] [role="listitem"]'));
-                    if (rows.some(r => (r.innerText || r.textContent || '').trim().length > 0)) {
-                        return 'ready';
-                    }
-                    return 'loading';
-                } catch (e) {
-                    return 'waiting';
-                }
-            })();
-            """
-            return await probeState(js: js, in: webView)
+            guard !webViewHolder.uiDelegate.hasOpenPopups,
+                  TeamsSessionRenewal.isTeamsHost(webView.url?.host) else { return .waiting }
+            // Cached chat rows are not proof of a working Microsoft session.
+            let tokens = await TeamsWebSessionTokens.extract(in: webView)
+            return TeamsSessionRenewal.hasUsableSignInToken(tokens.skypeToken) ? .authenticated : .loadingSession
 
         case .zoom:
             guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
@@ -430,7 +421,9 @@ struct WebAuthSheet: View {
         if descriptor.id == .teams, let webView = webViewHolder.webView {
             statusText = "Checking Microsoft Teams session…"
             let tokens = await TeamsWebSessionTokens.extract(in: webView)
-            guard let skype = tokens.skypeToken, !skype.isEmpty else {
+            guard TeamsSessionRenewal.isTeamsHost(webView.url?.host),
+                  let skype = tokens.skypeToken,
+                  TeamsSessionRenewal.hasUsableSignInToken(skype) else {
                 statusText = "Waiting for Microsoft Teams session token…"
                 return
             }

@@ -76,6 +76,111 @@ public actor SQLiteStore {
         }
     }
 
+    private final class PendingMessageMutation {
+        let operationID: UUID
+        let mutation: MessageMutation
+        let baseline: Message
+        var confirmed = false
+        var deadline = Date.distantFuture
+        var previous: PendingMessageMutation?
+
+        init(operationID: UUID, mutation: MessageMutation, baseline: Message, previous: PendingMessageMutation?) {
+            self.operationID = operationID
+            self.mutation = mutation
+            self.baseline = baseline
+            self.previous = previous
+        }
+    }
+    private var pendingMessageMutations: [String: [MessageMutation.Field: PendingMessageMutation]] = [:]
+
+    private func pruneConfirmedMessageMutations() {
+        let now = Date()
+        for (key, changes) in pendingMessageMutations {
+            for (field, change) in changes where change.confirmed && change.deadline < now {
+                pendingMessageMutations[key]?[field] = nil
+            }
+            if pendingMessageMutations[key]?.isEmpty == true { pendingMessageMutations[key] = nil }
+        }
+    }
+
+    private func messageForMutationSnapshot(_ incoming: Message) -> Message? {
+        let key = reactionKey(incoming.accountID, incoming.remoteID)
+        guard let pending = pendingMessageMutations[key] else { return incoming }
+        var result: Message? = incoming
+        for (field, change) in pending {
+            if change.confirmed && (change.deadline < Date() || change.mutation.matches(incoming)) {
+                pendingMessageMutations[key]?[field] = nil
+            } else {
+                result = result.flatMap { change.mutation.applying(to: $0) }
+            }
+        }
+        if pendingMessageMutations[key]?.isEmpty == true { pendingMessageMutations[key] = nil }
+        return result
+    }
+
+    /// Registers a sync guard and persists the optimistic change atomically on the store actor.
+    @discardableResult
+    public func beginMessageMutation(message: Message, mutation: MessageMutation, operationID: UUID) throws -> Message {
+        let stmt = try prepare("""
+            SELECT id, conversation_id, account_id, provider_id, remote_id,
+                   sender_id, sender_name, sender_address, body, subject,
+                   timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
+                   email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited
+            FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;
+            """)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, message.accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, message.remoteID, -1, SQLITE_TRANSIENT)
+        guard let baseline = decodeMessageRows(stmt).first else {
+            throw SQLiteStoreError.stepFailed("Message is no longer available")
+        }
+        pruneConfirmedMessageMutations()
+        try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            switch mutation {
+            case .body(let text): try updateMessageBody(accountID: baseline.accountID, remoteID: baseline.remoteID, body: text)
+            case .pinned(let pinned): try setMessagePinned(id: baseline.id, pinned: pinned)
+            case .delete: try deleteMessage(id: baseline.id)
+            }
+            try refreshConversationPreview(conversationID: baseline.conversationID)
+            try Self.executeRaw(db: db, sql: "COMMIT;")
+        } catch {
+            try? Self.executeRaw(db: db, sql: "ROLLBACK;")
+            throw error
+        }
+        pendingMessageMutations[reactionKey(message.accountID, message.remoteID), default: [:]][mutation.field] =
+            PendingMessageMutation(operationID: operationID, mutation: mutation, baseline: baseline,
+                                   previous: pendingMessageMutations[reactionKey(message.accountID, message.remoteID)]?[mutation.field])
+        return baseline
+    }
+
+    public func finishMessageMutation(message: Message, mutation: MessageMutation, operationID: UUID, rollback: Bool = false) throws {
+        let key = reactionKey(message.accountID, message.remoteID)
+        guard let pending = pendingMessageMutations[key]?[mutation.field], pending.operationID == operationID else { return }
+        if rollback {
+            pendingMessageMutations[key]?[mutation.field] = pending.previous
+            let baseline = pending.baseline
+            switch mutation {
+            case .body: try updateMessageBody(accountID: baseline.accountID, remoteID: baseline.remoteID, body: baseline.body, isEdited: baseline.isEdited)
+            case .pinned: try setMessagePinned(id: baseline.id, pinned: baseline.isPinned)
+            case .delete: try upsertMessages([baseline])
+            }
+        } else {
+            // Native push events can use targeted SQL setters instead of snapshot upserts.
+            switch mutation {
+            case .body(let text): try updateMessageBody(accountID: message.accountID, remoteID: message.remoteID, body: text)
+            case .pinned(let pinned): try setMessagePinned(id: message.id, pinned: pinned)
+            case .delete: try deleteMessage(id: message.id)
+            }
+            pending.confirmed = true
+            pending.previous = nil
+            pending.deadline = Date().addingTimeInterval(120)
+            pendingMessageMutations[key]?[mutation.field] = pending
+        }
+        if pendingMessageMutations[key]?.isEmpty == true { pendingMessageMutations[key] = nil }
+        try refreshConversationPreview(conversationID: message.conversationID)
+    }
+
     public init(path: String = ":memory:") throws {
         self.path = path
         if path != ":memory:" {
@@ -730,6 +835,7 @@ public actor SQLiteStore {
 
     private func upsertMessages(_ messages: [Message], manageTransaction: Bool) throws {
         guard !messages.isEmpty else { return }
+        pruneConfirmedMessageMutations()
         let msgSQL = """
         INSERT INTO messages (
             id, conversation_id, account_id, provider_id, remote_id,
@@ -771,7 +877,8 @@ public actor SQLiteStore {
             let existingAttachmentsStmt = try prepare("SELECT attachments_json FROM messages WHERE account_id = ? AND remote_id = ?;")
             defer { sqlite3_finalize(existingAttachmentsStmt) }
 
-            for m in messages {
+            for incoming in messages {
+                guard let m = messageForMutationSnapshot(incoming) else { continue }
                 sqlite3_reset(existingAttachmentsStmt)
                 sqlite3_clear_bindings(existingAttachmentsStmt)
                 sqlite3_bind_text(existingAttachmentsStmt, 1, m.accountID.uuidString, -1, SQLITE_TRANSIENT)
@@ -948,6 +1055,13 @@ public actor SQLiteStore {
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
         }
+        let fts = try prepare("UPDATE messages_fts SET body = ? WHERE message_id IN (SELECT id FROM messages WHERE account_id = ? AND remote_id = ?);")
+        defer { sqlite3_finalize(fts) }
+        sqlite3_bind_text(fts, 1, body, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(fts, 2, accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(fts, 3, remoteID, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(fts) != SQLITE_DONE { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+
     }
 
     /// Applies or removes a reaction on a persisted message and returns its conversationID if found.

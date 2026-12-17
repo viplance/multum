@@ -107,8 +107,26 @@ public struct SyncingAccountNotice: Identifiable, Equatable, Sendable {
 @Observable
 public final class AppState {
     public private(set) var accounts: [Account] = []
-    public private(set) var conversations: [Conversation] = [] {
-        didSet { rebuildSidebarConversations() }
+    private enum ConversationMutationField: Hashable { case archived, pinned }
+    private struct PendingUIConversationMutation {
+        let operationID: UUID
+        let value: Bool
+    }
+    private var storedConversations: [Conversation] = []
+    private var optimisticConversationMutations: [UUID: [ConversationMutationField: PendingUIConversationMutation]] = [:]
+    @ObservationIgnored private var conversationMutationTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var conversationMutationOperations: [UUID: UUID] = [:]
+    public private(set) var conversations: [Conversation] {
+        get {
+            guard !optimisticConversationMutations.isEmpty else { return storedConversations }
+            return storedConversations.map { original in
+                var conversation = original
+                if let value = optimisticConversationMutations[original.id]?[.archived]?.value { conversation.isArchived = value }
+                if let value = optimisticConversationMutations[original.id]?[.pinned]?.value { conversation.isPinned = value }
+                return conversation
+            }
+        }
+        set { storedConversations = newValue; rebuildSidebarConversations() }
     }
     private var conversationSelectionGeneration = UUID()
     public var selectedConversationID: UUID?
@@ -117,10 +135,22 @@ public final class AppState {
     @ObservationIgnored private var reactionTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var reactionOperations: [UUID: UUID] = [:]
     @ObservationIgnored private var confirmedOwnReactions: [UUID: MessageReaction] = [:]
+    private struct PendingUIMessageMutation {
+        let operationID: UUID
+        let mutation: MessageMutation
+    }
+    private var optimisticMessageMutations: [UUID: [MessageMutation.Field: PendingUIMessageMutation]] = [:]
+    @ObservationIgnored private var messageMutationTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var messageMutationOperations: [UUID: UUID] = [:]
     public private(set) var messages: [Message] {
         get {
-            guard !optimisticReactions.isEmpty else { return storedMessages }
-            return storedMessages.map { message in
+            guard !optimisticReactions.isEmpty || !optimisticMessageMutations.isEmpty else { return storedMessages }
+            return storedMessages.compactMap { stored in
+                var projected: Message? = stored
+                for pending in optimisticMessageMutations[stored.id]?.values ?? Dictionary<MessageMutation.Field, PendingUIMessageMutation>().values {
+                    projected = projected.flatMap { pending.mutation.applying(to: $0) }
+                }
+                guard let message = projected else { return nil }
                 guard let reaction = optimisticReactions[message.id] else { return message }
                 return message.updatingReactions(message.reactions.filter { !$0.isFromMe } + (reaction.emoji.isEmpty ? [] : [reaction]))
             }
@@ -2806,97 +2836,68 @@ public final class AppState {
     }
 
     public func setConversationArchived(_ conversation: Conversation, archived: Bool) async {
-        guard let store else { return }
-        if let idx = conversations.firstIndex(where: { $0.id == conversation.id }) {
-            conversations[idx].isArchived = archived
-        }
-        try? await store.setConversationArchived(conversationID: conversation.id, archived: archived)
-
-        if let acc = account(for: conversation.accountID),
-           !acc.isDemo,
-           let desc = registry.descriptor(for: acc.providerID),
-           desc.authStrategy == .qrOrPhone {
-            do {
-                try await nativeProtocols.setConversationArchived(
-                    account: acc,
-                    conversation: conversation,
-                    archived: archived
-                )
-            } catch {
-                lastSyncBanner = "\(providerDisplayName(for: conversation.providerID)): Archive sync failed: \(error.localizedDescription)"
-            }
-        }
+        await mutateConversation(conversation, field: .archived, value: archived)
     }
 
     public func setConversationPinned(_ conversation: Conversation, pinned: Bool) async {
-        guard let store else { return }
-        if let idx = conversations.firstIndex(where: { $0.id == conversation.id }) {
-            conversations[idx].isPinned = pinned
-        }
-        try? await store.setConversationPinned(conversationID: conversation.id, pinned: pinned)
-        await reloadAll()
+        await mutateConversation(conversation, field: .pinned, value: pinned)
+    }
 
-        if let acc = account(for: conversation.accountID),
-           !acc.isDemo,
-           let desc = registry.descriptor(for: acc.providerID),
-           desc.authStrategy == .qrOrPhone {
+    private func persistConversationMutation(_ conversation: Conversation, field: ConversationMutationField, value: Bool) async throws {
+        guard let store else { return }
+        switch field {
+        case .archived: try await store.setConversationArchived(conversationID: conversation.id, archived: value)
+        case .pinned: try await store.setConversationPinned(conversationID: conversation.id, pinned: value)
+        }
+    }
+
+    private func mutateConversation(_ conversation: Conversation, field: ConversationMutationField, value: Bool) async {
+        guard let store else { return }
+        let operationID = UUID()
+        let previous = conversationMutationTasks[conversation.id]
+        optimisticConversationMutations[conversation.id, default: [:]][field] = PendingUIConversationMutation(operationID: operationID, value: value)
+        rebuildSidebarConversations()
+        let task = Task { @MainActor in
+            await previous?.value
+            let baseline = (try? await store.fetchConversations(accountID: conversation.accountID))?.first(where: { $0.id == conversation.id }) ?? conversation
             do {
-                try await nativeProtocols.setConversationPinned(
-                    account: acc,
-                    conversation: conversation,
-                    pinned: pinned
-                )
+                try await persistConversationMutation(conversation, field: field, value: value)
+                if let acc = account(for: conversation.accountID), !acc.isDemo,
+                   registry.descriptor(for: acc.providerID)?.authStrategy == .qrOrPhone {
+                    switch field {
+                    case .archived: try await nativeProtocols.setConversationArchived(account: acc, conversation: baseline, archived: value)
+                    case .pinned: try await nativeProtocols.setConversationPinned(account: acc, conversation: baseline, pinned: value)
+                    }
+                }
+                try await persistConversationMutation(conversation, field: field, value: value)
             } catch {
-                lastSyncBanner = "\(providerDisplayName(for: conversation.providerID)): Pin sync failed: \(error.localizedDescription)"
+                let oldValue = field == .archived ? baseline.isArchived : baseline.isPinned
+                try? await persistConversationMutation(conversation, field: field, value: oldValue)
+                lastSyncBanner = "\(providerDisplayName(for: conversation.providerID)): Action failed: \(error.localizedDescription)"
+            }
+            if let loaded = try? await store.fetchConversations() { conversations = loaded }
+            if optimisticConversationMutations[conversation.id]?[field]?.operationID == operationID {
+                optimisticConversationMutations[conversation.id]?[field] = nil
+                if optimisticConversationMutations[conversation.id]?.isEmpty == true { optimisticConversationMutations[conversation.id] = nil }
+            }
+            rebuildSidebarConversations()
+            if conversationMutationOperations[conversation.id] == operationID {
+                conversationMutationTasks[conversation.id] = nil
+                conversationMutationOperations[conversation.id] = nil
             }
         }
+        conversationMutationTasks[conversation.id] = task
+        conversationMutationOperations[conversation.id] = operationID
+        await task.value
     }
 
     public func editMessage(_ message: Message, newBody: String) async {
         let trimmed = newBody.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard trimmed != message.body.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            if editingTarget?.id == message.id { editingTarget = nil }
-            return
-        }
-        guard let store else { return }
-        guard let conv = (selectedConversation?.id == message.conversationID ? selectedConversation : nil)
-            ?? conversations.first(where: { $0.id == message.conversationID }),
-              let acc = account(for: conv.accountID) else {
-            return
-        }
-
-        let originalIndex = messages.firstIndex(where: { $0.id == message.id })
-        if let originalIndex {
-            messages[originalIndex] = messages[originalIndex].updatingBody(trimmed, isEdited: true)
-        }
-        if editingTarget?.id == message.id {
-            editingTarget = nil
-        }
-
-        do {
-            if !acc.isDemo {
-                if acc.providerID == .whatsapp || acc.providerID == .telegram {
-                    try await nativeProtocols.editMessage(account: acc, conversation: conv, message: message, newBody: trimmed)
-                } else if let provider = registry.provider(for: acc.providerID) {
-                    let creds = keychain.load(for: acc.id)
-                    try await provider.editMessage(account: acc, conversation: conv, message: message, newBody: trimmed, credentials: creds)
-                }
-            }
-            try await store.updateMessageBody(
-                accountID: message.accountID,
-                remoteID: message.remoteID,
-                body: trimmed,
-                isEdited: true
-            )
-            try? await store.refreshConversationPreview(conversationID: conv.id)
-            await reloadAll()
-        } catch {
-            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
-                messages[idx] = message
-            }
-            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Edit failed: \(error.localizedDescription)"
-        }
+        let current = messages.first(where: { $0.id == message.id }) ?? message
+        if editingTarget?.id == message.id { editingTarget = nil }
+        guard trimmed != current.body else { return }
+        await mutateMessages([current], mutation: .body(trimmed))
     }
 
     public func deleteMessage(_ message: Message) async {
@@ -2904,86 +2905,114 @@ public final class AppState {
     }
 
     public func deleteMessages(_ messagesToDelete: [Message]) async {
-        guard !messagesToDelete.isEmpty, let store else { return }
-
-        let grouped = Dictionary(grouping: messagesToDelete, by: \.conversationID)
-        var anyFailed = false
-
-        for (convID, group) in grouped {
-            guard let conv = (selectedConversation?.id == convID ? selectedConversation : nil)
-                ?? conversations.first(where: { $0.id == convID }),
-                  let acc = account(for: conv.accountID) else {
-                continue
-            }
-
-            do {
-                if !acc.isDemo {
-                    if acc.providerID == .whatsapp || acc.providerID == .telegram {
-                        try await nativeProtocols.deleteMessages(account: acc, conversation: conv, messages: group)
-                    } else if let provider = registry.provider(for: acc.providerID) {
-                        let creds = keychain.load(for: acc.id)
-                        try await provider.deleteMessages(account: acc, conversation: conv, messages: group, credentials: creds)
-                    }
-                }
-
-                let deletedIDs = Set(group.map(\.id))
-                for msg in group {
-                    try await store.deleteMessage(id: msg.id)
-                }
-                messages.removeAll { deletedIDs.contains($0.id) }
-                if let replyID = replyTarget?.id, deletedIDs.contains(replyID) {
-                    replyTarget = nil
-                }
-                if let editID = editingTarget?.id, deletedIDs.contains(editID) {
-                    editingTarget = nil
-                }
-                try? await store.refreshConversationPreview(conversationID: conv.id)
-            } catch {
-                anyFailed = true
-                lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Delete failed: \(error.localizedDescription)"
-            }
-        }
-
-        await reloadAll()
-        if !anyFailed && messagesToDelete.count > 1 {
-            lastSyncBanner = "Deleted \(messagesToDelete.count) messages"
-        }
+        await mutateMessages(messagesToDelete, mutation: .delete)
     }
 
     public func togglePinMessage(_ message: Message) async {
-        guard let store,
-              let conv = (selectedConversation?.id == message.conversationID ? selectedConversation : nil)
-                ?? conversations.first(where: { $0.id == message.conversationID }),
-              let acc = account(for: conv.accountID) else { return }
+        let current = messages.first(where: { $0.id == message.id }) ?? message
+        await mutateMessages([current], mutation: .pinned(!current.isPinned))
+    }
 
-        let newPinned = !message.isPinned
-        do {
-            try await store.setMessagePinned(id: message.id, pinned: newPinned)
-            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
-                messages[idx] = messages[idx].updatingPinned(newPinned)
-            }
-            if !acc.isDemo {
-                if acc.providerID == .whatsapp || acc.providerID == .telegram {
-                    try await nativeProtocols.pinMessage(
-                        account: acc,
-                        conversation: conv,
-                        message: message,
-                        pinned: newPinned
-                    )
-                } else if let provider = registry.provider(for: acc.providerID) {
-                    let creds = keychain.load(for: acc.id)
-                    try await provider.pinMessage(
-                        account: acc,
-                        conversation: conv,
-                        message: message,
-                        pinned: newPinned,
-                        credentials: creds
-                    )
+    /// UI overlays precede every suspension. Per-message queues preserve the order of rapid actions.
+    private func mutateMessages(_ targets: [Message], mutation: MessageMutation) async {
+        guard !targets.isEmpty, let store else { return }
+        let grouped = Dictionary(grouping: targets, by: \.conversationID)
+        let contexts = grouped.compactMap { convID, group -> (Conversation, Account, [Message])? in
+            guard let conv = (selectedConversation?.id == convID ? selectedConversation : nil)
+                ?? conversations.first(where: { $0.id == convID }),
+                  let acc = account(for: conv.accountID) else { return nil }
+            return (conv, acc, Array(Dictionary(grouping: group, by: \.id).values.compactMap(\.first)))
+        }
+        let affected = contexts.flatMap { $0.2 }
+        guard !affected.isEmpty else { return }
+        let messageLoadLimit = max(storedMessages.count, initialMessagePageSize)
+        let operationID = UUID()
+        let previousTasks = affected.compactMap { messageMutationTasks[$0.id] }
+        for message in affected {
+            optimisticMessageMutations[message.id, default: [:]][mutation.field] =
+                PendingUIMessageMutation(operationID: operationID, mutation: mutation)
+        }
+        let oldReply = replyTarget
+        let oldEdit = editingTarget
+        if mutation == .delete {
+            let ids = Set(affected.map(\.id))
+            if let id = replyTarget?.id, ids.contains(id) { replyTarget = nil }
+            if let id = editingTarget?.id, ids.contains(id) { editingTarget = nil }
+        }
+        let task = Task { @MainActor in
+            for previous in previousTasks { await previous.value }
+            for (conv, acc, group) in contexts {
+                var begun: [Message] = []
+                var failed = false
+                do {
+                    for message in group {
+                        let baseline = try await store.beginMessageMutation(message: message, mutation: mutation, operationID: operationID)
+                        begun.append(baseline)
+                    }
+                    if !acc.isDemo {
+                        let native = acc.providerID == .whatsapp || acc.providerID == .telegram
+                        let provider = registry.provider(for: acc.providerID)
+                        if !native && provider == nil {
+                            throw ProviderError.unsupportedCapability("Actions are unavailable for this account.")
+                        }
+                        let credentials = keychain.load(for: acc.id)
+                        switch mutation {
+                        case .delete:
+                            if native { try await nativeProtocols.deleteMessages(account: acc, conversation: conv, messages: begun) }
+                            else { try await provider!.deleteMessages(account: acc, conversation: conv, messages: begun, credentials: credentials) }
+                        case .body(let text):
+                            for message in begun {
+                                if native { try await nativeProtocols.editMessage(account: acc, conversation: conv, message: message, newBody: text) }
+                                else { try await provider!.editMessage(account: acc, conversation: conv, message: message, newBody: text, credentials: credentials) }
+                            }
+                        case .pinned(let pinned):
+                            for message in begun {
+                                if native { try await nativeProtocols.pinMessage(account: acc, conversation: conv, message: message, pinned: pinned) }
+                                else { try await provider!.pinMessage(account: acc, conversation: conv, message: message, pinned: pinned, credentials: credentials) }
+                            }
+                        }
+                    }
+                    for message in begun {
+                        try await store.finishMessageMutation(message: message, mutation: mutation, operationID: operationID)
+                    }
+                } catch {
+                    failed = true
+                    for message in begun {
+                        try? await store.finishMessageMutation(message: message, mutation: mutation, operationID: operationID, rollback: true)
+                    }
+                    lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Action failed: \(error.localizedDescription)"
+                }
+                // Refresh only local data; overlays keep newer queued clicks visible throughout these reads.
+                if selectedConversationID == conv.id {
+                    let generation = conversationSelectionGeneration
+                    if let loaded = try? await store.fetchMessages(conversationID: conv.id, limit: max(storedMessages.count, messageLoadLimit)),
+                       selectedConversationID == conv.id, conversationSelectionGeneration == generation {
+                        storedMessages = loaded
+                        cacheMessages(loaded, for: conv.id)
+                    }
+                }
+                if selectedConversationID != conv.id { recentMessagesCache.removeValue(forKey: conv.id) }
+                for message in group where optimisticMessageMutations[message.id]?[mutation.field]?.operationID == operationID {
+                    optimisticMessageMutations[message.id]?[mutation.field] = nil
+                    if optimisticMessageMutations[message.id]?.isEmpty == true { optimisticMessageMutations[message.id] = nil }
+                }
+                if failed && mutation == .delete && selectedConversationID == conv.id {
+                    let restoredIDs = Set(begun.map(\.id))
+                    if replyTarget == nil, let oldReply, restoredIDs.contains(oldReply.id) { replyTarget = oldReply }
+                    if editingTarget == nil, let oldEdit, restoredIDs.contains(oldEdit.id) { editingTarget = oldEdit }
                 }
             }
-        } catch {
-            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Pin message failed: \(error.localizedDescription)"
+            if let loaded = try? await store.fetchConversations() { conversations = loaded }
+            for message in affected where messageMutationOperations[message.id] == operationID {
+                messageMutationTasks[message.id] = nil
+                messageMutationOperations[message.id] = nil
+            }
         }
+        for message in affected {
+            messageMutationTasks[message.id] = task
+            messageMutationOperations[message.id] = operationID
+        }
+        await task.value
     }
 
     /// Load media as rows appear, including older messages outside the recent prefetch window.

@@ -21,6 +21,53 @@ struct TeamsSessionRenewalTests {
         #expect(TeamsSessionRenewal.needsRenewal(nil, now: now))
     }
 
+    @Test("Interactive completion rejects expired, missing and malformed session tokens")
+    func interactiveTokenValidation() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(TeamsSessionRenewal.hasUsableSignInToken(jwt(expiry: 1_000_001), now: now))
+        #expect(!TeamsSessionRenewal.hasUsableSignInToken(jwt(expiry: 1_000_000), now: now))
+        #expect(!TeamsSessionRenewal.hasUsableSignInToken(jwt(expiry: 999_999), now: now))
+        #expect(!TeamsSessionRenewal.hasUsableSignInToken(nil, now: now))
+        #expect(!TeamsSessionRenewal.hasUsableSignInToken("stale-cache", now: now))
+        #expect(TeamsSessionRenewal.isTeamsHost("teams.cloud.microsoft"))
+        #expect(!TeamsSessionRenewal.isTeamsHost("login.microsoftonline.com"))
+        #expect(!TeamsSessionRenewal.isTeamsHost("teams.cloud.microsoft.example.org"))
+    }
+
+    @Test("Expired interactive sign-in resets only its browser store and preserves saved credentials")
+    @MainActor func expiredInteractiveSessionResetsAccountStore() async throws {
+        let keychain = KeychainStore(inMemoryOnly: true)
+        let other = UUID()
+        let expired = AccountCredentials(cookies: ["_teams_skypetoken": jwt(expiry: Date().timeIntervalSince1970 - 1)])
+        let otherCredentials = AccountCredentials(cookies: ["keep": "other-account"])
+        try keychain.save(expired, for: account.id)
+        try keychain.save(otherCredentials, for: other)
+        var resetIDs: [UUID] = []
+        await TeamsSessionRenewal().prepareInteractiveSignIn(account: account, keychain: keychain) { resetIDs.append($0) }
+        #expect(resetIDs == [account.id])
+        #expect(keychain.load(for: account.id) == expired)
+        #expect(keychain.load(for: other) == otherCredentials)
+    }
+
+    @Test("Healthy sessions keep their browser state while failed renewal requires fresh sign-in")
+    @MainActor func interactiveResetFollowsSessionHealth() async throws {
+        let keychain = KeychainStore(inMemoryOnly: true)
+        let current = AccountCredentials(cookies: ["_teams_skypetoken": jwt(expiry: Date().timeIntervalSince1970 + 120)])
+        try keychain.save(current, for: account.id)
+        let renewal = TeamsSessionRenewal { _, _, _ in
+            throw ProviderError.authenticationFailed("Simulated rejected session")
+        }
+        var resets = 0
+        await renewal.prepareInteractiveSignIn(account: account, keychain: keychain) { _ in resets += 1 }
+        #expect(resets == 0)
+        do {
+            _ = try await renewal.credentials(account: account, supplied: current, force: true, keychain: keychain)
+            Issue.record("Rejected session must fail renewal")
+        } catch {}
+        await renewal.prepareInteractiveSignIn(account: account, keychain: keychain) { _ in resets += 1 }
+        #expect(resets == 1)
+    }
+
     private let account = Account(providerID: .teams, displayName: "Test", accountIdentifier: "test")
 
     @Test("Pre-expiry refresh failures do not interrupt a still-valid Teams session")
