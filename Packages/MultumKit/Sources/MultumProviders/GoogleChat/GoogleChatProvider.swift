@@ -127,7 +127,8 @@ public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing,
                 subtitle: "Google Chat (API)",
                 isGroup: spaceType != "DIRECT_MESSAGE",
                 lastMessageAt: latestAt,
-                lastMessagePreview: preview
+                lastMessagePreview: preview,
+                participantCount: (sp["membershipCount"] as? [String: Any])?["joinedDirectHumanUserCount"] as? Int
             ))
         }
 

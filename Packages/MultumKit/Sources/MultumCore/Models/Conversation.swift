@@ -27,6 +27,7 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
     public var parentRemoteID: String?
     public var hasSubchats: Bool
     public var presence: UserPresence
+    public var participantCount: Int?
 
     public init(
         id: UUID = UUID(),
@@ -46,7 +47,8 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         avatarURL: String? = nil,
         parentRemoteID: String? = nil,
         hasSubchats: Bool = false,
-        presence: UserPresence = .unknown
+        presence: UserPresence = .unknown,
+        participantCount: Int? = nil
     ) {
         self.id = id
         self.accountID = accountID
@@ -66,7 +68,19 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         self.parentRemoteID = parentRemoteID
         self.hasSubchats = hasSubchats
         self.presence = presence
+        self.participantCount = participantCount.flatMap { $0 > 0 ? $0 : nil }
     }
+
+    /// Group presentation is shared by every provider; partial name lists are not member counts.
+    public var displaySubtitle: String? {
+        guard isGroup else { return subtitle }
+        let group = participantCount.flatMap { $0 > 0 ? "Group (\($0))" : nil } ?? "Group"
+        var detail = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if detail == "Group" { detail = "" }
+        else if detail.hasPrefix("Group · ") { detail = String(detail.dropFirst("Group · ".count)) }
+        return detail.isEmpty ? group : "\(group) · \(detail)"
+    }
+
 }
 
 public enum ConversationDateFormatter {

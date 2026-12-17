@@ -6,7 +6,7 @@ import Testing
 private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
     final class State: @unchecked Sendable {
         let lock = NSLock()
-        var bootstrapCount = 0, historyCount = 0, writeCount = 0
+        var bootstrapCount = 0, historyCount = 0, writeCount = 0, rosterCount = 0
         var rejectHistoryOnce = false, historyEmpty = false, successfulSend = false
         func respond(_ request: URLRequest) -> (Int,Data) {
             lock.lock(); defer { lock.unlock() }
@@ -25,6 +25,20 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
                 let message = Self.message()
                 let item = GoogleChatWire.bytes(1,try! GoogleChatWire.group("gchat:dm/test-group")) + GoogleChatWire.number(3,2_000_000_000_000_000) + GoogleChatWire.string(5,"Contact") + GoogleChatWire.bytes(13,message)
                 data = GoogleChatWire.bytes(4,item)
+            } else if path.hasSuffix("list_members") {
+                rosterCount += 1
+                func membership(_ id: String, state: UInt64) -> Data {
+                    GoogleChatWire.bytes(1, GoogleChatWire.bytes(1, GoogleChatWire.bytes(1, GoogleChatWire.string(1, id))))
+                        + GoogleChatWire.number(3, state)
+                }
+                if rosterCount == 1 {
+                    data = GoogleChatWire.bytes(1, membership("self", state: 2))
+                        + GoogleChatWire.bytes(1, membership("peer1", state: 2)) + GoogleChatWire.string(3, "page2")
+                } else {
+                    data = GoogleChatWire.bytes(1, membership("peer1", state: 2))
+                        + GoogleChatWire.bytes(1, membership("peer2", state: 2))
+                        + GoogleChatWire.bytes(1, membership("invite", state: 1))
+                }
             } else if path.hasSuffix("list_topics") {
                 historyCount += 1
                 if rejectHistoryOnce && historyCount == 1 { return (401,Data()) }
@@ -65,6 +79,16 @@ struct GoogleChatNativeAPITests {
         configuration.protocolClasses = [GoogleAPIMock.self]
         let session = URLSession(configuration:configuration)
         return (GoogleChatNativeAPI(transport:session),session)
+    }
+
+    @Test("Group roster counts span all pages, exclude invites, and are cached")
+    func paginatedGroupRosterCount() async {
+        let (api, transport) = client(); defer { transport.invalidateAndCancel() }
+        let count = await api.groupParticipantCount(remoteID: "gchat:space/team", account: account, cookies: cookies)
+        #expect(count == 3)
+        #expect(GoogleAPIMock.state.rosterCount == 2)
+        #expect(await api.groupParticipantCount(remoteID: "gchat:space/team", account: account, cookies: cookies) == 3)
+        #expect(GoogleAPIMock.state.rosterCount == 2)
     }
 
     @Test("Connection is validated using identity, conversation list and actual history")

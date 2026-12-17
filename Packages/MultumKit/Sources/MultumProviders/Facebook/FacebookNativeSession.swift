@@ -282,6 +282,7 @@ public enum FacebookNativeMapper {
         let remoteID: String
         let title: String
         let isGroup: Bool
+        let participantCount: Int?
         let unreadCount: Int
         let lastMessageTimestamp: Int64
         let lastMessagePreview: String
@@ -293,7 +294,7 @@ public enum FacebookNativeMapper {
             Conversation(accountID: accountID, providerID: .facebook, remoteID: item.remoteID, title: item.title,
                          subtitle: "Facebook Messenger", isGroup: item.isGroup, unreadCount: item.unreadCount,
                          lastMessageAt: Date(timeIntervalSince1970: TimeInterval(item.lastMessageTimestamp)),
-                         lastMessagePreview: item.lastMessagePreview, avatarURL: item.avatarURL.isEmpty ? nil : item.avatarURL)
+                         lastMessagePreview: item.lastMessagePreview, avatarURL: item.avatarURL.isEmpty ? nil : item.avatarURL, participantCount: item.participantCount)
         }
     }
 

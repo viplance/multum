@@ -107,7 +107,8 @@ public struct TeamsProvider: MessengerProvider {
                 subtitle: "Microsoft Teams",
                 isGroup: chatType != "oneOnOne",
                 lastMessageAt: Date(),
-                lastMessagePreview: ""
+                lastMessagePreview: "",
+                participantCount: (chat["members"] as? [[String: Any]]).flatMap { $0.isEmpty ? nil : $0.count }
             )
         }
     }

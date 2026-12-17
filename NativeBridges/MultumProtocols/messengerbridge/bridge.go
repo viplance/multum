@@ -62,6 +62,7 @@ type savedState struct {
 }
 
 type conversationDTO struct {
+	ParticipantCount     *int64 `json:"participantCount,omitempty"`
 	RemoteID             string `json:"remoteID"`
 	Title                string `json:"title"`
 	IsGroup              bool   `json:"isGroup"`
@@ -277,8 +278,17 @@ func (s *Session) ingest(tbl *table.LSTable) {
 		s.threads[t.ThreadKey] = t
 	}
 	for _, t := range tbl.LSUpdateOrInsertThread {
+		var count int64
+		if old := s.threads[t.ThreadKey]; old != nil {
+			count = old.MemberCount
+		}
 		s.diagnostic("chat_metadata_updated", t.ThreadKey, "", map[string]any{"encrypted": t.ThreadType.IsWhatsApp(), "unread": t.LastActivityTimestampMs > t.LastReadWatermarkTimestampMs})
-		s.threads[t.ThreadKey] = &table.LSDeleteThenInsertThread{ThreadKey: t.ThreadKey, ThreadName: t.ThreadName, ThreadType: t.ThreadType, ThreadPictureUrl: t.ThreadPictureUrl, Snippet: t.Snippet, LastActivityTimestampMs: t.LastActivityTimestampMs, LastReadWatermarkTimestampMs: t.LastReadWatermarkTimestampMs}
+		s.threads[t.ThreadKey] = &table.LSDeleteThenInsertThread{MemberCount: count, ThreadKey: t.ThreadKey, ThreadName: t.ThreadName, ThreadType: t.ThreadType, ThreadPictureUrl: t.ThreadPictureUrl, Snippet: t.Snippet, LastActivityTimestampMs: t.LastActivityTimestampMs, LastReadWatermarkTimestampMs: t.LastReadWatermarkTimestampMs}
+	}
+	for _, change := range tbl.LSAddToMemberCount {
+		if thread := s.threads[change.ThreadKey]; thread != nil && thread.MemberCount > 0 {
+			thread.MemberCount += change.IncrementCount
+		}
 	}
 	for _, t := range tbl.LSVerifyThreadExists {
 		if s.threads[t.ThreadKey] == nil {
@@ -358,7 +368,12 @@ func (s *Session) SyncConversationsJSON() (string, error) {
 		if t.LastActivityTimestampMs > t.LastReadWatermarkTimestampMs {
 			unread = 1
 		}
-		result = append(result, conversationDTO{RemoteID: threadID(t.ThreadKey), Title: title, IsGroup: !t.ThreadType.IsOneToOne(), UnreadCount: unread, LastMessageTimestamp: t.LastActivityTimestampMs / 1000, LastMessagePreview: t.Snippet, AvatarURL: t.ThreadPictureUrl})
+		var count *int64
+		if t.MemberCount > 0 {
+			value := t.MemberCount
+			count = &value
+		}
+		result = append(result, conversationDTO{ParticipantCount: count, RemoteID: threadID(t.ThreadKey), Title: title, IsGroup: !t.ThreadType.IsOneToOne(), UnreadCount: unread, LastMessageTimestamp: t.LastActivityTimestampMs / 1000, LastMessagePreview: t.Snippet, AvatarURL: t.ThreadPictureUrl})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].LastMessageTimestamp > result[j].LastMessageTimestamp })
 	data, err := json.Marshal(result)

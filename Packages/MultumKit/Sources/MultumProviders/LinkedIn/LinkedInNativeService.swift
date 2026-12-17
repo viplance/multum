@@ -233,6 +233,7 @@ public enum LinkedInNativeMapper {
         let remoteID: String
         let title: String
         let isGroup: Bool
+        let participantCount: Int?
         let unreadCount: Int
         let lastMessageTimestamp: Int64
         let lastMessagePreview: String
@@ -243,7 +244,7 @@ public enum LinkedInNativeMapper {
             Conversation(accountID: accountID, providerID: .linkedin, remoteID: $0.remoteID, title: $0.title,
                          subtitle: "LinkedIn", isGroup: $0.isGroup, unreadCount: $0.unreadCount,
                          lastMessageAt: Date(timeIntervalSince1970: TimeInterval($0.lastMessageTimestamp)),
-                         lastMessagePreview: $0.lastMessagePreview, avatarURL: $0.avatarURL.isEmpty ? nil : $0.avatarURL)
+                         lastMessagePreview: $0.lastMessagePreview, avatarURL: $0.avatarURL.isEmpty ? nil : $0.avatarURL, participantCount: $0.participantCount)
         }
     }
     public static func messages(json: String, account: Account, conversation: Conversation) throws -> [Message] {

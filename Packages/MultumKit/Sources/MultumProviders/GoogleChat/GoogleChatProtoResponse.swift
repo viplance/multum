@@ -13,8 +13,11 @@ enum GoogleChatProtoResponse {
         "section": [2:.repeated("item"),3:.integer,5:.integer,6:.text],
         "item": [1:.message("group"),3:.integer,4:.message("readState"),5:.text,6:.message("dmMembers"),13:.message("message"),16:.text,20:.message("nameUsers")],
         "group": [1:.message("spaceID"),3:.message("spaceID")], "spaceID": [1:.text],
-        "dmMembers": [1:.repeated("userID"),2:.repeated("membershipLite")], "membershipLite": [1:.message("userID")], "nameUsers": [1:.repeated("userID"),3:.text], "userID": [1:.text,2:.integer],
+        "dmMembers": [1:.repeated("userID"),2:.repeated("membershipLite"),3:.integer], "membershipLite": [1:.message("userID"),2:.integer], "nameUsers": [1:.repeated("userID"),3:.text], "userID": [1:.text,2:.integer],
         "readState": [2:.integer,4:.integer],
+        "roster": [1:.repeated("membership"),2:.repeated("member"),3:.text,5:.repeated("memberID")],
+        "membership": [1:.message("membershipID"),3:.integer],
+        "membershipID": [1:.message("memberID")], "memberID": [1:.message("userID")],
         "members": [1:.repeated("member")], "member": [1:.message("user")],
         "user": [1:.message("userID"),2:.text,3:.text,4:.text],
         "topics": [1:.repeated("topic"),6:.message("receiptSet")],
@@ -38,6 +41,7 @@ enum GoogleChatProtoResponse {
         case "dfe.ust.gsus": schema = "self"
         case "dfe.w.pw": schema = "world"
         case "dfe.m.gm": schema = "members"
+        case "dfe.m.lm": schema = "roster"
         case "dfe.t.lt": schema = "topics"
         case "dfe.t.ct": schema = "createdTopic"
         case "dfe.m.cm": schema = "createdMessage"

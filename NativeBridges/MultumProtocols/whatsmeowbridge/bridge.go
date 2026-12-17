@@ -69,6 +69,7 @@ type reactionDTO struct {
 }
 
 type conversationDTO struct {
+	ParticipantCount     *int     `json:"participantCount,omitempty"`
 	AliasRemoteIDs       []string `json:"aliasRemoteIDs,omitempty"`
 	IdentityOnly         bool     `json:"identityOnly,omitempty"`
 	RemoteID             string   `json:"remoteID"`
@@ -117,11 +118,13 @@ type messageDTO struct {
 
 // WhatsMeowClient wraps a single isolated WhatsApp Multi-Device account session.
 type WhatsMeowClient struct {
-	accountID string
-	mediaDir  string
-	handler   EventHandler
-	container *sqlstore.Container
-	client    *whatsmeow.Client
+	groupMetadataMu   sync.RWMutex
+	groupMemberCounts map[string]int
+	accountID         string
+	mediaDir          string
+	handler           EventHandler
+	container         *sqlstore.Container
+	client            *whatsmeow.Client
 
 	mu                 sync.Mutex
 	started            bool
@@ -701,6 +704,7 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 		w.handler.OnConnected(w.accountID, w.OwnPhone(), w.client.Store.PushName)
 		go w.presenceTickerLoop()
 		go w.emitContactIdentities()
+		go w.refreshJoinedGroupMetadata()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
@@ -721,6 +725,11 @@ func (w *WhatsMeowClient) handleEvent(rawEvt any) {
 			w.ensurePresenceSubscribed(evt.Info.Chat)
 		}
 		w.processIncomingMessage(evt)
+
+	case *events.GroupInfo:
+		if evt != nil {
+			go w.refreshGroupMetadata(evt.JID)
+		}
 
 	case *events.Presence:
 		w.handlePresenceEvent(evt)
@@ -1623,6 +1632,14 @@ func (w *WhatsMeowClient) presenceTickerLoop() {
 }
 
 func (w *WhatsMeowClient) emitConversation(conv conversationDTO) {
+	if conv.IsGroup && conv.ParticipantCount == nil {
+		w.groupMetadataMu.RLock()
+		count := w.groupMemberCounts[conv.RemoteID]
+		w.groupMetadataMu.RUnlock()
+		if count > 0 {
+			conv.ParticipantCount = &count
+		}
+	}
 	original := conv.RemoteID
 	conv.RemoteID = w.canonicalRemoteID(original)
 	if jid, err := types.ParseJID(conv.RemoteID); err == nil && jid.Server == types.DefaultUserServer {

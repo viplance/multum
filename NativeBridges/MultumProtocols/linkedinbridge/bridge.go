@@ -51,6 +51,7 @@ type message struct {
 	Reactions            []reaction   `json:"reactions"`
 }
 type conversation struct {
+	ParticipantCount     *int   `json:"participantCount,omitempty"`
 	RemoteID             string `json:"remoteID"`
 	Title                string `json:"title"`
 	IsGroup              bool   `json:"isGroup"`
@@ -377,7 +378,12 @@ func (s *Session) SyncConversationsJSON() (string, error) {
 			if !c.Read {
 				unread = 1
 			}
-			result = append(result, conversation{id, title, c.GroupChat, unread, c.LastActivityAt.Unix(), preview, photo})
+			var count *int
+			if c.GroupChat && len(c.ConversationParticipants) > 0 {
+				value := len(c.ConversationParticipants)
+				count = &value
+			}
+			result = append(result, conversation{ParticipantCount: count, RemoteID: id, Title: title, IsGroup: c.GroupChat, UnreadCount: unread, LastMessageTimestamp: c.LastActivityAt.Unix(), LastMessagePreview: preview, AvatarURL: photo})
 		}
 	}
 	sort.SliceStable(result, func(i, j int) bool { return result[i].LastMessageTimestamp > result[j].LastMessageTimestamp })

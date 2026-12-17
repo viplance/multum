@@ -47,6 +47,11 @@ public actor GoogleChatNativeAPI {
         let created: Date
         var selfID: String = ""
     }
+    private struct CachedMemberCount: Sendable {
+        let value: Int?
+        let checkedAt: Date
+    }
+    private var memberCountCache: [UUID: [String: CachedMemberCount]] = [:]
     private let transport: URLSession
     private var sessions: [UUID: Session] = [:]
     private var pendingBootstrap: [String: Task<Session, Error>] = [:]
@@ -175,8 +180,8 @@ public actor GoogleChatNativeAPI {
         var result: [Conversation] = []
         for item in items {
             guard let remote = Self.groupID(GoogleChatWire.array(item,1)) else { continue }
-            let isGroup = remote.contains(":space/")
             let ids = Self.memberIDs(item).filter { $0 != ownID }
+            let isGroup = remote.contains(":space/") || ids.count > 1
             var title = GoogleChatWire.string(item,5)
             if title.isEmpty { title = GoogleChatWire.string(GoogleChatWire.array(item,20),3) }
             if title.isEmpty, !ids.isEmpty { title = ids.compactMap { names[$0] }.joined(separator: ", ") }
@@ -187,9 +192,74 @@ public actor GoogleChatNativeAPI {
             let sort = GoogleChatWire.integer(item,3)
             let presence: UserPresence = (!isGroup ? ids.first.flatMap { presences[$0] } : nil) ?? .unknown
             result.append(Conversation(accountID: account.id, providerID: .googleChat, remoteID: remote, title: title, subtitle: "Google Chat", isGroup: isGroup,
-                unreadCount: Int(GoogleChatWire.integer(GoogleChatWire.array(item,4),4)), lastMessageAt: Date(timeIntervalSince1970: Double(timestamp > 0 ? timestamp : sort)/1_000_000), lastMessagePreview: preview, presence: presence))
+                unreadCount: Int(GoogleChatWire.integer(GoogleChatWire.array(item,4),4)), lastMessageAt: Date(timeIntervalSince1970: Double(timestamp > 0 ? timestamp : sort)/1_000_000), lastMessagePreview: preview, presence: presence, participantCount: Self.completeParticipantCount(item)))
+        }
+        let groups = result.indices.filter { result[$0].isGroup && result[$0].participantCount == nil }
+        // Limit simultaneous roster requests; cached counts avoid reloading them on every sync.
+        for start in stride(from: 0, to: groups.count, by: 4) {
+            await withTaskGroup(of: (Int, Int?).self) { tasks in
+                for index in groups[start..<min(start + 4, groups.count)] {
+                    let remoteID = result[index].remoteID
+                    tasks.addTask { (index, await self.groupParticipantCount(remoteID: remoteID, account: account, cookies: cookies)) }
+                }
+                for await (index, count) in tasks { result[index].participantCount = count }
+            }
         }
         return result.sorted { $0.lastMessageAt > $1.lastMessageAt }
+    }
+
+    // Wire layout: https://github.com/mautrix/googlechat/blob/master/maugclib/googlechat.proto
+    // Only a complete roster is a count; names in the world response may be a small preview.
+    static func completeParticipantCount(_ item: [Any]) -> Int? {
+        let roster = GoogleChatWire.array(item, 6)
+        guard GoogleChatWire.integer(roster, 3) == 1 else { return nil }
+        let direct = GoogleChatWire.array(roster, 1).compactMap { $0 as? [Any] }.map { GoogleChatWire.string($0, 1) }
+        let joined = GoogleChatWire.array(roster, 2).compactMap { $0 as? [Any] }
+            .filter { GoogleChatWire.integer($0, 2) == 2 }
+            .map { GoogleChatWire.string(GoogleChatWire.array($0, 1), 1) }
+        let count = Set((direct + joined).filter { !$0.isEmpty }).count
+        return count > 0 ? count : nil
+    }
+
+    static func joinedMemberIDs(_ root: [Any]) -> Set<String> {
+        let memberships = GoogleChatWire.array(root, 1).compactMap { $0 as? [Any] }
+        if !memberships.isEmpty {
+            return Set(memberships.filter { GoogleChatWire.integer($0, 3) == 2 }.map {
+                GoogleChatWire.string(GoogleChatWire.array(GoogleChatWire.array(GoogleChatWire.array($0, 1), 1), 1), 1)
+            }.filter { !$0.isEmpty })
+        }
+        let ids = GoogleChatWire.array(root, 5).compactMap { $0 as? [Any] }
+            .map { GoogleChatWire.string(GoogleChatWire.array($0, 1), 1) }
+        let members = GoogleChatWire.array(root, 2).compactMap { $0 as? [Any] }
+            .map { GoogleChatWire.string(GoogleChatWire.array(GoogleChatWire.array($0, 1), 1), 1) }
+        return Set((ids + members).filter { !$0.isEmpty })
+    }
+
+    func groupParticipantCount(remoteID: String, account: Account, cookies: [String: String]) async -> Int? {
+        let cached = memberCountCache[account.id]?[remoteID]
+        if let cached, Date().timeIntervalSince(cached.checkedAt) < 300 { return cached.value }
+        do {
+            var pageToken = ""
+            var seenTokens: Set<String> = []
+            var members: Set<String> = []
+            repeat {
+                var body = GoogleChatWire.bytes(100, GoogleChatWire.header)
+                    + GoogleChatWire.bytes(5, try GoogleChatWire.group(remoteID)) + GoogleChatWire.number(3, 500)
+                if !pageToken.isEmpty { body += GoogleChatWire.string(4, pageToken) }
+                let root = try await rpc("list_members", tag: "dfe.m.lm", body: body, account: account, cookies: cookies)
+                members.formUnion(Self.joinedMemberIDs(root))
+                pageToken = GoogleChatWire.string(root, 3)
+                if !pageToken.isEmpty && (!seenTokens.insert(pageToken).inserted || seenTokens.count > 100) {
+                    throw ProviderError.protocolError("Google Chat roster pagination did not complete.")
+                }
+            } while !pageToken.isEmpty
+            let value = members.isEmpty ? nil : members.count
+            memberCountCache[account.id, default: [:]][remoteID] = CachedMemberCount(value: value, checkedAt: Date())
+            return value
+        } catch {
+            memberCountCache[account.id, default: [:]][remoteID] = CachedMemberCount(value: cached?.value, checkedAt: Date())
+            return cached?.value
+        }
     }
 
     private func memberNames(_ ids: [String], account: Account, cookies: [String: String]) async throws -> [String: String] {

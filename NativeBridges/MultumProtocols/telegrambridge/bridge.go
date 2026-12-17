@@ -60,15 +60,15 @@ type callConnectionDTO struct {
 }
 
 type callReadyDTO struct {
-	CallID           string              `json:"callID"`
-	AuthKeyBase64    string              `json:"authKeyBase64"`
-	KeyFingerprint   int64               `json:"keyFingerprint"`
-	IsOutgoing       bool                `json:"isOutgoing"`
-	IsVideo          bool                `json:"isVideo"`
-	P2PAllowed       bool                `json:"p2pAllowed"`
-	MaxLayer         int                 `json:"maxLayer"`
-	LibraryVersions  []string            `json:"libraryVersions"`
-	Connections      []callConnectionDTO `json:"connections"`
+	CallID          string              `json:"callID"`
+	AuthKeyBase64   string              `json:"authKeyBase64"`
+	KeyFingerprint  int64               `json:"keyFingerprint"`
+	IsOutgoing      bool                `json:"isOutgoing"`
+	IsVideo         bool                `json:"isVideo"`
+	P2PAllowed      bool                `json:"p2pAllowed"`
+	MaxLayer        int                 `json:"maxLayer"`
+	LibraryVersions []string            `json:"libraryVersions"`
+	Connections     []callConnectionDTO `json:"connections"`
 }
 
 type activeCallState struct {
@@ -86,6 +86,7 @@ type activeCallState struct {
 }
 
 type conversationDTO struct {
+	ParticipantCount     *int   `json:"participantCount,omitempty"`
 	RemoteID             string `json:"remoteID"`
 	Title                string `json:"title"`
 	IsGroup              bool   `json:"isGroup"`
@@ -164,18 +165,18 @@ type TelegramClient struct {
 	dispatcher tg.UpdateDispatcher
 	passwordCh chan string
 
-	mu         sync.RWMutex
-	started    bool
-	connected  bool
-	selfID     int64
-	cancel     context.CancelFunc
-	runCtx     context.Context
-	peers           map[string]tg.InputPeerClass
-	chatTitles      map[string]string
-	userNames       map[int64]string
-	userStatuses    map[int64]tg.UserStatusClass
-	emittedPresence map[int64]string
-	readOutboxMaxID map[string]int
+	mu               sync.RWMutex
+	started          bool
+	connected        bool
+	selfID           int64
+	cancel           context.CancelFunc
+	runCtx           context.Context
+	peers            map[string]tg.InputPeerClass
+	chatTitles       map[string]string
+	userNames        map[int64]string
+	userStatuses     map[int64]tg.UserStatusClass
+	emittedPresence  map[int64]string
+	readOutboxMaxID  map[string]int
 	peerPhotoIDs     map[string]int64
 	activeCallHashes map[int64]int64
 	activeCalls      map[int64]*activeCallState
@@ -204,14 +205,14 @@ func NewClient(accountID string, apiID int, apiHash, sessionPath, mediaDir strin
 
 	dispatcher := tg.NewUpdateDispatcher()
 	t := &TelegramClient{
-		accountID:   accountID,
-		apiID:       apiID,
-		apiHash:     strings.TrimSpace(apiHash),
-		sessionPath: sessionPath,
-		mediaDir:    mediaDir,
-		handler:     handler,
-		dispatcher:  dispatcher,
-		passwordCh:  make(chan string, 1),
+		accountID:       accountID,
+		apiID:           apiID,
+		apiHash:         strings.TrimSpace(apiHash),
+		sessionPath:     sessionPath,
+		mediaDir:        mediaDir,
+		handler:         handler,
+		dispatcher:      dispatcher,
+		passwordCh:      make(chan string, 1),
 		peers:           make(map[string]tg.InputPeerClass),
 		chatTitles:      make(map[string]string),
 		userNames:       make(map[int64]string),
@@ -1746,6 +1747,7 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 			t.emitConversation(conversationDTO{
 				RemoteID:             remoteID,
 				Title:                title,
+				ParticipantCount:     peerParticipantCount(dlg.GetPeer(), entities),
 				IsGroup:              isGroup,
 				UnreadCount:          dlg.GetUnreadCount(),
 				LastMessageTimestamp: lastTS,
@@ -1802,6 +1804,7 @@ func (t *TelegramClient) handleLiveMessage(ctx context.Context, entities tg.Enti
 	t.emitConversation(conversationDTO{
 		RemoteID:             remoteID,
 		Title:                title,
+		ParticipantCount:     peerParticipantCount(peer, entities),
 		IsGroup:              isGroup,
 		UnreadCount:          unread,
 		LastMessageTimestamp: dto.Timestamp,
@@ -2455,6 +2458,24 @@ func peerRemoteID(peer tg.PeerClass) string {
 	default:
 		return ""
 	}
+}
+
+func peerParticipantCount(peer tg.PeerClass, entities tg.Entities) *int {
+	count := 0
+	switch p := peer.(type) {
+	case *tg.PeerChat:
+		if chat := entities.Chats[p.ChatID]; chat != nil {
+			count = chat.ParticipantsCount
+		}
+	case *tg.PeerChannel:
+		if channel := entities.Channels[p.ChannelID]; channel != nil {
+			count, _ = channel.GetParticipantsCount()
+		}
+	}
+	if count <= 0 {
+		return nil
+	}
+	return &count
 }
 
 func isGroupPeer(peer tg.PeerClass, entities tg.Entities) bool {

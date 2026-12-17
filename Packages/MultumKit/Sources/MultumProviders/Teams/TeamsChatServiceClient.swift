@@ -86,6 +86,45 @@ public enum TeamsChatServiceClient: Sendable {
         return nil
     }
 
+    private struct CachedGroupCount: Sendable { let count: Int?; let checkedAt: Date }
+    private actor GroupCountCache {
+        var entries: [String: CachedGroupCount] = [:]
+        func get(_ key: String) -> CachedGroupCount? { entries[key] }
+        func set(_ key: String, count: Int?) { entries[key] = CachedGroupCount(count: count, checkedAt: Date()) }
+    }
+    private static let groupCountCache = GroupCountCache()
+
+    static func participantCount(from item: [String: Any]) -> Int? {
+        let properties = item["threadProperties"] as? [String: Any]
+        for raw in [item["memberCount"], properties?["memberCount"]] {
+            let count = raw as? Int ?? Int(raw as? String ?? "")
+            if let count, count > 0 { return count }
+        }
+        guard item["members@odata.nextLink"] == nil, item["nextLink"] == nil,
+              let members = item["members"] as? [[String: Any]], !members.isEmpty else { return nil }
+        let ids = members.compactMap { ($0["mri"] ?? $0["id"] ?? $0["userId"]) as? String }.filter { !$0.isEmpty }
+        return ids.count == members.count ? Set(ids).count : nil
+    }
+
+    private static func fetchGroupParticipantCount(account: Account, remoteID: String, base: String, token: String) async -> Int? {
+        let key = account.id.uuidString + ":" + remoteID
+        let cached = await groupCountCache.get(key)
+        if let cached, Date().timeIntervalSince(cached.checkedAt) < 300 { return cached.count }
+        // The conversation list may omit members; the detail endpoint includes the roster.
+        guard let escaped = remoteID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(base)/users/ME/conversations/\(escaped)?view=msnp24Equivalent") else { return nil }
+        do {
+            let data = try await performRequest(url: url, method: "GET", token: token)
+            guard let item = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            let count = participantCount(from: item)
+            await groupCountCache.set(key, count: count)
+            return count
+        } catch {
+            await groupCountCache.set(key, count: cached?.count)
+            return cached?.count
+        }
+    }
+
     // MARK: - Network Operations
 
     public static func syncConversations(
@@ -108,6 +147,16 @@ public enum TeamsChatServiceClient: Sendable {
         let region = regionFromBaseURL(base)
         let cookies = cookieHeader(from: credentials)
         var loadedCount = 0
+        let groups = parsed.indices.filter { parsed[$0].conversation.isGroup && parsed[$0].conversation.participantCount == nil }
+        for start in stride(from: 0, to: groups.count, by: 4) {
+            await withTaskGroup(of: (Int, Int?).self) { tasks in
+                for index in groups[start..<min(start + 4, groups.count)] {
+                    let remoteID = parsed[index].conversation.remoteID
+                    tasks.addTask { (index, await fetchGroupParticipantCount(account: account, remoteID: remoteID, base: base, token: token)) }
+                }
+                for await (index, count) in tasks { parsed[index].conversation.participantCount = count }
+            }
+        }
 
         await withTaskGroup(of: (Int, String?).self) { group in
             for idx in parsed.indices {
@@ -573,14 +622,15 @@ public enum TeamsChatServiceClient: Sendable {
                 ?? Date(timeIntervalSince1970: 0)
             let lastAt = preview.isEmpty ? Date(timeIntervalSince1970: 0) : parsedLastAt
 
+            let members = (item["members"] as? [[String: Any]]) ?? []
             let threadType = (threadProps?["threadType"] as? String)?.lowercased() ?? ""
             let isGroup = rawID.contains("@thread.v2")
                 || rawID.contains("@thread.tacv2")
                 || threadType == "topic"
                 || threadType == "space"
                 || threadType == "meeting"
+                || members.count > 2
 
-            let members = (item["members"] as? [[String: Any]]) ?? []
             let title = conversationTitle(
                 topic: topic, remoteID: rawID, isGroup: isGroup,
                 members: members, selfMRI: selfMRI,
@@ -602,7 +652,8 @@ public enum TeamsChatServiceClient: Sendable {
                 isGroup: isGroup,
                 unreadCount: unreadCount,
                 lastMessageAt: lastAt,
-                lastMessagePreview: preview
+                lastMessagePreview: preview,
+                participantCount: participantCount(from: item)
             )
             results.append(ParsedConversationMeta(conversation: conv, pictureURL: pictureURL, peerMRI: peerMRI))
         }

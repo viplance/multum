@@ -261,7 +261,7 @@ struct ChatDetailView: View {
                     .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if let subtitle = conversation.subtitle {
+                if let subtitle = conversation.displaySubtitle {
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)

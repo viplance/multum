@@ -239,6 +239,9 @@ public actor SQLiteStore {
             if !convCols.contains("has_subchats") {
                 try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN has_subchats INTEGER NOT NULL DEFAULT 0;")
             }
+            if !convCols.contains("participant_count") {
+                try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN participant_count INTEGER;")
+            }
             if !convCols.contains("presence") {
                 try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN presence TEXT NOT NULL DEFAULT 'unknown';")
             }
@@ -416,8 +419,8 @@ public actor SQLiteStore {
 
     public func upsertConversation(_ conv: Conversation, authoritativePreview: Bool = false) throws {
         let sql = """
-        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence, participant_count)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             title = CASE
                 WHEN TRIM(excluded.title) = '' OR excluded.title = excluded.remote_id
@@ -432,6 +435,7 @@ public actor SQLiteStore {
             sender_address = COALESCE(excluded.sender_address, conversations.sender_address),
             is_group = excluded.is_group,
             participants_json = excluded.participants_json,
+            participant_count = COALESCE(excluded.participant_count, conversations.participant_count),
             unread_count = MAX(conversations.unread_count, excluded.unread_count),
             last_message_at = CASE
                 WHEN \(authoritativePreview ? 1 : 0) = 1 THEN excluded.last_message_at
@@ -481,6 +485,8 @@ public actor SQLiteStore {
         bindOptionalText(stmt, 16, conv.parentRemoteID)
         sqlite3_bind_int(stmt, 17, conv.hasSubchats ? 1 : 0)
         sqlite3_bind_text(stmt, 18, conv.presence.rawValue, -1, SQLITE_TRANSIENT)
+        if let count = conv.participantCount, count > 0 { sqlite3_bind_int64(stmt, 19, Int64(count)) }
+        else { sqlite3_bind_null(stmt, 19) }
 
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -552,7 +558,7 @@ public actor SQLiteStore {
         if remoteID != nil { clauses.append("remote_id = ?") }
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let sql = """
-        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence
+        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence, participant_count
         FROM conversations \(whereSQL)
         ORDER BY is_pinned DESC, last_message_at DESC;
         """
@@ -602,7 +608,8 @@ public actor SQLiteStore {
                 avatarURL: colText(stmt, 14),
                 parentRemoteID: colText(stmt, 15),
                 hasSubchats: sqlite3_column_int(stmt, 16) != 0,
-                presence: UserPresence(rawValue: colText(stmt, 17) ?? "") ?? .unknown
+                presence: UserPresence(rawValue: colText(stmt, 17) ?? "") ?? .unknown,
+                participantCount: sqlite3_column_type(stmt, 18) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(stmt, 18))
             ))
         }
         return results
