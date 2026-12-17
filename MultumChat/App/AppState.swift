@@ -389,15 +389,15 @@ public final class AppState {
     // Build once when the data or filters change, never for each List row update.
     private func rebuildSidebarConversations() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matcher = query.isEmpty ? nil : ChatSearchMatcher(query: query)
         var filtered: [Conversation] = []
         var active: [Conversation] = []
         var archived: [Conversation] = []
         for conversation in conversations {
             if let filter = selectedProviderFilter, conversation.providerID != filter { continue }
             if showOnlyUnread && conversation.unreadCount == 0 { continue }
-            if !query.isEmpty,
-               !conversation.title.localizedCaseInsensitiveContains(query),
-               !conversation.lastMessagePreview.localizedCaseInsensitiveContains(query),
+            if let matcher,
+               !matcher.matches(title: conversation.title, preview: conversation.lastMessagePreview),
                !(ftsMatchIDs?.contains(conversation.id) ?? false) { continue }
             filtered.append(conversation)
             if conversation.parentRemoteID == nil {
@@ -3021,7 +3021,8 @@ public final class AppState {
             ftsMatchIDs = nil
             return
         }
-        ftsMatchIDs = try? await store.searchConversationIDs(query: q)
+        let matcher = ChatSearchMatcher(query: q)
+        ftsMatchIDs = try? await store.searchConversationIDs(queries: matcher.expandedQueries)
     }
 
     private static func formatGroupPreview(

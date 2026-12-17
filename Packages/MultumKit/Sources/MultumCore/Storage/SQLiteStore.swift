@@ -1194,13 +1194,26 @@ public actor SQLiteStore {
 
     /// Full-text search across messages via FTS5, returning matching conversation IDs.
     public func searchConversationIDs(query: String) throws -> Set<UUID> {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let tokens = trimmed
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            .map { "\($0)*" }
-        guard !tokens.isEmpty else { return [] }
-        let ftsQuery = tokens.joined(separator: " ")
+        try searchConversationIDs(queries: [query])
+    }
+
+    public func searchConversationIDs(queries: [String]) throws -> Set<UUID> {
+        let clauses: [String] = queries.compactMap { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let tokens = trimmed
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                .map { "\($0)*" }
+            guard !tokens.isEmpty else { return nil }
+            return tokens.count == 1 ? tokens[0] : "(\(tokens.joined(separator: " ")))"
+        }
+        var uniqueClauses: [String] = []
+        var seen: Set<String> = []
+        for clause in clauses where seen.insert(clause).inserted {
+            uniqueClauses.append(clause)
+        }
+        guard !uniqueClauses.isEmpty else { return [] }
+        let ftsQuery = uniqueClauses.joined(separator: " OR ")
 
         let sql = "SELECT DISTINCT conversation_id FROM messages_fts WHERE messages_fts MATCH ?;"
         let stmt = try prepare(sql)

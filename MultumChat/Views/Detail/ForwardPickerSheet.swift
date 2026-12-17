@@ -19,15 +19,14 @@ struct ForwardPickerSheet: View {
 
     private var filteredConversations: [Conversation] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matcher = query.isEmpty ? nil : ChatSearchMatcher(query: query)
         return appState.conversations.filter { conv in
             if let selectedProvider, conv.providerID != selectedProvider {
                 return false
             }
-            if !query.isEmpty {
-                let matchesTitle = conv.title.localizedCaseInsensitiveContains(query)
-                let matchesPreview = conv.lastMessagePreview.localizedCaseInsensitiveContains(query)
-                let matchesSubtitle = (conv.subtitle ?? "").localizedCaseInsensitiveContains(query)
-                if !matchesTitle && !matchesPreview && !matchesSubtitle {
+            if let matcher {
+                if !matcher.matches(title: conv.title, preview: conv.lastMessagePreview) &&
+                   !matcher.matches(conv.subtitle ?? "") {
                     return false
                 }
             }
