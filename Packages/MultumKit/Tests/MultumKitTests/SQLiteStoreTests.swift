@@ -5,6 +5,28 @@ import Foundation
 @Suite("SQLiteStore Multi-Account & FTS5")
 struct SQLiteStoreTests {
 
+    @Test("Summary date-range query reads the whole period beyond the chat page limit")
+    func summaryDateRangeQuery() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let account = Account(providerID: .telegram, displayName: "TG", accountIdentifier: "test")
+        try await store.upsertAccount(account)
+        let chat = Conversation(accountID: account.id, providerID: .telegram, remoteID: "summary", title: "Summary")
+        try await store.upsertConversation(chat)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let messages = (-1...301).map { index in
+            Message(conversationID: chat.id, accountID: account.id, providerID: .telegram,
+                    remoteID: String(index), senderID: "peer", senderName: "Peer", body: "Message \(index)",
+                    timestamp: start.addingTimeInterval(Double(index)))
+        }
+        try await store.upsertMessages(messages)
+        let period = try await store.fetchMessages(conversationID: chat.id, limit: -1,
+                                                  beforeTimestamp: start.addingTimeInterval(300), sinceTimestamp: start)
+        #expect(period.count == 300)
+        #expect(period.first?.remoteID == "0")
+        #expect(period.last?.remoteID == "299")
+        #expect(try await store.fetchMessages(conversationID: chat.id).count == 250)
+    }
+
     @Test("Provider aliases merge messages and search into the saved contact within one account")
     func mergeContactAliases() async throws {
         let store = try SQLiteStore(path: ":memory:")

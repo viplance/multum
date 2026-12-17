@@ -329,8 +329,23 @@ struct ChatDetailView: View {
             .tint(.purple)
             .controlSize(.small)
             .fixedSize()
-            .accessibilityLabel(L("AI Summary"))
-            .hoverTooltip("Summarize conversation with Apple On-Device Intelligence")
+            .accessibilityLabel("Summary")
+            .hoverTooltip("Summary")
+            .disabled(appState.isSummarizing)
+
+            if !smartRepliesEnabled {
+                Button {
+                    smartRepliesEnabled = true
+                } label: {
+                    Image(systemName: "text.bubble")
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel(L("Show chat suggestions"))
+                .hoverTooltip(L("Show chat suggestions"))
+            }
         }
         .labelStyle(.iconOnly)
     }
@@ -431,7 +446,7 @@ struct ChatDetailView: View {
     private func aiSummaryBanner(_ summary: IntelligenceSummary) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Label(summary.engineLabel, systemImage: "apple.intelligence")
+                Label("Summary", systemImage: "apple.intelligence")
                     .font(.caption.bold())
                     .foregroundStyle(.purple)
                 Spacer()
@@ -781,6 +796,18 @@ struct ChatDetailView: View {
                     } else {
                         Spacer(minLength: 0)
                     }
+                    Button {
+                        smartRepliesEnabled = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("Hide chat suggestions"))
+                    .hoverTooltip(L("Hide chat suggestions"))
                 }
                 .frame(height: 28)
             }

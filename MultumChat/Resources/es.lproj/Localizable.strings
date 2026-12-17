@@ -112,3 +112,6 @@
 "Unlock messages" = "Desbloquear mensajes";
 "Open sidebar" = "Abrir barra lateral";
 "Close sidebar" = "Cerrar barra lateral";
+
+"Show chat suggestions" = "Mostrar sugerencias del chat";
+"Hide chat suggestions" = "Ocultar sugerencias del chat";

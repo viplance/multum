@@ -2525,12 +2525,26 @@ public final class AppState {
     }
 
     public func summarizeSelectedConversation() async {
-        guard let conv = selectedConversation else { return }
+        guard let conv = selectedConversation, let store, !isSummarizing else { return }
+        let generation = conversationSelectionGeneration
+        let now = Date()
+        let interval = ChatIntelligenceContext.summaryInterval(now: now)
         isSummarizing = true
         defer { isSummarizing = false }
-        let result = await intelligenceEngine.summarize(messages: messages, conversationTitle: conv.title)
-        activeSummary = result
-        smartReplies = result.suggestedReplies
+        do {
+            let periodMessages = try await store.fetchMessages(
+                conversationID: conv.id, limit: -1,
+                beforeTimestamp: now.addingTimeInterval(0.001), sinceTimestamp: interval.start
+            )
+            let result = await intelligenceEngine.summarize(
+                messages: periodMessages, conversationTitle: conv.title, now: now
+            )
+            guard selectedConversationID == conv.id, conversationSelectionGeneration == generation else { return }
+            activeSummary = result
+        } catch {
+            guard selectedConversationID == conv.id, conversationSelectionGeneration == generation else { return }
+            lastSyncBanner = error.localizedDescription
+        }
     }
 
     public func startCall(mediaKind: CallMediaKind) async {

@@ -16,5 +16,17 @@ struct ConversationReadPolicyTests {
         #expect(!ConversationReadPolicy.canMarkRead(conversation, messages: [message("", 2000)]))
         #expect(ConversationReadPolicy.canMarkRead(conversation, messages: [message("loaded", 2000)]))
         #expect(ConversationReadPolicy.canMarkRead(conversation, messages: [message("loaded", 1999.5)]))
+
+        let skewedConv = Conversation(
+            accountID: account,
+            providerID: .linkedin,
+            remoteID: "li:test",
+            title: "LinkedIn Member",
+            unreadCount: 1,
+            lastMessageAt: Date(timeIntervalSince1970: 1554902387),
+            lastMessagePreview: "Good morning, I am writing to You..."
+        )
+        let skewedMsg = message("Good morning, I am writing to You because I have an offer.", 1554902308)
+        #expect(ConversationReadPolicy.canMarkRead(skewedConv, messages: [skewedMsg]))
     }
 }

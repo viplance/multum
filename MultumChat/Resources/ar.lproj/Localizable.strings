@@ -112,3 +112,6 @@
 "Unlock messages" = "فتح قفل الرسائل";
 "Open sidebar" = "فتح الشريط الجانبي";
 "Close sidebar" = "إغلاق الشريط الجانبي";
+
+"Show chat suggestions" = "إظهار اقتراحات الدردشة";
+"Hide chat suggestions" = "إخفاء اقتراحات الدردشة";

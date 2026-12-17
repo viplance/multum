@@ -112,3 +112,6 @@
 "Unlock messages" = "解锁消息";
 "Open sidebar" = "打开侧边栏";
 "Close sidebar" = "关闭侧边栏";
+
+"Show chat suggestions" = "显示聊天建议";
+"Hide chat suggestions" = "隐藏聊天建议";

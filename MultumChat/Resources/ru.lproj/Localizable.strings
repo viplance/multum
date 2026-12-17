@@ -112,3 +112,6 @@
 "Unlock messages" = "Разблокировать сообщения";
 "Open sidebar" = "Открыть боковую панель";
 "Close sidebar" = "Скрыть боковую панель";
+
+"Show chat suggestions" = "Показать подсказки для чата";
+"Hide chat suggestions" = "Скрыть подсказки для чата";

@@ -1212,11 +1212,13 @@ public actor SQLiteStore {
     public func fetchMessages(
         conversationID: UUID,
         limit: Int = 250,
-        beforeTimestamp: Date? = nil
+        beforeTimestamp: Date? = nil,
+        sinceTimestamp: Date? = nil
     ) throws -> [Message] {
-        let whereClause = beforeTimestamp == nil
-            ? "WHERE conversation_id = ?"
-            : "WHERE conversation_id = ? AND timestamp < ?"
+        var conditions = ["conversation_id = ?"]
+        if beforeTimestamp != nil { conditions.append("timestamp < ?") }
+        if sinceTimestamp != nil { conditions.append("timestamp >= ?") }
+        let whereClause = "WHERE " + conditions.joined(separator: " AND ")
         let sql = """
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
@@ -1230,12 +1232,16 @@ public actor SQLiteStore {
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        var parameter: Int32 = 2
         if let beforeTimestamp {
-            sqlite3_bind_double(stmt, 2, beforeTimestamp.timeIntervalSince1970)
-            sqlite3_bind_int(stmt, 3, Int32(limit))
-        } else {
-            sqlite3_bind_int(stmt, 2, Int32(limit))
+            sqlite3_bind_double(stmt, parameter, beforeTimestamp.timeIntervalSince1970)
+            parameter += 1
         }
+        if let sinceTimestamp {
+            sqlite3_bind_double(stmt, parameter, sinceTimestamp.timeIntervalSince1970)
+            parameter += 1
+        }
+        sqlite3_bind_int(stmt, parameter, Int32(clamping: limit))
 
         return Array(decodeMessageRows(stmt).reversed())
     }
