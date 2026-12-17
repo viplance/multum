@@ -35,6 +35,7 @@ struct ChatDetailView: View {
     @State private var selectedAttachments: Set<ForwardAttachmentRef> = []
     @State private var pendingForwardPayload: ForwardDragPayload?
     @FocusState private var isComposerFocused: Bool
+    @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
     @State private var pasteKeyMonitor: Any?
     #endif
@@ -603,7 +604,7 @@ struct ChatDetailView: View {
             } action: { oldMetrics, newMetrics in
                 let contentGrew = newMetrics.contentHeight > oldMetrics.contentHeight + 1
                 if contentGrew && appState.isSelectedChatNearBottom && loadedStreamConversationID == conversation.id {
-                    scheduleStickyBottomScroll(proxy: proxy, animated: true)
+                    scrollToBottom(proxy: proxy, animated: false)
                 } else {
                     appState.setSelectedChatNearBottom(newMetrics.distanceFromBottom <= 140)
                 }
@@ -612,7 +613,7 @@ struct ChatDetailView: View {
             .onAppear {
                 if appState.messages.last?.id != nil {
                     loadedStreamConversationID = conversation.id
-                    scheduleInitialBottomScroll(proxy: proxy)
+                    appState.setSelectedChatNearBottom(true)
                 } else {
                     loadedStreamConversationID = nil
                 }
@@ -626,15 +627,16 @@ struct ChatDetailView: View {
                 loadedStreamConversationID = conversation.id
                 if isIncrementalUpdate {
                     if appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true {
-                        scheduleStickyBottomScroll(proxy: proxy, animated: true)
+                        scrollToBottom(proxy: proxy, animated: true)
                     }
                 } else {
-                    scheduleInitialBottomScroll(proxy: proxy)
+                    appState.setSelectedChatNearBottom(true)
+                    scrollToBottom(proxy: proxy, animated: false)
                 }
             }
             .onChange(of: tailReactionsSignature) { _, _ in
                 if loadedStreamConversationID == conversation.id && appState.isSelectedChatNearBottom {
-                    scheduleStickyBottomScroll(proxy: proxy, animated: true)
+                    scrollToBottom(proxy: proxy, animated: true)
                 }
             }
         }
@@ -692,9 +694,12 @@ struct ChatDetailView: View {
                 }
                 .padding(.bottom, 6)
                 .onAppear {
-                    if !appState.isLoadingMessages && !appState.isLoadingOlderMessages {
-                        appState.loadOlderMessagesForSelectedConversation()
+                    guard loadedStreamConversationID == conversation.id,
+                          !appState.isLoadingMessages,
+                          !appState.isLoadingOlderMessages else {
+                        return
                     }
+                    appState.loadOlderMessagesForSelectedConversation()
                 }
             }
         }
@@ -702,30 +707,38 @@ struct ChatDetailView: View {
 
     private var composerArea: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !appState.smartReplies.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                            .font(.caption)
-                            .foregroundStyle(.purple)
-                        ForEach(appState.smartReplies, id: \.self) { reply in
-                            Button(reply) {
-                                Task {
-                                    await appState.sendMessage(
-                                        text: reply,
-                                        explicitReplyTo: appState.replyTarget,
-                                        explicitSubject: draftSubject.isEmpty ? nil : draftSubject
-                                    )
+            if smartRepliesEnabled {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.caption)
+                        .foregroundStyle(.purple)
+                        .symbolEffect(.pulse, options: .repeating, isActive: appState.isGeneratingSmartReplies)
+                    if !appState.smartReplies.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(appState.smartReplies, id: \.self) { reply in
+                                    Button(reply) {
+                                        Task {
+                                            await appState.sendMessage(
+                                                text: reply,
+                                                explicitReplyTo: appState.replyTarget,
+                                                explicitSubject: draftSubject.isEmpty ? nil : draftSubject
+                                            )
+                                        }
+                                    }
+                                    .font(.caption)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(Color.purple.opacity(0.12)))
+                                    .buttonStyle(.plain)
                                 }
                             }
-                            .font(.caption)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.purple.opacity(0.12)))
-                            .buttonStyle(.plain)
                         }
+                    } else {
+                        Spacer(minLength: 0)
                     }
                 }
+                .frame(height: 28)
             }
 
             if let editingTarget = appState.editingTarget {

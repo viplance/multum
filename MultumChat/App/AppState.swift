@@ -149,6 +149,7 @@ public final class AppState {
     public var pendingStagedDraft: StagedForwardDraft? = nil
     public var activeSummary: IntelligenceSummary?
     public var smartReplies: [String] = []
+    public var isGeneratingSmartReplies: Bool = false
     public var isSummarizing: Bool = false
     public var isLoadingMessages: Bool = false
     public var isLoadingOlderMessages: Bool = false
@@ -495,9 +496,11 @@ public final class AppState {
         activeSummary = nil
         isLoadingMessages = false
         isLoadingOlderMessages = false
+        isGeneratingSmartReplies = (id != nil && smartReplies.isEmpty)
         guard let id, let store else {
             messages = []
             smartReplies = []
+            isGeneratingSmartReplies = false
             return
         }
         do {
@@ -514,12 +517,14 @@ public final class AppState {
                 Task { await self.refreshReceiptStatuses(conversation: conversation) }
             }
             scheduleMediaPrefetch(for: id)
+            isGeneratingSmartReplies = true
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let replies = await self.intelligenceEngine.quickReplies(for: loaded)
                 self.smartRepliesCache[id] = replies
                 guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
                 self.smartReplies = replies
+                self.isGeneratingSmartReplies = false
             }
 
             if let conv = conversations.first(where: { $0.id == id }),
@@ -604,9 +609,13 @@ public final class AppState {
                                     )
                                 }
                                 if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
-                                    let persisted = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
+                                    let fetchLimit = max(self.messages.count, self.initialMessagePageSize)
+                                    let persisted = (try? await store.fetchMessages(conversationID: id, limit: fetchLimit)) ?? fetched
                                     guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
-                                    self.messages = persisted
+                                    if self.messages != persisted {
+                                        self.messages = persisted
+                                    }
+                                    self.cacheMessages(persisted, for: id)
                                     await self.markVisibleConversationRead()
                                     let replies = await self.intelligenceEngine.quickReplies(for: persisted)
                                     guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
@@ -1860,8 +1869,15 @@ public final class AppState {
             self.isLoadingMessages = false
             self.isLoadingOlderMessages = false
             self.activeOlderLoadToken = nil
-            self.messages = (try? await store.fetchMessages(conversationID: selID, limit: 500)) ?? self.messages
-            self.smartReplies = await self.intelligenceEngine.quickReplies(for: self.messages)
+            let fetchLimit = max(self.messages.count, self.initialMessagePageSize)
+            let updated = (try? await store.fetchMessages(conversationID: selID, limit: fetchLimit)) ?? self.messages
+            if self.messages != updated {
+                self.messages = updated
+            }
+            self.cacheMessages(updated, for: selID)
+            self.hasMoreLocalMessagesByConversation[selID] = updated.count >= fetchLimit
+            self.smartReplies = await self.intelligenceEngine.quickReplies(for: updated)
+            self.smartRepliesCache[selID] = self.smartReplies
             self.scheduleMediaPrefetch(for: selID)
             if self.isSelectedChatNearBottom,
                let conv = self.selectedConversation,

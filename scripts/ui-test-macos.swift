@@ -102,6 +102,7 @@ func runTest() -> Int32 {
 
     usleep(1_000_000)
     NSRunningApplication(processIdentifier: proc.processIdentifier)?.activate(options: [.activateAllWindows])
+    AXUIElementPerformAction(win, kAXRaiseAction as CFString)
     usleep(400_000)
 
     func snapshot(_ label: String) -> (window: CGRect, split: CGRect, composer: CGRect, filterBar: CGRect, banner: CGRect) {
@@ -185,6 +186,83 @@ func runTest() -> Int32 {
     }
     if !after.filterBar.isEmpty && after.filterBar.minY < after.window.minY + 32 {
         fputs("FAIL: Sidebar filter bar overlapped top toolbar: filterBar=\(after.filterBar) window=\(after.window)\n", stderr)
+        return 2
+    }
+
+    // Verify opening another chat for the first time does not jump scroll or composer Y
+    clickAt(CGPoint(x: sf.midX, y: sf.minY + 195))
+    var firstMsgY: CGFloat?
+    var firstComposerY: CGFloat?
+    var maxMsgJump: CGFloat = 0
+    var maxComposerJump: CGFloat = 0
+    for step in 0..<24 {
+        usleep(50_000)
+        let snap = snapshot("OPEN_CHAT_\(step)")
+        var chatTexts: [AXUIElement] = []
+        func collectChatTexts(_ el: AXUIElement) {
+            var roleRef: CFTypeRef?
+            AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+            if (roleRef as? String) == "AXStaticText" {
+                let f = getFrame(el)
+                if f.minX > sf.maxX + 20 && f.height > 8 && f.maxY < snap.composer.minY - 12 {
+                    chatTexts.append(el)
+                }
+            }
+            var childrenRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+               let children = childrenRef as? [AXUIElement] {
+                for c in children { collectChatTexts(c) }
+            }
+        }
+        collectChatTexts(win)
+        let bottomMsgMaxY = chatTexts.map { getFrame($0).maxY }.max() ?? 0
+        if !snap.composer.isEmpty {
+            if let baseC = firstComposerY {
+                let jump = abs(snap.composer.minY - baseC)
+                if jump > maxComposerJump { maxComposerJump = jump }
+            } else {
+                firstComposerY = snap.composer.minY
+            }
+        }
+        if bottomMsgMaxY > 0 {
+            if let baseM = firstMsgY {
+                let jump = abs(bottomMsgMaxY - baseM)
+                if jump > maxMsgJump { maxMsgJump = jump }
+            } else {
+                firstMsgY = bottomMsgMaxY
+            }
+        }
+    }
+    print("[SCROLL_CHECK] maxMsgJump=\(maxMsgJump) maxComposerJump=\(maxComposerJump) lastMsgY=\(firstMsgY ?? 0)")
+    if (firstMsgY ?? 0) == 0 {
+        fputs("FAIL: Chat messages disappeared or failed to render after opening chat.\n", stderr)
+        return 2
+    }
+    if maxMsgJump > 4 || maxComposerJump > 4 {
+        fputs("FAIL: Chat scroll/composer jumped on first open: maxMsgJump=\(maxMsgJump) maxComposerJump=\(maxComposerJump)\n", stderr)
+        return 2
+    }
+    usleep(2_000_000)
+    let delayedSnap = snapshot("OPEN_CHAT_DELAYED")
+    var delayedTexts: [AXUIElement] = []
+    func collectDelayedTexts(_ el: AXUIElement) {
+        var roleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+        if (roleRef as? String) == "AXStaticText" {
+            let f = getFrame(el)
+            if f.minX > sf.maxX + 20 && f.height > 8 && f.maxY < delayedSnap.composer.minY - 12 {
+                delayedTexts.append(el)
+            }
+        }
+        var childrenRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+           let children = childrenRef as? [AXUIElement] {
+            for c in children { collectDelayedTexts(c) }
+        }
+    }
+    collectDelayedTexts(win)
+    if delayedTexts.isEmpty {
+        fputs("FAIL: Chat messages disappeared 3 seconds after opening chat.\n", stderr)
         return 2
     }
 

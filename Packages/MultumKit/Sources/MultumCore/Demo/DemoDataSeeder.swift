@@ -227,6 +227,22 @@ public enum DemoDataSeeder {
             lastMessagePreview: "Are we still on for coffee at 6pm?"
         )
         try await store.upsertConversation(waPersonalConv)
+        let waPHistory: [Message] = (0..<24).map { idx in
+            let outgoing = idx % 2 == 1
+            return Message(
+                conversationID: waPersonalConv.id,
+                accountID: whatsappPersonal.id,
+                providerID: .whatsapp,
+                remoteID: "wa-p-hist-\(idx)",
+                senderID: outgoing ? "me" : "sofia",
+                senderName: outgoing ? "You" : "Sofia",
+                body: idx % 3 == 0
+                    ? "Checking multi-line message layout and scroll stability for message #\(idx) with enough words to wrap across lines."
+                    : "Quick update #\(idx)",
+                timestamp: now.addingTimeInterval(-Double(3000 - idx * 90)),
+                isOutgoing: outgoing
+            )
+        }
         let waPMsg = Message(
             conversationID: waPersonalConv.id,
             accountID: whatsappPersonal.id,
@@ -395,11 +411,14 @@ public enum DemoDataSeeder {
             isOutgoing: false
         )
 
-        try await store.upsertMessages([
-            elenaMsg1, elenaMsg2, elenaMsg3, elenaMsg4,
-            tgMsg1, tgMsg2,
-            waPMsg, waWMsg,
-            fbMsg, liMsg, teamsMsg, zoomMsg, gcMsg
-        ])
+        try await store.upsertMessages(
+            [
+                elenaMsg1, elenaMsg2, elenaMsg3, elenaMsg4,
+                tgMsg1, tgMsg2,
+            ] + waPHistory + [
+                waPMsg, waWMsg,
+                fbMsg, liMsg, teamsMsg, zoomMsg, gcMsg
+            ]
+        )
     }
 }
