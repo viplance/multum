@@ -394,6 +394,9 @@ public final class AppState {
                     continue
                 }
                 try? await store.upsertMessages(fetched)
+                if let updated = try? await store.fetchConversations(), updated != self.conversations {
+                    self.conversations = updated
+                }
                 if self.selectedConversationID == conv.id,
                    let latest = try? await store.fetchMessages(conversationID: conv.id, limit: 500),
                    latest != self.messages {
@@ -1954,6 +1957,10 @@ public final class AppState {
             }
         }
 
+        if let updated = try? await store.fetchConversations(), updated != conversations {
+            conversations = updated
+        }
+
         if touchedSelected, let selID = self.selectedConversationID {
             self.isLoadingMessages = false
             self.isLoadingOlderMessages = false
@@ -2348,6 +2355,9 @@ public final class AppState {
 
     private func didSaveLiveMessages(accountID: UUID, conversationID: UUID, fresh: [Message], notifyAfter: Date) async {
         guard let store, let account = account(for: accountID) else { return }
+        if let updated = try? await store.fetchConversations(), updated != conversations {
+            conversations = updated
+        }
         if failedMessageLoadConversationID == conversationID {
             failedMessageLoadConversationID = nil
             lastSyncBanner = nil

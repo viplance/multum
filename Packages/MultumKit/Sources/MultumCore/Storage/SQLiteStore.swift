@@ -596,6 +596,15 @@ public actor SQLiteStore {
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
         }
+        // Provider snapshots may carry stale snippets or newly allocated local UUIDs.
+        let identity = try prepare("SELECT id FROM conversations WHERE account_id = ? AND remote_id = ?;")
+        defer { sqlite3_finalize(identity) }
+        sqlite3_bind_text(identity, 1, conv.accountID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(identity, 2, conv.remoteID, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(identity) == SQLITE_ROW, let rawID = colText(identity, 0), let id = UUID(uuidString: rawID) {
+            try refreshConversationPreview(conversationID: id, allowOlder: false)
+        }
+
     }
 
     /// Merge provider-confirmed aliases within one account, retaining the canonical chat's identity and name.
@@ -983,6 +992,9 @@ public actor SQLiteStore {
                 sqlite3_bind_text(titleBackfillStmt, 2, convID.uuidString, -1, SQLITE_TRANSIENT)
                 _ = sqlite3_step(titleBackfillStmt)
             }
+            for conversationID in Set(messages.map(\.conversationID)) {
+                try refreshConversationPreview(conversationID: conversationID, allowOlder: false)
+            }
             if manageTransaction { try Self.executeRaw(db: db, sql: "COMMIT;") }
         } catch {
             if manageTransaction { try? Self.executeRaw(db: db, sql: "ROLLBACK;") }
@@ -1210,8 +1222,8 @@ public actor SQLiteStore {
     }
 
     /// Recomputes a conversation's last_message_at and last_message_preview from its newest remaining message.
-    public func refreshConversationPreview(conversationID: UUID) throws {
-        let selectSQL = "SELECT body, timestamp, attachments_json FROM messages WHERE conversation_id = ? ORDER BY timestamp DESC LIMIT 1;"
+    public func refreshConversationPreview(conversationID: UUID, allowOlder: Bool = true) throws {
+        let selectSQL = "SELECT m.body, m.timestamp, m.attachments_json, m.sender_name, m.is_outgoing, c.is_group FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id = ? ORDER BY m.timestamp DESC, m.rowid DESC LIMIT 1;"
         let selStmt = try prepare(selectSQL)
         defer { sqlite3_finalize(selStmt) }
         sqlite3_bind_text(selStmt, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
@@ -1221,20 +1233,26 @@ public actor SQLiteStore {
             let ts = sqlite3_column_double(selStmt, 1)
             let attJSON = colText(selStmt, 2) ?? "[]"
             let attachments = (try? JSONDecoder().decode([MessageAttachment].self, from: Data(attJSON.utf8))) ?? []
-            let preview = body.isEmpty
+            let rawPreview = body.isEmpty
                 ? (attachments.first.map { TGSStickerDecoder.attachmentPreviewLabel(filename: $0.filename, mimeType: $0.mimeType) } ?? "")
                 : TGSStickerDecoder.humanReadablePreview(body)
 
-            let updSQL = "UPDATE conversations SET last_message_at = ?, last_message_preview = ? WHERE id = ?;"
+            let sender = sqlite3_column_int(selStmt, 4) != 0 ? "You" : (colText(selStmt, 3) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let preview = sqlite3_column_int(selStmt, 5) != 0 && !sender.isEmpty && !rawPreview.isEmpty && !rawPreview.hasPrefix("\(sender):")
+                ? "\(sender): \(rawPreview)" : rawPreview
+            let updSQL = "UPDATE conversations SET last_message_at = ?, last_message_preview = ? WHERE id = ? AND (? = 1 OR last_message_preview = '' OR last_message_at <= ?);"
             let updStmt = try prepare(updSQL)
             defer { sqlite3_finalize(updStmt) }
             sqlite3_bind_double(updStmt, 1, ts)
             sqlite3_bind_text(updStmt, 2, preview, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(updStmt, 3, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int(updStmt, 4, allowOlder ? 1 : 0)
+            sqlite3_bind_double(updStmt, 5, ts)
             if sqlite3_step(updStmt) != SQLITE_DONE {
                 throw SQLiteStoreError.stepFailed(lastErrorMessage())
             }
         } else {
+            guard allowOlder else { return }
             let updSQL = "UPDATE conversations SET last_message_preview = '' WHERE id = ?;"
             let updStmt = try prepare(updSQL)
             defer { sqlite3_finalize(updStmt) }
