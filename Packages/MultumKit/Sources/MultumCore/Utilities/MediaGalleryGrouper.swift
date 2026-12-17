@@ -19,7 +19,7 @@ public struct MessageDisplayGroup: Identifiable, Sendable {
     public let galleryItems: [MediaGalleryItem]
 
     public var isGallery: Bool {
-        galleryItems.count >= 2
+        galleryItems.count >= 2 && galleryItems.allSatisfy { MediaGalleryGrouper.isPhotoOrVideo($0.attachment) }
     }
 
     public init(messages: [Message]) {
@@ -29,10 +29,9 @@ public struct MessageDisplayGroup: Identifiable, Sendable {
         self.galleryItems = messages.flatMap { msg in
             msg.attachments.map { MediaGalleryItem(message: msg, attachment: $0) }
         }
-        // Prefer the message that carries a non-placeholder caption, otherwise the last message for latest timestamp/status.
-        let captioned = messages.first { MediaGalleryGrouper.hasCaption($0) }
+        let captions = messages.filter { MediaGalleryGrouper.hasCaption($0) }.map(\.body)
         let last = messages[messages.count - 1]
-        if let captioned, captioned.id != last.id {
+        if messages.count > 1 {
             self.primaryMessage = Message(
                 id: last.id,
                 conversationID: last.conversationID,
@@ -42,31 +41,8 @@ public struct MessageDisplayGroup: Identifiable, Sendable {
                 senderID: last.senderID,
                 senderName: last.senderName,
                 senderAddress: last.senderAddress,
-                body: captioned.body,
-                subject: captioned.subject ?? last.subject,
-                timestamp: last.timestamp,
-                isOutgoing: last.isOutgoing,
-                deliveryStatus: last.deliveryStatus,
-                replyToMessageID: messages[0].replyToMessageID,
-                replyToSenderName: messages[0].replyToSenderName,
-                replyToPreview: messages[0].replyToPreview,
-                attachments: messages.flatMap(\.attachments),
-                reactions: messages.flatMap(\.reactions),
-                isPinned: messages.contains(where: \.isPinned),
-                isEdited: messages.contains(where: \.isEdited)
-            )
-        } else if messages.count > 1 {
-            self.primaryMessage = Message(
-                id: last.id,
-                conversationID: last.conversationID,
-                accountID: last.accountID,
-                providerID: last.providerID,
-                remoteID: last.remoteID,
-                senderID: last.senderID,
-                senderName: last.senderName,
-                senderAddress: last.senderAddress,
-                body: last.body,
-                subject: last.subject,
+                body: captions.joined(separator: "\n\n"),
+                subject: messages.compactMap(\.subject).first,
                 timestamp: last.timestamp,
                 isOutgoing: last.isOutgoing,
                 deliveryStatus: last.deliveryStatus,
@@ -175,43 +151,63 @@ public enum MediaGalleryGrouper {
         return message.attachments.allSatisfy { isPhotoOrVideo($0) }
     }
 
-    public static func canGroup(_ prev: Message, with curr: Message, timeWindowSeconds: TimeInterval = 60) -> Bool {
-        guard isGalleryEligible(prev), isGalleryEligible(curr) else { return false }
+    private static func hasSameSender(_ prev: Message, _ curr: Message) -> Bool {
         guard prev.accountID == curr.accountID,
+              prev.conversationID == curr.conversationID,
               prev.providerID == curr.providerID,
-              prev.isOutgoing == curr.isOutgoing else {
-            return false
+              prev.isOutgoing == curr.isOutgoing else { return false }
+        if prev.isOutgoing { return true }
+        if !prev.senderID.isEmpty && !curr.senderID.isEmpty {
+            return prev.senderID == curr.senderID
         }
-        if !prev.isOutgoing {
-            let sameSenderID = !prev.senderID.isEmpty && !curr.senderID.isEmpty && prev.senderID == curr.senderID
-            let sameSenderName = prev.senderName.caseInsensitiveCompare(curr.senderName) == .orderedSame
-            guard sameSenderID || sameSenderName else { return false }
+        if let previousAddress = prev.senderAddress, let currentAddress = curr.senderAddress,
+           !previousAddress.isEmpty, !currentAddress.isEmpty {
+            return previousAddress.caseInsensitiveCompare(currentAddress) == .orderedSame
         }
-        guard abs(curr.timestamp.timeIntervalSince(prev.timestamp)) <= timeWindowSeconds else {
-            return false
-        }
-        guard curr.replyToMessageID == nil else { return false }
-        return true
+        return !prev.senderName.isEmpty && !curr.senderName.isEmpty
+            && prev.senderName.caseInsensitiveCompare(curr.senderName) == .orderedSame
     }
 
-    public static func groupMessages(_ messages: [Message], timeWindowSeconds: TimeInterval = 60) -> [MessageDisplayGroup] {
+    public static func canGroup(_ prev: Message, with curr: Message, timeWindowSeconds: TimeInterval = 300) -> Bool {
+        isGalleryEligible(prev) && isGalleryEligible(curr)
+            && hasSameSender(prev, curr)
+            && (0...max(0, timeWindowSeconds)).contains(curr.timestamp.timeIntervalSince(prev.timestamp))
+    }
+
+    public static func groupMessages(_ messages: [Message], timeWindowSeconds: TimeInterval = 300) -> [MessageDisplayGroup] {
         var groups: [MessageDisplayGroup] = []
         var currentBatch: [Message] = []
+        // Keep intervening text in order, absorbing it as captions only when more media follows.
+        var pendingText: [Message] = []
 
         func flush() {
-            guard !currentBatch.isEmpty else { return }
-            groups.append(MessageDisplayGroup(messages: currentBatch))
+            if !currentBatch.isEmpty {
+                groups.append(MessageDisplayGroup(messages: currentBatch))
+            }
+            groups.append(contentsOf: pendingText.map { MessageDisplayGroup(messages: [$0]) })
             currentBatch.removeAll(keepingCapacity: true)
+            pendingText.removeAll(keepingCapacity: true)
         }
 
         for msg in messages {
-            if let last = currentBatch.last,
-               canGroup(last, with: msg, timeWindowSeconds: timeWindowSeconds),
-               !(currentBatch.contains(where: { hasCaption($0) }) && hasCaption(msg)) {
+            if let first = currentBatch.first,
+               hasSameSender(first, msg),
+               (0...max(0, timeWindowSeconds)).contains(msg.timestamp.timeIntervalSince(first.timestamp)) {
+                if isGalleryEligible(msg) {
+                    currentBatch.append(contentsOf: pendingText)
+                    pendingText.removeAll(keepingCapacity: true)
+                    currentBatch.append(msg)
+                    continue
+                } else if msg.attachments.isEmpty {
+                    pendingText.append(msg)
+                    continue
+                }
+            }
+            flush()
+            if isGalleryEligible(msg) {
                 currentBatch.append(msg)
             } else {
-                flush()
-                currentBatch.append(msg)
+                groups.append(MessageDisplayGroup(messages: [msg]))
             }
         }
         flush()

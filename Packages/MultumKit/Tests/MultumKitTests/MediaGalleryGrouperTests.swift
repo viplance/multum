@@ -47,22 +47,82 @@ struct MediaGalleryGrouperTests {
         #expect(groups[0].primaryMessage.body == "Trip photos")
     }
 
-    @Test("Does not group across intervening text message or different senders or >60s gap")
+    @Test("Does not group across another sender’s text message, different senders, or >5 minute gap")
     func splitsOnInterveningMessageOrSenderOrTime() {
         let accID = UUID()
         let convID = UUID()
         let m1 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "1", secondsOffset: 0)
         let text = Message(
             conversationID: convID, accountID: accID, providerID: .telegram, remoteID: "t1",
-            senderID: "u1", senderName: "Alice", body: "Look!", timestamp: Date(timeIntervalSince1970: 1_700_000_001), isOutgoing: false
+            senderID: "u2", senderName: "Bob", body: "Look!", timestamp: Date(timeIntervalSince1970: 1_700_000_001), isOutgoing: false
         )
         let m2 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "2", secondsOffset: 2)
         let m3 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "3", senderID: "u2", senderName: "Bob", secondsOffset: 3)
-        let m4 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "4", senderID: "u2", senderName: "Bob", secondsOffset: 120)
+        let m4 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "4", senderID: "u2", senderName: "Bob", secondsOffset: 304)
 
         let groups = MediaGalleryGrouper.groupMessages([m1, text, m2, m3, m4])
         #expect(groups.count == 5)
         #expect(groups.allSatisfy { !$0.isGallery })
+    }
+
+    @Test("Telegram photo/video sequence with a 65-second gap forms one gallery")
+    func groupsTelegramSequence() {
+        let account = UUID(), conversation = UUID()
+        let messages = [0.0, 22.0, 87.0, 87.0, 87.0].enumerated().map { index, offset in
+            makeMediaMessage(accountID: account, convID: conversation, remoteID: String(index),
+                             secondsOffset: offset, filename: index == 1 ? "clip.mp4" : "Photo.jpg",
+                             mimeType: index == 1 ? "video/mp4" : "image/jpeg")
+        }
+        let groups = MediaGalleryGrouper.groupMessages(messages)
+        #expect(groups.count == 1)
+        #expect(groups[0].isGallery)
+        #expect(groups[0].galleryItems.count == 5)
+    }
+
+    @Test("Multiple captions and mixed media stay in one gallery for five minutes")
+    func groupsCaptionedMediaWithinFiveMinutes() {
+        let account = UUID(), conversation = UUID()
+        let photo = makeMediaMessage(accountID: account, convID: conversation, remoteID: "1", secondsOffset: 0, body: "First caption")
+        let video = makeMediaMessage(accountID: account, convID: conversation, remoteID: "2", secondsOffset: 180, body: "Video caption", filename: "clip.mp4", mimeType: "video/mp4")
+        let last = makeMediaMessage(accountID: account, convID: conversation, remoteID: "3", secondsOffset: 300, body: "Last caption")
+        let outside = makeMediaMessage(accountID: account, convID: conversation, remoteID: "4", secondsOffset: 301)
+        let groups = MediaGalleryGrouper.groupMessages([photo, video, last, outside])
+        #expect(groups.count == 2)
+        #expect(groups[0].galleryItems.count == 3)
+        #expect(groups[0].primaryMessage.body == "First caption\n\nVideo caption\n\nLast caption")
+        #expect(groups[0].primaryMessage.attachments.count == 3)
+        #expect(groups[1].messages.map(\.id) == [outside.id])
+    }
+
+    @Test("Same author text between media becomes a caption; trailing text stays separate")
+    func preservesInterveningAndTrailingText() {
+        let account = UUID(), conversation = UUID()
+        let photo = makeMediaMessage(accountID: account, convID: conversation, remoteID: "1", secondsOffset: 0)
+        let text = Message(conversationID: conversation, accountID: account, providerID: .telegram,
+                           remoteID: "text", senderID: "u1", senderName: "Alice", body: "Details",
+                           timestamp: photo.timestamp.addingTimeInterval(30), isOutgoing: false)
+        let video = makeMediaMessage(accountID: account, convID: conversation, remoteID: "2", secondsOffset: 100,
+                                     filename: "clip.mp4", mimeType: "video/mp4")
+        let trailing = Message(conversationID: conversation, accountID: account, providerID: .telegram,
+                               remoteID: "trailing", senderID: "u1", senderName: "Alice", body: "Afterward",
+                               timestamp: photo.timestamp.addingTimeInterval(110), isOutgoing: false)
+        let groups = MediaGalleryGrouper.groupMessages([photo, text, video, trailing])
+        #expect(groups.count == 2)
+        #expect(groups[0].isGallery)
+        #expect(groups[0].galleryItems.count == 2)
+        #expect(groups[0].primaryMessage.body == "Details")
+        #expect(groups[1].messages.map(\.id) == [trailing.id])
+    }
+
+    @Test("Different sender IDs with identical names never merge, nor do different conversations")
+    func respectsSenderAndConversationIdentity() {
+        let account = UUID(), conversation = UUID()
+        let first = makeMediaMessage(accountID: account, convID: conversation, remoteID: "1", secondsOffset: 0)
+        let otherSender = makeMediaMessage(accountID: account, convID: conversation, remoteID: "2", senderID: "u2", secondsOffset: 1)
+        let otherChat = makeMediaMessage(accountID: account, convID: UUID(), remoteID: "3", secondsOffset: 2)
+        #expect(!MediaGalleryGrouper.canGroup(first, with: otherSender))
+        #expect(!MediaGalleryGrouper.canGroup(first, with: otherChat))
+        #expect(MediaGalleryGrouper.groupMessages([first, otherSender, first]).count == 3)
     }
 
     @Test("Responsive layout adjusts columns, tile size, and max visible count to chat width")
