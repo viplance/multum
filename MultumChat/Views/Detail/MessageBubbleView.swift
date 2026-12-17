@@ -281,6 +281,24 @@ struct MessageBubbleView: View {
         return nil
     }
 
+    private var callEventPresentation: (symbol: String, text: String)? {
+        guard message.attachments.isEmpty else { return nil }
+        let body = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let range = body.range(
+            of: #"^[^A-Za-z0-9]*(?:incoming|outgoing|outcoming)\s+(video|audio|voice)\s+call\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) else { return nil }
+        let prefix = String(body[range])
+        guard let titleStart = prefix.range(
+            of: #"(?:incoming|outgoing|outcoming)\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) else { return nil }
+        return (
+            prefix.lowercased().contains("video") ? "video.fill" : "speaker.wave.2.fill",
+            String(body[titleStart.lowerBound...])
+        )
+    }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if message.isOutgoing {
@@ -360,7 +378,14 @@ struct MessageBubbleView: View {
                     }
 
                     if shouldRenderBodyText {
-                        Text(Self.linkifiedBody(message.body, isOutgoing: message.isOutgoing))
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if let call = callEventPresentation {
+                                Image(systemName: call.symbol)
+                                    .symbolRenderingMode(.monochrome)
+                                    .foregroundStyle(.white)
+                            }
+                            Text(Self.linkifiedBody(callEventPresentation?.text ?? message.body, isOutgoing: message.isOutgoing))
+                        }
                             .font(.body)
                             .foregroundStyle(message.isOutgoing ? .white : .primary)
                             .tint(message.isOutgoing ? .white : .accentColor)
