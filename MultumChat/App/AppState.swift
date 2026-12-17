@@ -169,6 +169,17 @@ public final class AppState {
     private var recentMessagesOrder: [UUID] = []
     private var smartRepliesCache: [UUID: [String]] = [:]
 
+    private func updateSmartReplies(for snapshot: [Message], conversationID: UUID) async {
+        let generation = conversationSelectionGeneration
+        guard selectedConversationID == conversationID, messages == snapshot else { return }
+        let replies = await intelligenceEngine.quickReplies(for: snapshot)
+        guard selectedConversationID == conversationID,
+              conversationSelectionGeneration == generation, messages == snapshot else { return }
+        smartRepliesCache[conversationID] = replies
+        smartReplies = replies
+        isGeneratingSmartReplies = false
+    }
+
     private func cacheMessages(_ msgs: [Message], for conversationID: UUID) {
         let tail = msgs.count > initialMessagePageSize ? Array(msgs.suffix(initialMessagePageSize)) : msgs
         recentMessagesCache[conversationID] = tail
@@ -461,10 +472,8 @@ public final class AppState {
                     messages = loaded
                 }
                 cacheMessages(loaded, for: selID)
-                let replies = await intelligenceEngine.quickReplies(for: loaded)
+                await updateSmartReplies(for: loaded, conversationID: selID)
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
-                smartRepliesCache[selID] = replies
-                smartReplies = replies
                 if isSelectedChatNearBottom,
                    let selConv = conversations.first(where: { $0.id == selID }),
                    selConv.unreadCount > 0,
@@ -521,11 +530,8 @@ public final class AppState {
             isGeneratingSmartReplies = true
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let replies = await self.intelligenceEngine.quickReplies(for: loaded)
-                self.smartRepliesCache[id] = replies
-                guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
-                self.smartReplies = replies
-                self.isGeneratingSmartReplies = false
+                guard self.conversationSelectionGeneration == generation else { return }
+                await self.updateSmartReplies(for: loaded, conversationID: id)
             }
 
             if let conv = conversations.first(where: { $0.id == id }),
@@ -581,7 +587,7 @@ public final class AppState {
                             if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
                                 self.messages = persisted
                                 await self.markVisibleConversationRead()
-                                self.smartReplies = await self.intelligenceEngine.quickReplies(for: persisted)
+                                await self.updateSmartReplies(for: persisted, conversationID: id)
                             }
                         }
                     }
@@ -618,9 +624,7 @@ public final class AppState {
                                     }
                                     self.cacheMessages(persisted, for: id)
                                     await self.markVisibleConversationRead()
-                                    let replies = await self.intelligenceEngine.quickReplies(for: persisted)
-                                    guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
-                                    self.smartReplies = replies
+                                    await self.updateSmartReplies(for: persisted, conversationID: id)
                                 }
                             }
                         } catch {
@@ -811,7 +815,7 @@ public final class AppState {
                 if self.selectedConversationID == id {
                     let updated = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? result.messages
                     self.messages = updated
-                    self.smartReplies = await self.intelligenceEngine.quickReplies(for: updated)
+                    await self.updateSmartReplies(for: updated, conversationID: id)
                     if updated.count > previousCount {
                         self.historyEndNoteByConversation.removeValue(forKey: id)
                     } else if result.reachedBeginning {
@@ -1920,8 +1924,8 @@ public final class AppState {
             }
             self.cacheMessages(updated, for: selID)
             self.hasMoreLocalMessagesByConversation[selID] = updated.count >= fetchLimit
-            self.smartReplies = await self.intelligenceEngine.quickReplies(for: updated)
-            self.smartRepliesCache[selID] = self.smartReplies
+            await self.updateSmartReplies(for: updated, conversationID: selID)
+            guard selectedConversationID == selID else { return }
             self.scheduleMediaPrefetch(for: selID)
             if self.isSelectedChatNearBottom,
                let conv = self.selectedConversation,
@@ -2529,12 +2533,13 @@ public final class AppState {
         let generation = conversationSelectionGeneration
         let now = Date()
         let interval = ChatIntelligenceContext.summaryInterval(now: now)
+        let fetchStart = min(interval.start, now.addingTimeInterval(-24 * 60 * 60))
         isSummarizing = true
         defer { isSummarizing = false }
         do {
             let periodMessages = try await store.fetchMessages(
                 conversationID: conv.id, limit: -1,
-                beforeTimestamp: now.addingTimeInterval(0.001), sinceTimestamp: interval.start
+                beforeTimestamp: now.addingTimeInterval(0.001), sinceTimestamp: fetchStart
             )
             let result = await intelligenceEngine.summarize(
                 messages: periodMessages, conversationTitle: conv.title, now: now

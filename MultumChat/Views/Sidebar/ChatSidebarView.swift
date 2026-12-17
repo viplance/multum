@@ -157,7 +157,8 @@ struct ChatSidebarView: View {
                         .fill(Color.secondary.opacity(0.14))
                 )
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .padding(.top, 3)
+                .padding(.bottom, 7)
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
                 HStack(spacing: 6) {
@@ -200,7 +201,8 @@ struct ChatSidebarView: View {
                         .hoverTooltip(L("Unread chats"))
                     }
                     .padding(.leading, 12)
-                    .padding(.vertical, 8)
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -217,7 +219,8 @@ struct ChatSidebarView: View {
                             }
                         }
                         .padding(.trailing, 12)
-                        .padding(.vertical, 8)
+                        .padding(.top, 4)
+                        .padding(.bottom, 8)
                     }
                 }
                 .accessibilityIdentifier("sidebarFilterBar")

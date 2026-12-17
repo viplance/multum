@@ -52,6 +52,36 @@ struct LocalIntelligenceTests {
         #expect(await engine.quickReplies(for: [text("[Photo]")]).isEmpty)
     }
 
+    @Test("Long English history does not override recent Russian chat messages")
+    func recentChatLanguageWinsOverLongMessages() async {
+        let engine = LocalIntelligenceEngine(useFoundationModels: false)
+        let start = Date()
+        let longEnglish = String(repeating: "Please review the technical documentation and confirm the implementation details. ", count: 40)
+        var messages = (0..<6).map { text(longEnglish, at: start.addingTimeInterval(Double($0))) }
+        messages.append(text("Привет! Давай завтра встретимся и спокойно обсудим наши планы на следующую неделю.", at: start.addingTimeInterval(6)))
+        messages.append(text("Хорошо, договорились. Вечером напишу подробнее, когда освобожусь после работы.", at: start.addingTimeInterval(7)))
+        #expect(await engine.conversationLanguage(for: messages) == "ru")
+        #expect(await engine.quickReplies(for: messages) == ["Понял, спасибо!", "Хорошо.", "Вернусь с ответом."])
+        messages.append(text("Please send me the final document so I can review all the details tomorrow.", at: start.addingTimeInterval(8)))
+        messages.append(text("Thank you for the update, I will discuss the implementation with the team.", at: start.addingTimeInterval(9)))
+        #expect(await engine.conversationLanguage(for: messages) == "en")
+    }
+
+    @Test("Links, quoted English and pasted code do not change Russian suggestion language")
+    func ignoresNonConversationalLanguage() async {
+        let engine = LocalIntelligenceEngine(useFoundationModels: false)
+        let message = text("""
+        Давай завтра обсудим эту ссылку, мне интересно твоё мнение об этом предложении.
+        https://example.com/english-documentation-implementation-technical-details
+        > Please review the documentation and confirm the implementation details.
+        ```swift
+        let message = "Please review this implementation before the release"
+        ```
+        """)
+        #expect(await engine.conversationLanguage(for: [message]) == "ru")
+        #expect(await engine.quickReplies(for: [message]) == ["Понял, спасибо!", "Хорошо.", "Вернусь с ответом."])
+    }
+
     @Test("Summary uses today after 6am and the preceding 24 hours before 6am in local time")
     func summaryTimeWindow() {
         let noon = date("2026-12-17T12:00:00Z")
@@ -83,7 +113,7 @@ struct LocalIntelligenceTests {
         #expect(!summary.summaryText.contains("Incoming video call"))
         #expect(!summary.summaryText.contains("recent messages"))
         #expect(!summary.summaryText.contains("Key topics"))
-        #expect(summary.summaryText.count <= 421)
+        #expect(summary.summaryText.count <= 2400)
         let empty = await engine.summarize(messages: [messages[0]], conversationTitle: "Old", now: now, calendar: utc)
         #expect(empty.summaryText == "No text messages in this period.")
         let boundary = text("Included at the boundary", at: now.addingTimeInterval(-86400))
@@ -91,6 +121,137 @@ struct LocalIntelligenceTests {
         let inputs = [text("included", at: early.addingTimeInterval(-86400)), text("excluded", at: early.addingTimeInterval(-86401))]
         #expect(ChatIntelligenceContext.summaryMessages(inputs, now: early, calendar: utc).map(\.body) == ["included"])
         #expect(ChatIntelligenceContext.summaryMessages([boundary], now: now, calendar: utc).isEmpty)
+    }
+
+    @Test("Summary represents every substantive participant instead of selecting only the user's final message")
+    func balancedMultiParticipantSummary() async {
+        let engine = LocalIntelligenceEngine(useFoundationModels: false)
+        let now = date("2026-12-17T18:00:00Z")
+        let conversation = UUID(), account = UUID()
+        func message(_ id: String, _ sender: String, _ body: String, _ offset: TimeInterval, outgoing: Bool = false) -> Message {
+            Message(conversationID: conversation, accountID: account, providerID: .telegram,
+                    remoteID: id, senderID: sender, senderName: sender, body: body,
+                    timestamp: now.addingTimeInterval(offset), isOutgoing: outgoing)
+        }
+        let lastOwnMessage = """
+        Я подготовлю список задач для релиза. Проверю изменения в документации релиза.
+        Напишу заметки о релизе для команды. Соберу вопросы к релизу после встречи.
+        """
+        let messages = [
+            message("1", "Анна", "Оплата поставщику задерживается, потому что в счёте указаны неверные реквизиты.", -3600),
+            message("2", "Борис", "Я запросил исправленный счёт у поставщика и проверю реквизиты перед оплатой.", -2400),
+            message("3", "Вера", "Доставка согласована на пятницу к 14:00, но бюджет доставки пока не утверждён.", -1200),
+            message("4", "self", lastOwnMessage, -10, outgoing: true)
+        ]
+        let result = await engine.summarize(messages: messages, conversationTitle: "Команда", now: now, calendar: utc)
+        #expect(result.summaryText.contains("Анна:"))
+        #expect(result.summaryText.contains("Борис:"))
+        #expect(result.summaryText.contains("Вера:"))
+        #expect(result.summaryText.contains("Вы:"))
+        #expect(result.summaryText.contains("неверные реквизиты"))
+        #expect(result.summaryText.contains("исправленный счёт"))
+        #expect(result.summaryText.contains("14:00"))
+        #expect(result.summaryText.contains("пока не утверждён"))
+        #expect(result.summaryText != lastOwnMessage)
+        #expect(result.summaryText.components(separatedBy: "\n").filter { $0.contains("Вы:") }.count <= 2)
+    }
+
+    @Test("A prolific participant and repeated acknowledgements do not crowd out another person's contribution")
+    func summarySpeakerDiversity() {
+        let account = UUID(), conversation = UUID()
+        func message(_ sender: String, _ body: String, _ outgoing: Bool = false) -> Message {
+            Message(conversationID: conversation, accountID: account, providerID: .teams,
+                    remoteID: UUID().uuidString, senderID: sender, senderName: sender,
+                    body: body, isOutgoing: outgoing)
+        }
+        var messages = [message("Priya", "The security audit found a blocker in the login flow, so deployment is postponed.")]
+        messages += (0..<25).map { message("self", "I updated release task number \($0) and prepared the release checklist.", true) }
+        messages += (0..<10).map { _ in message("Liam", "OK") }
+        let result = ConversationSummaryDigest.summarize(messages: messages, languageCode: "en")
+        #expect(result.contains("Priya: The security audit found a blocker"))
+        #expect(result.contains("deployment is postponed"))
+        #expect(!result.contains("Liam: OK"))
+        #expect(result.components(separatedBy: "\n").count <= 8)
+    }
+
+    @Test("Extractive overview covers different messages and deduplicates repeated source sentences")
+    func summaryMessageAndTopicDiversity() {
+        let conversation = UUID(), account = UUID()
+        func message(_ body: String) -> Message {
+            Message(conversationID: conversation, accountID: account, providerID: .telegram,
+                    remoteID: UUID().uuidString, senderID: "same", senderName: "Alex", body: body)
+        }
+        let messages = [
+            message("The supplier invoice needs corrected bank details before payment can proceed."),
+            message("The supplier invoice needs corrected bank details before payment can proceed."),
+            message("The customer requested wheelchair access for the conference venue."),
+            message("The team agreed to postpone the deployment until Friday after the security review."),
+            message("Thanks!")
+        ]
+        let result = ConversationSummaryDigest.summarize(messages: messages, languageCode: "en")
+        #expect(result.components(separatedBy: "corrected bank details").count == 2)
+        #expect(result.contains("wheelchair access"))
+        #expect(result.contains("postpone the deployment until Friday"))
+        #expect(!result.contains("Thanks!"))
+    }
+
+    @Test("A lone thank-you today includes yesterday's discussion within the preceding 24 hours")
+    func acknowledgementIncludesDiscussionContext() async {
+        let engine = LocalIntelligenceEngine(useFoundationModels: false)
+        let now = date("2026-12-17T10:15:00Z")
+        var local = utc
+        local.timeZone = TimeZone(secondsFromGMT: 3 * 3600)!
+        let conversation = UUID(), account = UUID()
+        func message(_ id: String, _ body: String, _ timestamp: String, outgoing: Bool = false) -> Message {
+            Message(conversationID: conversation, accountID: account, providerID: .googleChat,
+                    remoteID: id, senderID: outgoing ? "self" : "peer", senderName: outgoing ? "You" : "Dmitry",
+                    body: body, timestamp: date(timestamp), isOutgoing: outgoing)
+        }
+        let messages = [
+            message("old", "Этот более старый разговор не должен попадать в сводку.", "2026-12-16T09:15:00Z"),
+            message("question", "Как прошло собеседование и какое впечатление произвёл кандидат?", "2026-12-16T11:09:22Z"),
+            message("answer", "Кандидат понравился, я бы включил его в тройку сильнейших участников собеседования.", "2026-12-16T16:20:42Z", outgoing: true),
+            message("details", "Кандидат хорошо говорит по-английски, но ему стоит подтянуть техническую теорию.", "2026-12-16T19:45:11Z", outgoing: true),
+            message("thanks", "Спасибо!", "2026-12-17T09:02:17Z")
+        ]
+        let context = ChatIntelligenceContext.summaryContext(messages, now: now, calendar: local)
+        #expect(context.interval.start == now.addingTimeInterval(-86400))
+        #expect(context.messages.map(\.remoteID) == ["question", "answer", "details", "thanks"])
+        let result = await engine.summarize(messages: messages, conversationTitle: "Discussion", now: now, calendar: local)
+        #expect(result.summaryText.contains("Dmitry:"))
+        #expect(result.summaryText.contains("Вы:"))
+        #expect(result.summaryText.contains("техническую теорию"))
+        #expect(!result.summaryText.contains("более старый разговор"))
+        #expect(!result.summaryText.contains("Dmitry: Спасибо!"))
+        #expect(result.period == context.interval)
+    }
+
+    @Test("Substantive messages today keep the calendar-day window")
+    func doesNotExpandSubstantiveDay() {
+        let now = date("2026-12-17T12:00:00Z")
+        let messages = [
+            text("Yesterday's unrelated discussion must not appear.", at: date("2026-12-16T22:00:00Z")),
+            text("The contract is signed and the launch is confirmed for Friday.", at: date("2026-12-17T10:00:00Z")),
+            text("Thanks!", at: date("2026-12-17T11:00:00Z"))
+        ]
+        let context = ChatIntelligenceContext.summaryContext(messages, now: now, calendar: utc)
+        #expect(context.interval.start == date("2026-12-17T00:00:00Z"))
+        #expect(context.messages.count == 2)
+    }
+
+    @Test("Acknowledgements without recent discussion are described honestly without fetching older days")
+    func acknowledgementsWithoutContext() async {
+        let now = date("2026-12-17T12:00:00Z")
+        let messages = [
+            text("Вчера утром обсуждали условия нового контракта и сроки поставки.", at: date("2026-12-16T10:00:00Z")),
+            text("Спасибо! 👍", at: date("2026-12-17T11:00:00Z"))
+        ]
+        let engine = LocalIntelligenceEngine(useFoundationModels: false)
+        let result = await engine.summarize(messages: messages, conversationTitle: "Chat", now: now, calendar: utc)
+        #expect(result.period?.start == date("2026-12-17T00:00:00Z"))
+        #expect(!result.summaryText.contains("контракта"))
+        #expect(!result.summaryText.contains("Спасибо!"))
+        #expect(ChatIntelligenceContext.summaryContext(messages, now: now, calendar: utc).messages.count == 1)
     }
 
     @Test("Suppresses notifications when account notificationsEnabled is false")

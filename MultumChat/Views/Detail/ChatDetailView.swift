@@ -35,6 +35,7 @@ struct ChatDetailView: View {
     @State private var selectedAttachments: Set<ForwardAttachmentRef> = []
     @State private var pendingForwardPayload: ForwardDragPayload?
     @State private var chatAreaWidth: CGFloat = 680
+    @State private var summaryContentHeight: CGFloat = 80
     @FocusState private var isComposerFocused: Bool
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
@@ -122,7 +123,7 @@ struct ChatDetailView: View {
                 #endif
 
                 if let summary = appState.activeSummary {
-                    aiSummaryBanner(summary)
+                    aiSummaryBanner(summary, availableHeight: proxy.size.height)
                     Divider()
                 }
 
@@ -337,7 +338,7 @@ struct ChatDetailView: View {
                 Button {
                     smartRepliesEnabled = true
                 } label: {
-                    Image(systemName: "text.bubble")
+                    Image(systemName: "sparkles")
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.bordered)
@@ -443,7 +444,7 @@ struct ChatDetailView: View {
         .background(.bar)
     }
 
-    private func aiSummaryBanner(_ summary: IntelligenceSummary) -> some View {
+    private func aiSummaryBanner(_ summary: IntelligenceSummary, availableHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label("Summary", systemImage: "apple.intelligence")
@@ -458,9 +459,23 @@ struct ChatDetailView: View {
                 }
                 .buttonStyle(.plain)
             }
-            Text(summary.summaryText)
-                .font(.caption)
-                .foregroundStyle(.primary)
+            if let period = summary.period {
+                Text("\(period.start, format: .dateTime.day().month(.abbreviated).hour().minute()) – \(period.end, format: .dateTime.day().month(.abbreviated).hour().minute())")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView {
+                Text(summary.summaryText)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        summaryContentHeight = height
+                    }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(summaryContentHeight, max(80, min(280, availableHeight * 0.35))))
         }
         .padding(12)
         .background(Color.purple.opacity(0.08))
@@ -981,7 +996,9 @@ struct ChatDetailView: View {
                 )
             }
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.top, smartRepliesEnabled ? 6 : 12)
+        .padding(.bottom, 12)
         .background(.bar)
         .modifier(ComposerPasteModifier { providers in
             handleItemProvidersPaste(providers)
