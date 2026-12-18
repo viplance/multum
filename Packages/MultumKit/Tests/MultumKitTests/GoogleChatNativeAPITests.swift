@@ -8,6 +8,21 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
         let lock = NSLock()
         var bootstrapCount = 0, historyCount = 0, writeCount = 0, rosterCount = 0
         var rejectHistoryOnce = false, historyEmpty = false, successfulSend = false
+        var replyHistory = false
+        var requestedReadReplies = false
+        static func bodyData(_ request: URLRequest) -> Data {
+            if let body = request.httpBody { return body }
+            guard let stream = request.httpBodyStream else { return Data() }
+            stream.open()
+            defer { stream.close() }
+            var data = Data(), bytes = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&bytes, maxLength: bytes.count)
+                if count <= 0 { break }
+                data.append(contentsOf: bytes.prefix(count))
+            }
+            return data
+        }
         func respond(_ request: URLRequest) -> (Int,Data) {
             lock.lock(); defer { lock.unlock() }
             let path = request.url!.path
@@ -42,10 +57,29 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
             } else if path.hasSuffix("list_topics") {
                 historyCount += 1
                 if rejectHistoryOnce && historyCount == 1 { return (401,Data()) }
-                if !historyEmpty { data = GoogleChatWire.bytes(1,GoogleChatWire.bytes(7,Self.message())) }
+                if !historyEmpty {
+                    var topic = GoogleChatWire.bytes(1, GoogleChatWire.string(2, "original-topic"))
+                        + GoogleChatWire.bytes(7, Self.message())
+                    if replyHistory {
+                        let body = Self.bodyData(request)
+                        requestedReadReplies = body.range(of: GoogleChatWire.number(7, 30)) != nil
+                            && body.range(of: GoogleChatWire.number(6, 30)) != nil
+                        if requestedReadReplies {
+                            let reply = GoogleChatWire.bytes(1, GoogleChatWire.string(2, "reply-id"))
+                                + GoogleChatWire.bytes(2, GoogleChatWire.bytes(1, GoogleChatWire.string(1, "self")))
+                                + GoogleChatWire.number(3, 2_000_000_000_000_001)
+                                + GoogleChatWire.string(10, "A full outgoing reply that must survive subsequent history pages.")
+                            topic += GoogleChatWire.bytes(7, reply)
+                        }
+                    }
+                    data = GoogleChatWire.bytes(1, topic)
+                }
             } else if path.hasSuffix("create_topic") || path.hasSuffix("create_message") {
                 writeCount += 1
                 if successfulSend {
+                    if path.hasSuffix("create_message") {
+                        return (200, Data(GoogleChatWire.bytes(1, Self.message()).base64EncodedString().utf8))
+                    }
                     let topic = GoogleChatWire.bytes(1,GoogleChatWire.string(2,"confirmed-topic")) + GoogleChatWire.number(15,2_000_000_000_000_000)
                     return (200,Data(GoogleChatWire.bytes(1,topic).base64EncodedString().utf8))
                 }
@@ -140,6 +174,41 @@ struct GoogleChatNativeAPITests {
         #expect(sent.threadID == "confirmed-topic")
         #expect(sent.isOutgoing)
         #expect(sent.deliveryStatus == .sent)
+        #expect(GoogleAPIMock.state.writeCount == 1)
+    }
+
+    @Test("Read replies are explicitly requested and partial later pages preserve saved replies")
+    func readReplyHistory() async throws {
+        let (api, session) = client(); defer { session.invalidateAndCancel() }
+        GoogleAPIMock.state.replyHistory = true
+        let conversation = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:dm/test-group", title: "Contact")
+        let messages = try await api.messages(account: account, conversation: conversation, cookies: cookies)
+        #expect(GoogleAPIMock.state.requestedReadReplies)
+        let reply = try #require(messages.first(where: { $0.remoteID == "gchat-reply-id" }))
+        #expect(reply.isOutgoing)
+        #expect(reply.threadID == "original-topic")
+        let store = try SQLiteStore()
+        try await store.upsertAccount(account)
+        try await store.upsertConversation(conversation)
+        try await store.upsertMessages(messages)
+        GoogleAPIMock.state.replyHistory = false
+        let partial = try await api.messages(account: account, conversation: conversation, cookies: cookies)
+        try await store.upsertMessages(partial)
+        let removed = try await store.reconcileMessagesInRange(conversationID: conversation.id,
+            keepingRemoteIDs: Set(partial.map(\.remoteID)), minTimestamp: .distantPast, maxTimestamp: .distantFuture)
+        #expect(removed == 0)
+        #expect(try await store.fetchMessages(conversationID: conversation.id).contains(where: { $0.remoteID == reply.remoteID }))
+    }
+
+    @Test("A confirmed sent reply keeps its parent topic for subsequent synchronization")
+    func sentReplyTopic() async throws {
+        let (api, session) = client(); defer { session.invalidateAndCancel() }
+        GoogleAPIMock.state.successfulSend = true
+        let conversation = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:dm/test-group", title: "Contact")
+        let quoted = Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat,
+                             remoteID: "gchat-root", senderID: "peer", senderName: "Contact", body: "Question", threadID: "original-topic")
+        let reply = try await api.send(account: account, conversation: conversation, text: "Reply", replyTo: quoted, cookies: cookies)
+        #expect(reply.threadID == "original-topic")
         #expect(GoogleAPIMock.state.writeCount == 1)
     }
 

@@ -309,11 +309,6 @@ public final class AppState {
     private var activeTeamsPollTask: Task<Void, Never>?
     private var bufferedConversationsByAccount: [UUID: [NativeConversationUpdate]] = [:]
     private var bufferedMessagesByAccount: [UUID: [(ProviderID, [NativeMessagePayload])]] = [:]
-    private var pendingLatestHistorySyncUntil: [String: Date] = [:]
-
-    private func historySyncKey(accountID: UUID, conversationRemoteID: String) -> String {
-        "\(accountID.uuidString)|\(conversationRemoteID)"
-    }
 
     public init(storageProfile: StorageProfile = .resolveCurrent()) {
         self.storageProfile = storageProfile
@@ -620,8 +615,6 @@ public final class AppState {
             if desc.authStrategy == .qrOrPhone {
                 if acc.providerID == .telegram {
                     isLoadingMessages = true
-                    let syncKey = historySyncKey(accountID: acc.id, conversationRemoteID: conv.remoteID)
-                    pendingLatestHistorySyncUntil[syncKey] = Date().addingTimeInterval(10)
                     nativeProtocols.syncMessages(account: acc, conversation: conv)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
                         guard let self, self.selectedConversationID == id else { return }
@@ -642,16 +635,8 @@ public final class AppState {
                     guard !fetched.isEmpty else { return }
                     Task {
                         try? await store.upsertMessages(fetched)
-                        if result.note == nil, let minTs = fetched.map(\.timestamp).min(),
-                           let maxTs = fetched.map(\.timestamp).max() {
-                            _ = try? await store.reconcileMessagesInRange(
-                                conversationID: conv.id,
-                                keepingRemoteIDs: Set(fetched.map(\.remoteID)),
-                                minTimestamp: minTs,
-                                maxTimestamp: maxTs,
-                                includeNewerThanMax: true
-                            )
-                        }
+                        // A page or a DOM snapshot is not a complete history.
+                        // Missing rows must only be removed by explicit delete events.
                         let persisted = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
                         if let lastMsg = persisted.last {
                             var updatedConv = conv
@@ -682,17 +667,8 @@ public final class AppState {
                         let fetched = try await provider.syncMessages(account: acc, conversation: conv, credentials: creds)
                         if !fetched.isEmpty {
                             try await store.upsertMessages(fetched)
-                            if !(provider is any LiveMessageReceiving),
-                               let minTs = fetched.map(\.timestamp).min(),
-                               let maxTs = fetched.map(\.timestamp).max() {
-                                _ = try? await store.reconcileMessagesInRange(
-                                    conversationID: conv.id,
-                                    keepingRemoteIDs: Set(fetched.map(\.remoteID)),
-                                    minTimestamp: minTs,
-                                    maxTimestamp: maxTs,
-                                    includeNewerThanMax: true
-                                )
-                            }
+                            // syncMessages returns a bounded/incremental page;
+                            // omission is not evidence of a remote deletion.
                             if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
                                 let fetchLimit = max(self.messages.count, self.initialMessagePageSize)
                                 let persisted = (try? await store.fetchMessages(conversationID: id, limit: fetchLimit)) ?? fetched
@@ -1682,7 +1658,6 @@ public final class AppState {
             let previousIDs = Set(previous.map(\.id))
             historyEndNoteByConversation = historyEndNoteByConversation.filter { !previousIDs.contains($0.key) }
             lastOlderLoadByConversation = lastOlderLoadByConversation.filter { !previousIDs.contains($0.key) }
-            pendingLatestHistorySyncUntil = pendingLatestHistorySyncUntil.filter { !$0.key.hasPrefix(id.uuidString + "|") }
             if selectedConversation?.accountID == id {
                 conversationSelectionGeneration = UUID()
                 prefetchTask?.cancel()
@@ -1765,8 +1740,6 @@ public final class AppState {
            let acc = account(for: conv.accountID),
            !acc.isDemo,
            acc.providerID == .telegram {
-            let syncKey = historySyncKey(accountID: acc.id, conversationRemoteID: conv.remoteID)
-            pendingLatestHistorySyncUntil[syncKey] = Date().addingTimeInterval(10)
             nativeProtocols.syncMessages(account: acc, conversation: conv)
         }
         applySyncSummaryConnectionStates(summary)
@@ -1972,35 +1945,13 @@ public final class AppState {
                         try? await store.upsertConversation(updatedConv)
                     }
                 }
-                let syncKey = historySyncKey(accountID: accountID, conversationRemoteID: convRemoteID)
-                var reconciledDeletions = 0
-                if !isLoadingOlderMessages,
-                   let deadline = pendingLatestHistorySyncUntil[syncKey] {
-                    if deadline >= Date() {
-                        if let minTs = mapped.map(\.timestamp).min(),
-                           let maxTs = mapped.map(\.timestamp).max() {
-                            reconciledDeletions = (try? await store.reconcileMessagesInRange(
-                                conversationID: conv.id,
-                                keepingRemoteIDs: Set(mapped.map(\.remoteID)),
-                                minTimestamp: minTs,
-                                maxTimestamp: maxTs,
-                                includeNewerThanMax: true
-                            )) ?? 0
-                        }
-                        if mapped.count > 1 {
-                            pendingLatestHistorySyncUntil.removeValue(forKey: syncKey)
-                        }
-                    } else {
-                        pendingLatestHistorySyncUntil.removeValue(forKey: syncKey)
-                    }
-                }
+                // Native history batches can omit replies and newer live arrivals.
+                // Actual deletions have a dedicated onMessageDeleted callback.
                 if self.selectedConversationID == conv.id {
                     touchedSelected = true
                     if mapped.contains(where: { !$0.isOutgoing }) {
                         selectedHasIncoming = true
                     }
-                } else if reconciledDeletions > 0 {
-                    self.scheduleDebouncedReload()
                 }
             }
         }

@@ -342,7 +342,7 @@ public actor GoogleChatNativeAPI {
 
     public func messages(account: Account, conversation: Conversation, cookies: [String: String]) async throws -> [Message] {
         let ownID = try await identity(account: account, cookies: cookies)
-        let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(8,try GoogleChatWire.group(conversation.remoteID)) + GoogleChatWire.number(2,30) + GoogleChatWire.number(3,30) + GoogleChatWire.number(5,1) + GoogleChatWire.number(5,3)
+        let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(8,try GoogleChatWire.group(conversation.remoteID)) + GoogleChatWire.number(2,30) + GoogleChatWire.number(3,30) + GoogleChatWire.number(6,30) + GoogleChatWire.number(7,30) + GoogleChatWire.number(5,1) + GoogleChatWire.number(5,3)
         let root = try await rpc("list_topics", tag: "dfe.t.lt", body: body, account: account, cookies: cookies)
         let result = Self.parseMessages(root, account: account, conversation: conversation, selfID: ownID)
         logger.info("Google Chat history decoded messages=\(result.count, privacy: .public)")
@@ -375,6 +375,7 @@ public actor GoogleChatNativeAPI {
             let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(1,GoogleChatWire.bytes(4,topic)) + GoogleChatWire.string(2,text) + GoogleChatWire.string(4,localID)
             let created = try await rpc("create_message", tag: "dfe.m.cm", body: body, account: account, cookies: cookies, readOnly: false)
             var topicFields = [Any](repeating: NSNull(),count:7)
+            topicFields[0] = [NSNull(), thread]
             topicFields[6] = [GoogleChatWire.array(created,1)]
             root = [[topicFields]]
         } else {
@@ -463,6 +464,14 @@ public actor GoogleChatNativeAPI {
         _ = try await rpc("update_reaction", tag: "dfe.r.ur", body: body, account: account, cookies: cookies, readOnly: false)
     }
 
+    private static func messageThreadID(_ fields: [Any], topic: [Any]) -> String? {
+        let containerID = GoogleChatWire.string(GoogleChatWire.array(topic, 1), 2)
+        if !containerID.isEmpty { return containerID }
+        let parent = GoogleChatWire.array(GoogleChatWire.array(fields, 1), 1)
+        let messageTopicID = GoogleChatWire.string(GoogleChatWire.array(parent, 4), 2)
+        return messageTopicID.isEmpty ? nil : messageTopicID
+    }
+
     static func parseMessages(_ root: [Any], account: Account, conversation: Conversation, selfID: String) -> [Message] {
         var messages: [Message] = [], seen: Set<String> = []
         for topic in GoogleChatWire.array(root,1).compactMap({ $0 as? [Any] }) {
@@ -475,7 +484,7 @@ public actor GoogleChatNativeAPI {
                 let senderID = GoogleChatWire.string(GoogleChatWire.array(sender,1),1)
                 let time = GoogleChatWire.integer(fields,3)
                 guard !id.isEmpty, !body.isEmpty, time > 0, seen.insert(id).inserted else { continue }
-                messages.append(Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat, remoteID: "gchat-\(id)", senderID: senderID, senderName: senderID == selfID ? "You" : GoogleChatWire.string(sender,2), body: body, timestamp: Date(timeIntervalSince1970: Double(time)/1_000_000), isOutgoing: senderID == selfID, threadID: GoogleChatWire.string(GoogleChatWire.array(topic,1),2)))
+                messages.append(Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat, remoteID: "gchat-\(id)", senderID: senderID, senderName: senderID == selfID ? "You" : GoogleChatWire.string(sender,2), body: body, timestamp: Date(timeIntervalSince1970: Double(time)/1_000_000), isOutgoing: senderID == selfID, threadID: Self.messageThreadID(fields, topic: topic)))
             }
         }
         // Read receipts are part of the same typed list_topics response (field 6).

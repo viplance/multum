@@ -1198,16 +1198,18 @@ public actor SQLiteStore {
         return convID
     }
 
-    /// Removes local messages inside the synced window that are no longer present on the server.
+    /// Only a caller-confirmed complete server snapshot can infer deletions.
+    /// Paginated history, topic lists and native batches are incomplete by default.
     @discardableResult
     public func reconcileMessagesInRange(
         conversationID: UUID,
         keepingRemoteIDs: Set<String>,
         minTimestamp: Date,
         maxTimestamp: Date,
-        includeNewerThanMax: Bool = true
+        includeNewerThanMax: Bool = false,
+        isCompleteSnapshot: Bool = false
     ) throws -> Int {
-        guard !keepingRemoteIDs.isEmpty else { return 0 }
+        guard isCompleteSnapshot, !keepingRemoteIDs.isEmpty else { return 0 }
         let sql = includeNewerThanMax
             ? "SELECT id, remote_id FROM messages WHERE conversation_id = ? AND timestamp >= ? AND remote_id NOT LIKE 'local-%';"
             : "SELECT id, remote_id FROM messages WHERE conversation_id = ? AND timestamp >= ? AND timestamp <= ? AND remote_id NOT LIKE 'local-%';"

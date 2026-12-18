@@ -177,12 +177,21 @@ struct SQLiteStoreTests {
 
         try await store.upsertMessages([older, kept, deletedMiddle, deletedNewest, localOptimistic])
 
+        // A partial page may surround a missing reply and race newer arrivals.
+        let incompleteCount = try await store.reconcileMessagesInRange(
+            conversationID: conv.id, keepingRemoteIDs: ["m1"],
+            minTimestamp: t1, maxTimestamp: t2
+        )
+        #expect(incompleteCount == 0)
+        #expect(try await store.fetchMessages(conversationID: conv.id).count == 5)
+
         let deletedCount = try await store.reconcileMessagesInRange(
             conversationID: conv.id,
             keepingRemoteIDs: ["m1"],
             minTimestamp: t1,
             maxTimestamp: t2,
-            includeNewerThanMax: true
+            includeNewerThanMax: true,
+            isCompleteSnapshot: true
         )
         #expect(deletedCount == 2)
 
