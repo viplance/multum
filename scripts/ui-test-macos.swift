@@ -31,6 +31,12 @@ func findFirst(_ el: AXUIElement, where pred: (AXUIElement, String, String) -> B
     return nil
 }
 
+func isMessageBody(_ el: AXUIElement) -> Bool {
+    var identifierRef: CFTypeRef?
+    AXUIElementCopyAttributeValue(el, kAXIdentifierAttribute as CFString, &identifierRef)
+    return (identifierRef as? String) == "chat-message-body"
+}
+
 func clickAt(_ pt: CGPoint, right: Bool = false) {
     let downType: CGEventType = right ? .rightMouseDown : .leftMouseDown
     let upType: CGEventType = right ? .rightMouseUp : .leftMouseUp
@@ -125,8 +131,23 @@ func runTest() -> Int32 {
         return 1
     }
     let sf = getFrame(sidebarScroll)
+    let openStarted = Date()
     clickAt(CGPoint(x: sf.midX, y: sf.minY + 135))
-    usleep(800_000)
+    var firstMessage: AXUIElement?
+    for _ in 0..<40 {
+        firstMessage = findFirst(win, where: { el, role, _ in
+            role == "AXStaticText" && isMessageBody(el) && getFrame(el).minX > sf.maxX
+        })
+        if firstMessage != nil { break }
+        usleep(25_000)
+    }
+    let firstPageLatency = Date().timeIntervalSince(openStarted)
+    print("[FIRST_PAGE] seconds=\(firstPageLatency)")
+    guard firstMessage != nil, firstPageLatency < 1 else {
+        fputs("FAIL: Local messages did not appear within one second.\n", stderr)
+        return 1
+    }
+    usleep(300_000)
 
     let before = snapshot("AFTER_SELECT_CHAT")
     guard !before.composer.isEmpty, before.window.contains(before.composer) else {
@@ -139,7 +160,7 @@ func runTest() -> Int32 {
     func collectTexts(_ el: AXUIElement, minX: CGFloat, maxY: CGFloat) {
         var roleRef: CFTypeRef?
         AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
-        if (roleRef as? String) == "AXStaticText" {
+        if (roleRef as? String) == "AXStaticText", isMessageBody(el) {
             let f = getFrame(el)
             if f.minX > minX && f.height > 8 && f.maxY < maxY {
                 allTexts.append(el)
@@ -202,7 +223,7 @@ func runTest() -> Int32 {
         func collectChatTexts(_ el: AXUIElement) {
             var roleRef: CFTypeRef?
             AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
-            if (roleRef as? String) == "AXStaticText" {
+            if (roleRef as? String) == "AXStaticText", isMessageBody(el) {
                 let f = getFrame(el)
                 if f.minX > sf.maxX + 20 && f.height > 8 && f.maxY < snap.composer.minY - 12 {
                     chatTexts.append(el)
@@ -248,7 +269,7 @@ func runTest() -> Int32 {
     func collectDelayedTexts(_ el: AXUIElement) {
         var roleRef: CFTypeRef?
         AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
-        if (roleRef as? String) == "AXStaticText" {
+        if (roleRef as? String) == "AXStaticText", isMessageBody(el) {
             let f = getFrame(el)
             if f.minX > sf.maxX + 20 && f.height > 8 && f.maxY < delayedSnap.composer.minY - 12 {
                 delayedTexts.append(el)

@@ -181,9 +181,11 @@ public actor SQLiteStore {
         try refreshConversationPreview(conversationID: message.conversationID)
     }
 
-    public init(path: String = ":memory:") throws {
+    /// Read-only connections share committed WAL snapshots without queueing
+    /// behind this store's history imports or running schema migrations.
+    public init(path: String = ":memory:", readOnly: Bool = false) throws {
         self.path = path
-        if path != ":memory:" {
+        if !readOnly, path != ":memory:" {
             let url = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
@@ -192,13 +194,17 @@ public actor SQLiteStore {
         }
 
         var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let flags = (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) | SQLITE_OPEN_FULLMUTEX
         if sqlite3_open_v2(path, &handle, flags, nil) != SQLITE_OK {
             let err = handle.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "Unknown error"
             sqlite3_close(handle)
             throw SQLiteStoreError.openFailed(err)
         }
         self.handleBox = SQLiteHandleBox(handle)
+        if readOnly {
+            try Self.executeRaw(db: handle, sql: "PRAGMA query_only = ON;")
+            return
+        }
         try Self.configurePragmas(db: handle)
         try Self.createSchema(db: handle)
         try Self.migrateSchema(db: handle)

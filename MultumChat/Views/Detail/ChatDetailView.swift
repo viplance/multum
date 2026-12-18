@@ -477,13 +477,6 @@ struct ChatDetailView: View {
         .background(Color.purple.opacity(0.08))
     }
 
-    private var tailReactionsSignature: String {
-        appState.messages.suffix(3).map { msg in
-            let reactionList = msg.reactions.map { "\($0.emoji):\($0.senderID)" }.joined(separator: ",")
-            return "\(msg.id.uuidString):\(reactionList)"
-        }.joined(separator: "|")
-    }
-
     private var standardMessageStream: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -658,10 +651,12 @@ struct ChatDetailView: View {
             }
             .environment(\.chatIsScrolling, isMessageStreamScrolling)
             .onScrollPhaseChange { _, phase in
-                isMessageStreamScrolling = phase != .idle
+                isMessageStreamScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
             }
             .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(isMessageStreamScrolling || !appState.isSelectedChatNearBottom ? .top : .bottom, for: .sizeChanges)
+            // A nil size-change anchor preserves the viewport while reading history.
+            // Switching to .top here moves the viewport when lazy rows resize.
+            .defaultScrollAnchor(appState.isSelectedChatNearBottom ? .bottom : nil, for: .sizeChanges)
             .onGeometryChange(for: CGFloat.self) { geo in
                 geo.size.width
             } action: { _, newWidth in
@@ -672,22 +667,20 @@ struct ChatDetailView: View {
             .onScrollGeometryChange(for: Bool.self) { geo in
                 geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height) <= 140
             } action: { _, nearBottom in
-                // Report only threshold crossings, rather than invalidating the chat on every pixel.
+                // Only a user scroll may release the bottom anchor. Layout changes
+                // (reactions, reply composer, lazy row measurement) are not scrolling intent.
+                guard isMessageStreamScrolling else { return }
                 if appState.isSelectedChatNearBottom != nearBottom {
                     appState.setSelectedChatNearBottom(nearBottom)
                 }
             }
-            .id(conversation.id)
             .onAppear {
                 if appState.messages.last?.id != nil {
                     loadedStreamConversationID = conversation.id
-                    appState.setSelectedChatNearBottom(true)
+                    scheduleInitialBottomScroll(proxy: proxy)
                 } else {
                     loadedStreamConversationID = nil
                 }
-            }
-            .onChange(of: conversation.id) { _, _ in
-                loadedStreamConversationID = nil
             }
             .onChange(of: appState.messages.last?.id) { oldID, lastID in
                 guard lastID != nil else { return }
@@ -695,19 +688,16 @@ struct ChatDetailView: View {
                 loadedStreamConversationID = conversation.id
                 if isIncrementalUpdate {
                     if appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true {
-                        scrollToBottom(proxy: proxy, animated: true)
+                        scheduleStickyBottomScroll(proxy: proxy, animated: true)
                     }
                 } else {
-                    appState.setSelectedChatNearBottom(true)
-                    scrollToBottom(proxy: proxy, animated: false)
-                }
-            }
-            .onChange(of: tailReactionsSignature) { _, _ in
-                if loadedStreamConversationID == conversation.id && appState.isSelectedChatNearBottom {
-                    scrollToBottom(proxy: proxy, animated: true)
+                    scheduleInitialBottomScroll(proxy: proxy)
                 }
             }
         }
+        // Recreate the reader as well as its scroll view. A proxy and pending
+        // initial layout must never carry over from the previously selected chat.
+        .id(conversation.id)
     }
 
     private func scheduleInitialBottomScroll(proxy: ScrollViewProxy) {
@@ -716,17 +706,23 @@ struct ChatDetailView: View {
     }
 
     private func scheduleStickyBottomScroll(proxy: ScrollViewProxy, animated: Bool) {
+        appState.setSelectedChatNearBottom(true)
         let targetConversationID = conversation.id
         scrollToBottom(proxy: proxy, animated: animated)
         Task { @MainActor in
             await Task.yield()
-            guard conversation.id == targetConversationID, !appState.messages.isEmpty else { return }
+            guard appState.selectedConversationID == targetConversationID,
+                  !isMessageStreamScrolling, !appState.messages.isEmpty else { return }
             scrollToBottom(proxy: proxy, animated: false)
         }
     }
 
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
-        proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+        var transaction = Transaction(animation: animated ? .easeOut(duration: 0.2) : nil)
+        transaction.disablesAnimations = !animated
+        withTransaction(transaction) {
+            proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+        }
     }
 
     @ViewBuilder
@@ -763,6 +759,7 @@ struct ChatDetailView: View {
                 .padding(.bottom, 6)
                 .onAppear {
                     guard loadedStreamConversationID == conversation.id,
+                          !appState.isSelectedChatNearBottom,
                           !appState.isLoadingMessages,
                           !appState.isLoadingOlderMessages else {
                         return

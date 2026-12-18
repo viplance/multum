@@ -385,6 +385,7 @@ struct MessageBubbleView: View {
                                     .foregroundStyle(.white)
                             }
                             Text(Self.linkifiedBody(callEventPresentation?.text ?? message.body, isOutgoing: message.isOutgoing))
+                                .accessibilityIdentifier("chat-message-body")
                         }
                             .font(.body)
                             .foregroundStyle(message.isOutgoing ? .white : .primary)
