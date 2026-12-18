@@ -5,6 +5,77 @@ import Foundation
 @Suite("SQLiteStore Multi-Account & FTS5")
 struct SQLiteStoreTests {
 
+    @Test("A quote expands the recent window through its target and keeps the latest messages")
+    func expandsRecentWindow() async throws {
+        let store = try SQLiteStore()
+        let account = Account(providerID: .teams, displayName: "Test", accountIdentifier: "me")
+        let chat = Conversation(accountID: account.id, providerID: .teams, remoteID: "chat", title: "Chat")
+        try await store.upsertAccount(account)
+        try await store.upsertConversation(chat)
+        let messages = (0..<240).map { index in
+            Message(conversationID: chat.id, accountID: account.id, providerID: .teams,
+                    remoteID: "message-\(index)", senderID: "peer", senderName: "Peer", body: "Message \(index)",
+                    timestamp: Date(timeIntervalSince1970: Double(index)))
+        }
+        try await store.upsertMessages(messages)
+        let initial = try await store.fetchMessages(conversationID: chat.id, limit: 20)
+        #expect(!initial.contains(where: { $0.id == messages[100].id }))
+        let expanded = try #require(await store.fetchMessagesIncluding(remoteID: "message-100", conversationID: chat.id))
+        #expect(expanded.first?.id == messages[90].id)
+        #expect(expanded.last?.id == messages.last?.id)
+        #expect(expanded.count == 150)
+        #expect(Set(expanded.map(\.id)).count == expanded.count)
+        // Regular recent-window refresh keeps the target after the jump.
+        let refreshed = try await store.fetchMessages(conversationID: chat.id, limit: expanded.count)
+        #expect(refreshed.contains(where: { $0.id == messages[100].id }))
+        let byLocalID = try #require(await store.fetchMessagesIncluding(remoteID: messages[100].id.uuidString, conversationID: chat.id))
+        #expect(byLocalID.map(\.id) == expanded.map(\.id))
+    }
+
+    @Test("Missing or other-account references never navigate to an unrelated message")
+    func conversationScope() async throws {
+        let store = try SQLiteStore()
+        var chats: [Conversation] = []
+        for label in ["One", "Two"] {
+            let account = Account(providerID: .telegram, displayName: label, accountIdentifier: label)
+            let chat = Conversation(accountID: account.id, providerID: .telegram, remoteID: "same-chat", title: label)
+            try await store.upsertAccount(account)
+            try await store.upsertConversation(chat)
+            chats.append(chat)
+        }
+        let original = Message(conversationID: chats[0].id, accountID: chats[0].accountID, providerID: .telegram,
+                               remoteID: "original", senderID: "peer", senderName: "Peer", body: "Quoted text")
+        try await store.upsertMessages([original])
+        #expect(try await store.fetchMessagesIncluding(remoteID: "original", conversationID: chats[1].id) == nil)
+        #expect(try await store.fetchMessagesIncluding(remoteID: original.id.uuidString, conversationID: chats[1].id) == nil)
+        #expect(try await store.fetchMessagesIncluding(remoteID: "missing", conversationID: chats[0].id) == nil)
+    }
+
+
+    @Test("Sender lookup ignores groups, duplicate display names and other accounts")
+    func stableIdentity() async throws {
+        let store = try SQLiteStore()
+        let first = Account(providerID: .teams, displayName: "First", accountIdentifier: "one")
+        let other = Account(providerID: .teams, displayName: "Other", accountIdentifier: "two")
+        for account in [first, other] { try await store.upsertAccount(account) }
+        let correct = Conversation(accountID: first.id, providerID: .teams, remoteID: "dm-a", title: "Alex")
+        let sameName = Conversation(accountID: first.id, providerID: .teams, remoteID: "dm-b", title: "Alex")
+        let group = Conversation(accountID: first.id, providerID: .teams, remoteID: "group", title: "Group", isGroup: true)
+        let otherAccount = Conversation(accountID: other.id, providerID: .teams, remoteID: "dm-a", title: "Alex")
+        for (chat, sender) in [(correct, "peer-a"), (sameName, "peer-b"), (group, "peer-a"), (otherAccount, "peer-a")] {
+            try await store.upsertConversation(chat)
+            try await store.upsertMessages([Message(conversationID: chat.id, accountID: chat.accountID, providerID: .teams,
+                remoteID: "message-" + chat.remoteID, senderID: sender, senderName: "Alex", body: "Hello")])
+        }
+        #expect(try await store.fetchConversations(accountID: first.id, directParticipantID: "peer-a").first?.id == correct.id)
+        #expect(try await store.fetchConversations(accountID: other.id, directParticipantID: "peer-a").first?.id == otherAccount.id)
+        #expect(try await store.fetchConversations(accountID: first.id, directParticipantID: "Alex").isEmpty)
+        #expect(try await store.fetchConversations(accountID: first.id, providerID: .teams, remoteID: correct.remoteID, directParticipantID: "peer-a").first?.id == correct.id)
+        #expect(try await store.fetchConversations(accountID: first.id, remoteID: sameName.remoteID, directParticipantID: "peer-a").isEmpty)
+    }
+
+
+
     @Test("Summary date-range query reads the whole period beyond the chat page limit")
     func summaryDateRangeQuery() async throws {
         let store = try SQLiteStore(path: ":memory:")

@@ -60,6 +60,10 @@ func cleanupTestInstances() {
 }
 
 func runTest() -> Int32 {
+    guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.loginwindow" else {
+        fputs("FAIL: The macOS session is locked; unlock it before running UI tests.\n", stderr)
+        return 1
+    }
     guard AXIsProcessTrusted() else {
         fputs("FAIL: Accessibility permission (AXIsProcessTrusted) is required to run macOS UI e2e tests.\n", stderr)
         return 1
@@ -286,6 +290,47 @@ func runTest() -> Int32 {
         fputs("FAIL: Chat messages disappeared 3 seconds after opening chat.\n", stderr)
         return 2
     }
+
+    // Quote buttons must actually navigate and identify the original bubble.
+    guard let telegramRow = findFirst(win, where: { el, role, _ in
+        guard role == "AXStaticText" else { return false }
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &value)
+        return (value as? String) == "Swift Apple Silicon Guild" && getFrame(el).maxX < sf.maxX
+    }) else {
+        fputs("FAIL: Demo chat with a quoted message was not found.\n", stderr)
+        return 2
+    }
+    let rowFrame = getFrame(telegramRow)
+    clickAt(CGPoint(x: rowFrame.midX, y: rowFrame.midY))
+    var quoteButton: AXUIElement?
+    for _ in 0..<40 {
+        quoteButton = findFirst(win, where: { _, role, id in role == "AXButton" && id == "chat-message-quote" })
+        if quoteButton != nil { break }
+        usleep(25_000)
+    }
+    guard let quoteButton else {
+        fputs("FAIL: Quote navigation button was not found.\n", stderr)
+        return 2
+    }
+    let quoteFrame = getFrame(quoteButton)
+    clickAt(CGPoint(x: quoteFrame.midX, y: quoteFrame.midY))
+    var original: AXUIElement?
+    for _ in 0..<30 {
+        original = findFirst(win, where: { el, role, _ in
+            guard role == "AXStaticText", isMessageBody(el) else { return false }
+            var hint: CFTypeRef?
+            AXUIElementCopyAttributeValue(el, kAXHelpAttribute as CFString, &hint)
+            return !(hint as? String ?? "").isEmpty
+        })
+        if original != nil { break }
+        usleep(30_000)
+    }
+    guard let original, before.window.contains(getFrame(original)), getFrame(original).minX > sf.maxX else {
+        fputs("FAIL: Clicking the quote did not reveal and highlight its original message.\n", stderr)
+        return 2
+    }
+    print("PASS: Quote click revealed and highlighted the original message.")
 
     print("PASS: macOS chat reaction layout e2e test succeeded.")
     return 0

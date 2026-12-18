@@ -20,6 +20,9 @@ struct MessageBubbleView: View {
     var galleryItems: [MediaGalleryItem]? = nil
     var chatAreaWidth: CGFloat = 680
     let onReply: () -> Void
+    var onSenderTap: (() -> Void)? = nil
+    var onQuoteTap: (() -> Void)? = nil
+    var isQuoteTargetHighlighted = false
     var onReact: ((String) -> Void)? = nil
     var onDelete: (() -> Void)? = nil
     var onEdit: (() -> Void)? = nil
@@ -310,35 +313,52 @@ struct MessageBubbleView: View {
 
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
                 if showSenderName {
-                    Text(message.senderName)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color(hex: brandHex))
-                        .padding(.horizontal, 4)
+                    Button {
+                        onSenderTap?()
+                    } label: {
+                        Text(message.senderName)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color(hex: brandHex))
+                            .padding(.horizontal, 4)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onSenderTap == nil)
+                    .help(L("Open personal chat"))
+                    .accessibilityLabel(message.senderName)
+                    .accessibilityIdentifier("chat-sender-name")
                 }
 
                 VStack(alignment: (isVoiceOnlyMessage || isStickerOnlyMessage) ? .trailing : .leading, spacing: (isVoiceOnlyMessage || isStickerOnlyMessage) ? 2 : 6) {
                     if message.replyToMessageID != nil {
-                        HStack(alignment: .top, spacing: 6) {
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(message.isOutgoing ? Color.white.opacity(0.85) : Color(hex: brandHex))
-                                .frame(width: 3)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(quoteSenderDisplay)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(message.isOutgoing ? Color.white : Color(hex: brandHex))
-                                    .lineLimit(1)
-                                Text(quoteSnippetDisplay)
-                                    .font(.caption2)
-                                    .foregroundStyle(message.isOutgoing ? .white.opacity(0.88) : .secondary)
-                                    .lineLimit(2)
+                        Button {
+                            onQuoteTap?()
+                        } label: {
+                            HStack(alignment: .top, spacing: 6) {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(message.isOutgoing ? Color.white.opacity(0.85) : Color(hex: brandHex))
+                                    .frame(width: 3)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(quoteSenderDisplay)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(message.isOutgoing ? Color.white : Color(hex: brandHex))
+                                        .lineLimit(1)
+                                    Text(quoteSnippetDisplay)
+                                        .font(.caption2)
+                                        .foregroundStyle(message.isOutgoing ? .white.opacity(0.88) : .secondary)
+                                        .lineLimit(2)
+                                }
                             }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(message.isOutgoing ? Color.black.opacity(0.16) : Color.secondary.opacity(0.1))
+                            )
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(message.isOutgoing ? Color.black.opacity(0.16) : Color.secondary.opacity(0.1))
-                        )
+                        .buttonStyle(.plain)
+                        .disabled(onQuoteTap == nil)
+                        .accessibilityLabel(L("Go to original message"))
+                        .accessibilityIdentifier("chat-message-quote")
                     }
 
                     if let items = resolvedGalleryItems {
@@ -390,6 +410,7 @@ struct MessageBubbleView: View {
                                 // including replies whose quote also consumes height.
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("chat-message-body")
+                                .accessibilityHint(isQuoteTargetHighlighted ? L("Original message") : "")
                         }
                             .font(.body)
                             .foregroundStyle(message.isOutgoing ? .white : .primary)
@@ -442,7 +463,7 @@ struct MessageBubbleView: View {
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(isMessageSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                        .strokeBorder(isMessageSelected || isQuoteTargetHighlighted ? Color.accentColor : Color.clear, lineWidth: 2)
                 )
                 .modifier(OptionalDraggableModifier(payload: dragPayload))
 

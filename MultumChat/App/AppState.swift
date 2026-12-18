@@ -130,6 +130,7 @@ public final class AppState {
     }
     private var conversationSelectionGeneration = UUID()
     public var selectedConversationID: UUID?
+    private var participantNavigationGeneration = UUID()
     private var storedMessages: [Message] = []
     private var optimisticReactions: [UUID: MessageReaction] = [:]
     @ObservationIgnored private var reactionTasks: [UUID: Task<Void, Never>] = [:]
@@ -729,6 +730,71 @@ public final class AppState {
         selectedConversationID = nil
         lastSyncBanner = nil
         await selectConversation(id)
+    }
+
+    /// Resolve an existing personal chat, then use the ordinary selection path.
+    public func selectConversation(withParticipant message: Message) async {
+        guard let reader = messageReader ?? store, let source = selectedConversation,
+              source.isGroup, source.id == message.conversationID,
+              source.accountID == message.accountID, source.providerID == message.providerID,
+              !message.isOutgoing else { return }
+        let senderID = message.senderID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !senderID.isEmpty else { return }
+        let selection = conversationSelectionGeneration
+        let navigation = UUID()
+        participantNavigationGeneration = navigation
+        do {
+            let destination = try await reader.fetchConversations(accountID: source.accountID,
+                providerID: source.providerID, directParticipantID: senderID).first
+            guard !Task.isCancelled, selectedConversationID == source.id,
+                  conversationSelectionGeneration == selection, participantNavigationGeneration == navigation else { return }
+            guard let destination else {
+                lastSyncBanner = L("A personal chat with this participant is not available in local history.")
+                return
+            }
+            if !conversations.contains(where: { $0.id == destination.id }) { conversations.append(destination) }
+            await selectConversation(destination.id)
+        } catch {
+            guard !Task.isCancelled, selectedConversationID == source.id,
+                  conversationSelectionGeneration == selection, participantNavigationGeneration == navigation else { return }
+            lastSyncBanner = error.localizedDescription
+        }
+    }
+
+    /// Resolve a quote within the selected conversation, loading local history
+    /// on demand without replacing newer live messages or another chat's state.
+    public func revealQuotedMessage(remoteID: String, conversationID: UUID) async -> UUID? {
+        guard selectedConversationID == conversationID else { return nil }
+        if let target = messages.first(where: { $0.remoteID == remoteID || $0.id.uuidString == remoteID }) {
+            setSelectedChatNearBottom(false)
+            return target.id
+        }
+        guard let reader = messageReader ?? store else { return nil }
+        let generation = conversationSelectionGeneration
+        do {
+            let loaded = try await reader.fetchMessagesIncluding(remoteID: remoteID, conversationID: conversationID)
+            guard !Task.isCancelled, selectedConversationID == conversationID,
+                  conversationSelectionGeneration == generation else { return nil }
+            guard let loaded, let target = loaded.first(where: { $0.remoteID == remoteID || $0.id.uuidString == remoteID }) else {
+                lastSyncBanner = L("Original message is not available in local history.")
+                return nil
+            }
+            var merged = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            // Visible state may have received newer reactions/messages during the read.
+            for message in messages { merged[message.id] = message }
+            setSelectedChatNearBottom(false)
+            messages = merged.values.sorted {
+                $0.timestamp == $1.timestamp ? $0.id.uuidString < $1.id.uuidString : $0.timestamp < $1.timestamp
+            }
+            hasMoreLocalMessagesByConversation[conversationID] = true
+            cacheMessages(messages, for: conversationID)
+            return target.id
+        } catch {
+            guard !Task.isCancelled, selectedConversationID == conversationID,
+                  conversationSelectionGeneration == generation else { return nil }
+            lastSyncBanner = error.localizedDescription
+            return nil
+        }
     }
 
     public func loadOlderMessagesForSelectedConversation(force: Bool = false) {

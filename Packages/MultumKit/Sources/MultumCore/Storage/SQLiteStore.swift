@@ -680,11 +680,18 @@ public actor SQLiteStore {
         }
     }
 
-    public func fetchConversations(accountID: UUID? = nil, providerID: ProviderID? = nil, remoteID: String? = nil) throws -> [Conversation] {
+    public func fetchConversations(accountID: UUID? = nil, providerID: ProviderID? = nil, remoteID: String? = nil,
+                                   directParticipantID: String? = nil) throws -> [Conversation] {
         var clauses: [String] = []
         if accountID != nil { clauses.append("account_id = ?") }
         if providerID != nil { clauses.append("provider_id = ?") }
         if remoteID != nil { clauses.append("remote_id = ?") }
+        if directParticipantID != nil {
+            // Participant IDs and chat IDs are different in several protocols.
+            // Match saved incoming-message identity, never a display name.
+            clauses.append("is_group = 0")
+            clauses.append("(remote_id = ? OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id AND m.account_id = conversations.account_id AND m.is_outgoing = 0 AND m.sender_id = ?))")
+        }
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let sql = """
         SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence, participant_count
@@ -703,7 +710,14 @@ public actor SQLiteStore {
             sqlite3_bind_text(stmt, bindIdx, providerID.rawValue, -1, SQLITE_TRANSIENT)
             bindIdx += 1
         }
-        if let remoteID { sqlite3_bind_text(stmt, bindIdx, remoteID, -1, SQLITE_TRANSIENT) }
+        if let remoteID {
+            sqlite3_bind_text(stmt, bindIdx, remoteID, -1, SQLITE_TRANSIENT)
+            bindIdx += 1
+        }
+        if let directParticipantID {
+            sqlite3_bind_text(stmt, bindIdx, directParticipantID, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, bindIdx + 1, directParticipantID, -1, SQLITE_TRANSIENT)
+        }
 
         var results: [Conversation] = []
         let decoder = JSONDecoder()
@@ -1452,6 +1466,22 @@ public actor SQLiteStore {
         sqlite3_bind_int(stmt, parameter, Int32(clamping: limit))
 
         return Array(decodeMessageRows(stmt).reversed())
+    }
+
+    /// Expand the recent window only on explicit quote navigation. Keeping a
+    /// contiguous tail lets regular refreshes preserve the navigated position.
+    public func fetchMessagesIncluding(remoteID: String, conversationID: UUID, olderContext: Int = 10) throws -> [Message]? {
+        let statement = try prepare("SELECT timestamp FROM messages WHERE conversation_id = ? AND (remote_id = ? OR id = ?) LIMIT 1;")
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(statement, 2, remoteID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(statement, 3, remoteID, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        let timestamp = Date(timeIntervalSince1970: sqlite3_column_double(statement, 0))
+        let tail = try fetchMessages(conversationID: conversationID, limit: -1, sinceTimestamp: timestamp)
+        let context = olderContext > 0
+            ? try fetchMessages(conversationID: conversationID, limit: olderContext, beforeTimestamp: timestamp) : []
+        return context + tail
     }
 
     /// Full-text search across messages via FTS5, returning matching conversation IDs.
