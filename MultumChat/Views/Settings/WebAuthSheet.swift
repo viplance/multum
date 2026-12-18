@@ -443,6 +443,9 @@ struct WebAuthSheet: View {
             if let graph = tokens.graphToken, !graph.isEmpty {
                 map["_teams_graph_token"] = graph
             }
+            if let presence = tokens.presenceToken, !presence.isEmpty {
+                map["_teams_presence_token"] = presence
+            }
         }
         guard !didComplete else { return }
         didComplete = true

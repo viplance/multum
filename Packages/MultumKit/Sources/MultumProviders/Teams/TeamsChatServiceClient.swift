@@ -69,6 +69,12 @@ public enum TeamsChatServiceClient: Sendable {
         return raw.isEmpty ? nil : raw
     }
 
+    public static func presenceToken(from credentials: AccountCredentials) -> String? {
+        let raw = (credentials.cookies["_teams_presence_token"] ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : raw
+    }
+
     private static func regionFromBaseURL(_ baseURL: String) -> String? {
         let lower = baseURL.lowercased()
         if let range = lower.range(of: "/api/chatsvc/") {
@@ -187,27 +193,36 @@ public enum TeamsChatServiceClient: Sendable {
                 }
             }
         }
+        let presencesToken = presenceToken(from: credentials)
         let peerMRIs = Array(Set(parsed.compactMap { entry -> String? in
             guard !entry.conversation.isGroup, let mri = entry.peerMRI, !mri.isEmpty else { return nil }
             return mri
         }))
+        var presenceCount = 0
         if !peerMRIs.isEmpty {
             let presences = await fetchPresences(
                 mris: peerMRIs,
                 skypeToken: token,
                 mtToken: bearer,
-                graphToken: graph
+                graphToken: graph,
+                presenceToken: presencesToken,
+                cookieHeader: cookies
+            )
+            presenceCount = presences.count
+            let lowerPresences = Dictionary(
+                presences.map { ($0.key.lowercased(), $0.value) },
+                uniquingKeysWith: { first, _ in first }
             )
             for idx in parsed.indices {
                 if !parsed[idx].conversation.isGroup,
                    let mri = parsed[idx].peerMRI,
-                   let presence = presences[mri] {
+                   let presence = lowerPresences[mri.lowercased()] {
                     parsed[idx].conversation.presence = presence
                 }
             }
         }
 
-        logger.info("Teams syncConversations: \(parsed.count) chats, \(loadedCount) avatars cached (mtToken=\(bearer != nil), graph=\(graph != nil), mtURL=\(mtURL != nil), region=\(region ?? "none", privacy: .public))")
+        logger.info("Teams syncConversations: \(parsed.count) chats, \(loadedCount) avatars cached, \(presenceCount)/\(peerMRIs.count) presences (mtToken=\(bearer != nil), graph=\(graph != nil), presence=\(presencesToken != nil), mtURL=\(mtURL != nil), region=\(region ?? "none", privacy: .public))")
 
         return parsed.map(\.conversation)
     }
@@ -216,7 +231,9 @@ public enum TeamsChatServiceClient: Sendable {
         mris: [String],
         skypeToken: String,
         mtToken: String?,
-        graphToken: String?
+        graphToken: String?,
+        presenceToken: String? = nil,
+        cookieHeader: String? = nil
     ) async -> [String: UserPresence] {
         guard !mris.isEmpty else { return [:] }
         let body = mris.map { ["mri": $0] }
@@ -224,42 +241,143 @@ public enum TeamsChatServiceClient: Sendable {
 
         let endpoints = [
             "https://presence.teams.microsoft.com/v1/presence/getpresence/",
+            "https://teams.cloud.microsoft/api/presence/v1/presence/getpresence/",
             "https://presence.teams.live.com/v1/presence/getpresence/"
         ]
-        var authHeaders: [(String, String)] = []
+        var authAttempts: [(label: String, cloudMicrosoftOnly: Bool, headers: [(String, String)])] = []
+        if let presenceToken, !presenceToken.isEmpty {
+            authAttempts.append(("presenceBearer", false, [("Authorization", "Bearer \(presenceToken)")]))
+        }
         if let mtToken, !mtToken.isEmpty {
-            authHeaders.append(("Authorization", "Bearer \(mtToken)"))
+            authAttempts.append(("mtBearer", false, [("Authorization", "Bearer \(mtToken)")]))
+        }
+        if let cookieHeader, !cookieHeader.isEmpty {
+            authAttempts.append(("cookie", true, [("Cookie", cookieHeader), ("Referer", "https://teams.cloud.microsoft/")]))
         }
         if let graphToken, !graphToken.isEmpty {
-            authHeaders.append(("Authorization", "Bearer \(graphToken)"))
+            authAttempts.append(("graphBearer", false, [("Authorization", "Bearer \(graphToken)")]))
         }
-        authHeaders.append(("x-skypetoken", skypeToken))
+        if !skypeToken.isEmpty {
+            authAttempts.append(("skypeToken", false, [("x-skypetoken", skypeToken)]))
+        }
 
+        var lastFailures: [String] = []
         for endpoint in endpoints {
             guard let url = URL(string: endpoint) else { continue }
-            for (headerName, headerValue) in authHeaders {
+            let isCloudMicrosoft = url.host?.lowercased().hasSuffix("teams.cloud.microsoft") == true
+            for attempt in authAttempts {
+                if attempt.cloudMicrosoftOnly && !isCloudMicrosoft { continue }
                 var req = URLRequest(url: url)
                 req.httpMethod = "POST"
                 req.timeoutInterval = 10
                 req.httpBody = bodyData
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.setValue(headerValue, forHTTPHeaderField: headerName)
-                guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                      let http = resp as? HTTPURLResponse,
-                      (200..<300).contains(http.statusCode) else {
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                for (headerName, headerValue) in attempt.headers {
+                    req.setValue(headerValue, forHTTPHeaderField: headerName)
+                }
+                // Presence redirects to an account's regional server with HTTP 301.
+                // URLSession otherwise changes POST to GET and drops the bearer token.
+                let redirectDelegate = TeamsPresenceRedirectDelegate(request: req)
+                guard let (data, resp) = try? await URLSession.shared.data(for: req, delegate: redirectDelegate),
+                      let http = resp as? HTTPURLResponse else {
+                    lastFailures.append("\(url.host ?? "?")/\(attempt.label)=neterr")
+                    continue
+                }
+                guard (200..<300).contains(http.statusCode) else {
+                    lastFailures.append("\(url.host ?? "?")/\(attempt.label)=\(http.statusCode)")
                     continue
                 }
                 let parsed = parsePresenceJSON(data)
                 if !parsed.isEmpty {
                     return parsed
                 }
+                lastFailures.append("\(url.host ?? "?")/\(attempt.label)=200-empty")
             }
+        }
+
+        if let graphToken, !graphToken.isEmpty {
+            let graphPresences = await fetchGraphPresences(mris: mris, graphToken: graphToken)
+            if !graphPresences.isEmpty {
+                return graphPresences
+            }
+            lastFailures.append("graph/getPresencesByUserId=empty")
+        }
+
+        if !lastFailures.isEmpty {
+            logger.info("Teams fetchPresences failed (\(lastFailures.joined(separator: ", "), privacy: .public))")
         }
         return [:]
     }
 
+    public static func fetchGraphPresences(mris: [String], graphToken: String) async -> [String: UserPresence] {
+        var mriByUUID: [String: String] = [:]
+        var uuids: [String] = []
+        for mri in mris {
+            let rawID = extractMRI(from: mri)
+                .replacingOccurrences(of: "8:orgid:", with: "")
+                .replacingOccurrences(of: "8:live:", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawID.isEmpty, UUID(uuidString: rawID) != nil else { continue }
+            let key = rawID.lowercased()
+            if mriByUUID[key] == nil {
+                mriByUUID[key] = mri
+                uuids.append(rawID)
+            }
+        }
+        guard !uuids.isEmpty,
+              let url = URL(string: "https://graph.microsoft.com/v1.0/communications/getPresencesByUserId") else {
+            return [:]
+        }
+        var combined: [String: UserPresence] = [:]
+        for start in stride(from: 0, to: uuids.count, by: 650) {
+            let chunk = Array(uuids[start..<min(start + 650, uuids.count)])
+            guard let bodyData = try? JSONSerialization.data(withJSONObject: ["ids": chunk]) else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 10
+            req.httpBody = bodyData
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("Bearer \(graphToken)", forHTTPHeaderField: "Authorization")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else {
+                continue
+            }
+            for (mri, presence) in parseGraphPresenceJSON(data, mriByUUID: mriByUUID) {
+                combined[mri] = presence
+            }
+        }
+        return combined
+    }
+
+    public static func parseGraphPresenceJSON(_ data: Data, mriByUUID: [String: String]) -> [String: UserPresence] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = root["value"] as? [[String: Any]] else {
+            return [:]
+        }
+        var result: [String: UserPresence] = [:]
+        for item in items {
+            guard let id = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !id.isEmpty,
+                  let mri = mriByUUID[id.lowercased()],
+                  let availability = item["availability"] as? String,
+                  let mapped = mapTeamsAvailability(availability) else { continue }
+            result[mri] = mapped
+        }
+        return result
+    }
+
     public static func parsePresenceJSON(_ data: Data) -> [String: UserPresence] {
-        guard let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+        let rawObj = try? JSONSerialization.jsonObject(with: data)
+        let items: [[String: Any]]
+        if let arr = rawObj as? [[String: Any]] {
+            items = arr
+        } else if let dict = rawObj as? [String: Any],
+                  let arr = (dict["presences"] as? [[String: Any]]) ?? (dict["value"] as? [[String: Any]]) {
+            items = arr
+        } else {
             return [:]
         }
         var result: [String: UserPresence] = [:]
@@ -282,7 +400,7 @@ public enum TeamsChatServiceClient: Sendable {
             return .online
         case "away", "berightback":
             return .away
-        case "busy", "busyidle", "donotdisturb", "inacall", "inameeting", "presenting", "focusing":
+        case "busy", "busyidle", "donotdisturb", "inacall", "inameeting", "presenting", "focusing", "urgentinterruptionsonly":
             return .busy
         case "offline", "presenceunknown":
             return .offline
@@ -641,7 +759,7 @@ public enum TeamsChatServiceClient: Sendable {
 
             let rawPic = threadProps?["picture"] as? String
             let pictureURL = normalizePictureURL(rawPic)
-            let peerMRI = inferPeerMRI(conversationID: rawID, lastMessage: lastMsg, selfMRI: selfMRI, isGroup: isGroup)
+            let peerMRI = inferPeerMRI(conversationID: rawID, lastMessage: lastMsg, members: members, selfMRI: selfMRI, isGroup: isGroup)
 
             let conv = Conversation(
                 accountID: accountID,
@@ -996,6 +1114,7 @@ public enum TeamsChatServiceClient: Sendable {
     private static func inferPeerMRI(
         conversationID: String,
         lastMessage: [String: Any]?,
+        members: [[String: Any]] = [],
         selfMRI: String?,
         isGroup: Bool
     ) -> String? {
@@ -1016,6 +1135,14 @@ public enum TeamsChatServiceClient: Sendable {
             let secondMatch = selfUUID.map { parts[1].lowercased() == $0 } ?? false
             let peerPart = firstMatch ? parts[1] : (secondMatch ? parts[0] : parts[0])
             return peerPart.hasPrefix("8:") ? peerPart : "8:orgid:\(peerPart)"
+        }
+        for member in members {
+            if let rawMember = (member["mri"] ?? member["id"] ?? member["userId"]) as? String {
+                let memberMRI = extractMRI(from: rawMember)
+                if memberMRI.hasPrefix("8:"), memberMRI.lowercased() != normalizedSelf {
+                    return memberMRI
+                }
+            }
         }
         if let rawFrom = lastMessage?["from"] as? String {
             let fromMRI = extractMRI(from: rawFrom)

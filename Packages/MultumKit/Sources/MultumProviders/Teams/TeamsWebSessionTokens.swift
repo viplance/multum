@@ -6,7 +6,7 @@ import WebKit
 public enum TeamsWebSessionTokens {
     public static func extract(
         in webView: WKWebView, rejectingSkypeToken: String? = nil
-    ) async -> (skypeToken: String?, chatsvcURL: String?, userMRI: String?, mtToken: String?, mtURL: String?, graphToken: String?) {
+    ) async -> (skypeToken: String?, chatsvcURL: String?, userMRI: String?, mtToken: String?, mtURL: String?, graphToken: String?, presenceToken: String?) {
         let jsBody = """
         const readAll = () => {
             const items = [];
@@ -40,6 +40,7 @@ public enum TeamsWebSessionTokens {
         let mtPriority = 0;
         let mtUrl = '';
         let graphToken = '';
+        let presenceToken = '';
         let region = '';
         const bearerCandidates = [];
 
@@ -53,6 +54,9 @@ public enum TeamsWebSessionTokens {
 
             if (combined.includes('graph.microsoft.com') || aud === '00000003-0000-0000-c000-000000000000') {
                 if (!graphToken) graphToken = secret;
+            }
+            if (combined.includes('presence.teams.microsoft.com') || combined.includes('presence.teams.live.com')) {
+                if (!presenceToken) presenceToken = secret;
             }
             if (aud.includes('api.spaces.skype.com') || aud === 'cc15fd57-2c6c-4117-a88c-83b1d56b4bbe') {
                 mtToken = secret;
@@ -201,12 +205,12 @@ public enum TeamsWebSessionTokens {
             } catch (e) {}
         }
 
-        return JSON.stringify({ skypeToken, chatsvcUrl, userMri, mtToken, mtUrl, graphToken });
+        return JSON.stringify({ skypeToken, chatsvcUrl, userMri, mtToken, mtUrl, graphToken, presenceToken });
         """
         guard let raw = try? await webView.callAsyncJavaScript(jsBody, arguments: ["rejectedSkypeToken": rejectingSkypeToken ?? ""], in: nil, contentWorld: .page) as? String,
               let data = raw.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return (nil, nil, nil, nil, nil, nil)
+            return (nil, nil, nil, nil, nil, nil, nil)
         }
         var skype = (json["skypeToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         var url = (json["chatsvcUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -214,6 +218,7 @@ public enum TeamsWebSessionTokens {
         let mt = (json["mtToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         var mtURL = (json["mtUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let graph = (json["graphToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let presence = (json["presenceToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if (skype == nil || skype?.isEmpty == true), let bearer = mt ?? graph, !bearer.isEmpty {
             if let fetched = await fetchSkypeTokenFromAuthSvc(bearerToken: bearer, rejecting: rejectingSkypeToken) {
@@ -230,7 +235,8 @@ public enum TeamsWebSessionTokens {
             mri?.isEmpty == false ? mri : nil,
             mt?.isEmpty == false ? mt : nil,
             mtURL?.isEmpty == false ? mtURL : nil,
-            graph?.isEmpty == false ? graph : nil
+            graph?.isEmpty == false ? graph : nil,
+            presence?.isEmpty == false ? presence : nil
         )
     }
 

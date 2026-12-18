@@ -182,6 +182,7 @@ public final class TeamsSessionRenewal {
                 if let value = tokens.mtToken { updated.cookies["_teams_mt_token"] = value }
                 if let value = tokens.mtURL { updated.cookies["_teams_mt_url"] = value }
                 if let value = tokens.graphToken { updated.cookies["_teams_graph_token"] = value }
+                if let value = tokens.presenceToken { updated.cookies["_teams_presence_token"] = value }
             }
             logger.info("Teams silent session renewal succeeded")
             return updated

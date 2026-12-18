@@ -5,6 +5,47 @@ import Testing
 
 @Suite("Teams ChatService Protocol")
 struct TeamsChatServiceTests {
+    @Test("Regional presence 301 preserves POST, bearer token, and the queried peers", arguments: ["", "?", "?route=regional"])
+    func preservesRegionalPresenceQuery(query: String) throws {
+        let source = URL(string: "https://presence.teams.microsoft.com/v1/presence/getpresence/")!
+        var original = URLRequest(url: source)
+        original.httpMethod = "POST"
+        original.httpBody = Data("[{\"mri\":\"8:orgid:peer\"}]".utf8)
+        original.setValue("Bearer test-token", forHTTPHeaderField: "Authorization")
+        original.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let response = HTTPURLResponse(url: source, statusCode: 301, httpVersion: nil, headerFields: nil)!
+        // This is the GET without credentials/body that URLSession proposes for 301.
+        let proposed = URLRequest(url: URL(string: "https://noam.presence.teams.microsoft.com/v1/presence/getpresence/\(query)")!)
+        let redirected = try #require(TeamsPresenceRedirectDelegate.redirectedRequest(
+            original: original, response: response, proposed: proposed
+        ))
+        #expect(redirected.url == proposed.url)
+        #expect(redirected.httpMethod == "POST")
+        #expect(redirected.httpBody == original.httpBody)
+        #expect(redirected.value(forHTTPHeaderField: "Authorization") == "Bearer test-token")
+        #expect(redirected.value(forHTTPHeaderField: "Content-Type") == "application/json")
+    }
+
+    @Test("Presence redirects cannot forward account credentials outside the original service")
+    func rejectsUnsafePresenceRedirects() {
+        let source = URL(string: "https://presence.teams.microsoft.com/v1/presence/getpresence/")!
+        let original = URLRequest(url: source)
+        let response = HTTPURLResponse(url: source, statusCode: 301, httpVersion: nil, headerFields: nil)!
+        for target in [
+            "https://example.com/v1/presence/getpresence/",
+            "https://presence.teams.microsoft.com.example.com/v1/presence/getpresence/",
+            "http://noam.presence.teams.microsoft.com/v1/presence/getpresence/",
+            "https://noam.presence.teams.live.com/v1/presence/getpresence/",
+            "https://noam.presence.teams.microsoft.com:8443/v1/presence/getpresence/",
+            "https://user@noam.presence.teams.microsoft.com/v1/presence/getpresence/",
+            "https://noam.presence.teams.microsoft.com/other"
+        ] {
+            #expect(TeamsPresenceRedirectDelegate.redirectedRequest(
+                original: original, response: response, proposed: URLRequest(url: URL(string: target)!)
+            ) == nil)
+        }
+    }
+
     @Test("Normalizes the retired ASM avatar port only on Skype media hosts")
     func normalizesAvatarPort() {
         #expect(TeamsChatServiceClient.normalizePictureURL("URL@https://us-distr.asm.skype.com:444/v1/objects/photo/views/avatar_fullsize")
