@@ -8,6 +8,7 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
         let lock = NSLock()
         var bootstrapCount = 0, historyCount = 0, writeCount = 0, rosterCount = 0
         var rejectHistoryOnce = false, historyEmpty = false, successfulSend = false
+        var threadCount = 0
         var replyHistory = false
         var requestedReadReplies = false
         static func bodyData(_ request: URLRequest) -> Data {
@@ -74,6 +75,13 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
                     }
                     data = GoogleChatWire.bytes(1, topic)
                 }
+            } else if path.hasSuffix("list_messages") {
+                threadCount += 1
+                let middle = GoogleChatWire.bytes(1, GoogleChatWire.string(2, "middle-id"))
+                    + GoogleChatWire.bytes(2, GoogleChatWire.bytes(1, GoogleChatWire.string(1, "self")))
+                    + GoogleChatWire.number(3, 2_000_000_000_000_000)
+                    + GoogleChatWire.string(10, "Intermediate reply omitted from the topic preview")
+                data = GoogleChatWire.bytes(1, Self.message()) + GoogleChatWire.bytes(1, middle)
             } else if path.hasSuffix("create_topic") || path.hasSuffix("create_message") {
                 writeCount += 1
                 if successfulSend {
@@ -184,6 +192,12 @@ struct GoogleChatNativeAPITests {
         let conversation = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:dm/test-group", title: "Contact")
         let messages = try await api.messages(account: account, conversation: conversation, cookies: cookies)
         #expect(GoogleAPIMock.state.requestedReadReplies)
+        #expect(GoogleAPIMock.state.threadCount == 1)
+        let middle = try #require(messages.first { $0.remoteID == "gchat-middle-id" })
+        #expect(middle.body == "Intermediate reply omitted from the topic preview")
+        #expect(middle.threadID == "original-topic")
+        #expect(messages.count == 3)
+        #expect(Set(messages.map(\.remoteID)).count == messages.count)
         let reply = try #require(messages.first(where: { $0.remoteID == "gchat-reply-id" }))
         #expect(reply.isOutgoing)
         #expect(reply.threadID == "original-topic")
@@ -193,6 +207,7 @@ struct GoogleChatNativeAPITests {
         try await store.upsertMessages(messages)
         GoogleAPIMock.state.replyHistory = false
         let partial = try await api.messages(account: account, conversation: conversation, cookies: cookies)
+        #expect(GoogleAPIMock.state.threadCount == 1)
         try await store.upsertMessages(partial)
         let removed = try await store.reconcileMessagesInRange(conversationID: conversation.id,
             keepingRemoteIDs: Set(partial.map(\.remoteID)), minTimestamp: .distantPast, maxTimestamp: .distantFuture)
@@ -238,13 +253,13 @@ struct GoogleChatNativeAPITests {
             + GoogleChatWire.number(2, 2_000_000_000_000_500)
         let omittedEnabledSet = GoogleChatWire.bytes(2, peerReceiptDirect)
         let payloadOmitted = GoogleChatWire.bytes(1, topic) + GoogleChatWire.bytes(6, omittedEnabledSet)
-        let decodedOmitted = try GoogleChatProtoResponse.decode(payloadOmitted, tag: "dfe.t.lt")
+        let decodedOmitted = try GoogleChatProtoResponse.decode(payloadOmitted, endpoint: "list_topics")
         let parsedOmitted = GoogleChatNativeAPI.parseMessages(decodedOmitted, account: account, conversation: conversation, selfID: "self-id")
         #expect(parsedOmitted.first?.deliveryStatus == .read)
 
         let disabledSet = GoogleChatWire.number(1, 0) + GoogleChatWire.bytes(2, peerReceiptDirect)
         let payloadDisabled = GoogleChatWire.bytes(1, topic) + GoogleChatWire.bytes(6, disabledSet)
-        let decodedDisabled = try GoogleChatProtoResponse.decode(payloadDisabled, tag: "dfe.t.lt")
+        let decodedDisabled = try GoogleChatProtoResponse.decode(payloadDisabled, endpoint: "list_topics")
         let parsedDisabled = GoogleChatNativeAPI.parseMessages(decodedDisabled, account: account, conversation: conversation, selfID: "self-id")
         #expect(parsedDisabled.first?.deliveryStatus == .sent)
     }
@@ -259,7 +274,7 @@ struct GoogleChatNativeAPITests {
             + GoogleChatWire.bytes(1, away)
             + GoogleChatWire.bytes(1, busy)
             + GoogleChatWire.bytes(1, offline)
-        let decoded = try GoogleChatProtoResponse.decode(payload, tag: "dfe.ust.gup")
+        let decoded = try GoogleChatProtoResponse.decode(payload, endpoint: "get_user_presence")
         let presences = GoogleChatNativeAPI.parseUserPresences(decoded)
         #expect(presences["u1"] == .online)
         #expect(presences["u2"] == .away)
@@ -293,7 +308,7 @@ struct GoogleChatNativeAPITests {
         let topic = GoogleChatWire.bytes(1, GoogleChatWire.string(2, "t1")) + GoogleChatWire.bytes(7, msg)
         let payload = GoogleChatWire.bytes(1, topic)
 
-        let decoded = try GoogleChatProtoResponse.decode(payload, tag: "dfe.t.lt")
+        let decoded = try GoogleChatProtoResponse.decode(payload, endpoint: "list_topics")
         let parsed = GoogleChatNativeAPI.parseMessages(decoded, account: account, conversation: conversation, selfID: "self-id")
         let parsedMsg = try #require(parsed.first)
         #expect(parsedMsg.body.contains("[CV_Itexus_Dmitry_K.docx](https://docs.google.com/document/d/doc-1)"))

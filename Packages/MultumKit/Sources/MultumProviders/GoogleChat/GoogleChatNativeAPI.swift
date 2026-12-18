@@ -111,7 +111,7 @@ public actor GoogleChatNativeAPI {
         return state
     }
 
-    private func rpc(_ endpoint: String, tag: String, body: Data, account: Account, cookies: [String: String], readOnly: Bool = true) async throws -> [Any] {
+    private func rpc(_ endpoint: String, body: Data, account: Account, cookies: [String: String], readOnly: Bool = true) async throws -> [Any] {
         for attempt in 0...1 {
             let state = try await session(account: account, cookies: cookies, force: attempt == 1)
             var url = URLComponents(string: "https://chat.google.com/u/0/api/\(endpoint)")!
@@ -146,7 +146,7 @@ public actor GoogleChatNativeAPI {
                 if status == 403 { throw ProviderError.authenticationFailed("Google Chat denied this request after session renewal. Check account permissions (HTTP 403).") }
                 throw ProviderError.networkFailure("Google Chat RPC failed (HTTP \(status)).")
             }
-            return try GoogleChatProtoResponse.decode(data, tag: tag)
+            return try GoogleChatProtoResponse.decode(data, endpoint: endpoint)
         }
         throw ProviderError.authenticationFailed("Google Chat session renewal failed.")
     }
@@ -154,7 +154,7 @@ public actor GoogleChatNativeAPI {
     private func identity(account: Account, cookies: [String: String]) async throws -> String {
         _ = try await session(account: account, cookies: cookies)
         if let id = sessions[account.id]?.selfID, !id.isEmpty { return id }
-        let root = try await rpc("get_self_user_status", tag: "dfe.ust.gsus", body: GoogleChatWire.bytes(100, GoogleChatWire.header), account: account, cookies: cookies)
+        let root = try await rpc("get_self_user_status", body: GoogleChatWire.bytes(100, GoogleChatWire.header), account: account, cookies: cookies)
         let id = GoogleChatWire.string(GoogleChatWire.array(GoogleChatWire.array(root,1),1),1)
         guard !id.isEmpty else { throw ProviderError.protocolError("Google Chat returned no signed-in user identity.") }
         sessions[account.id]?.selfID = id
@@ -165,7 +165,7 @@ public actor GoogleChatNativeAPI {
         let ownID = try await identity(account: account, cookies: cookies)
         let section = GoogleChatWire.number(1,50) + GoogleChatWire.number(5,50)
         let body = GoogleChatWire.bytes(1,GoogleChatWire.header) + GoogleChatWire.bytes(2, section) + GoogleChatWire.number(5,1) + GoogleChatWire.number(7,1)
-        let root = try await rpc("paginated_world", tag: "dfe.w.pw", body: body, account: account, cookies: cookies)
+        let root = try await rpc("paginated_world", body: body, account: account, cookies: cookies)
         let items = Self.worldItems(root)
         guard !items.isEmpty else { throw ProviderError.protocolError("Google Chat returned no usable chat list. API migration has not been validated.") }
         let allIDs = Set(items.flatMap { item in
@@ -246,7 +246,7 @@ public actor GoogleChatNativeAPI {
                 var body = GoogleChatWire.bytes(100, GoogleChatWire.header)
                     + GoogleChatWire.bytes(5, try GoogleChatWire.group(remoteID)) + GoogleChatWire.number(3, 500)
                 if !pageToken.isEmpty { body += GoogleChatWire.string(4, pageToken) }
-                let root = try await rpc("list_members", tag: "dfe.m.lm", body: body, account: account, cookies: cookies)
+                let root = try await rpc("list_members", body: body, account: account, cookies: cookies)
                 members.formUnion(Self.joinedMemberIDs(root))
                 pageToken = GoogleChatWire.string(root, 3)
                 if !pageToken.isEmpty && (!seenTokens.insert(pageToken).inserted || seenTokens.count > 100) {
@@ -265,7 +265,7 @@ public actor GoogleChatNativeAPI {
     private func memberNames(_ ids: [String], account: Account, cookies: [String: String]) async throws -> [String: String] {
         var body = GoogleChatWire.bytes(100,GoogleChatWire.header)
         for id in ids { body += GoogleChatWire.bytes(1,GoogleChatWire.bytes(1,GoogleChatWire.string(1,id))) }
-        let root = try await rpc("get_members", tag: "dfe.m.gm", body: body, account: account, cookies: cookies)
+        let root = try await rpc("get_members", body: body, account: account, cookies: cookies)
         var names: [String: String] = [:]
         for member in GoogleChatWire.array(root,1).compactMap({ $0 as? [Any] }) {
             let user = GoogleChatWire.array(member,1)
@@ -283,7 +283,7 @@ public actor GoogleChatNativeAPI {
         }
         body += GoogleChatWire.number(2, 1) + GoogleChatWire.number(3, 1)
         do {
-            let root = try await rpc("get_user_presence", tag: "dfe.ust.gup", body: body, account: account, cookies: cookies)
+            let root = try await rpc("get_user_presence", body: body, account: account, cookies: cookies)
             return Self.parseUserPresences(root)
         } catch {
             logger.info("Google Chat presence lookup skipped: \(error.localizedDescription, privacy: .public)")
@@ -340,11 +340,47 @@ public actor GoogleChatNativeAPI {
         return result
     }
 
-    public func messages(account: Account, conversation: Conversation, cookies: [String: String]) async throws -> [Message] {
+    public func messages(account: Account, conversation: Conversation, cookies: [String: String], threadID: String? = nil) async throws -> [Message] {
         let ownID = try await identity(account: account, cookies: cookies)
+        if let threadID {
+            let topic = GoogleChatWire.bytes(3, try GoogleChatWire.group(conversation.remoteID)) + GoogleChatWire.string(2, threadID)
+            let body = GoogleChatWire.bytes(100, GoogleChatWire.header) + GoogleChatWire.bytes(1, GoogleChatWire.bytes(4, topic)) + GoogleChatWire.number(2, 100)
+            let root = try await rpc("list_messages", body: body, account: account, cookies: cookies)
+            var topicFields = [Any](repeating: NSNull(), count: 7)
+            topicFields[0] = [NSNull(), threadID]
+            topicFields[6] = GoogleChatWire.array(root, 1)
+            return Self.parseMessages([[topicFields]], account: account, conversation: conversation, selfID: ownID)
+        }
         let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(8,try GoogleChatWire.group(conversation.remoteID)) + GoogleChatWire.number(2,30) + GoogleChatWire.number(3,30) + GoogleChatWire.number(6,30) + GoogleChatWire.number(7,30) + GoogleChatWire.number(5,1) + GoogleChatWire.number(5,3)
-        let root = try await rpc("list_topics", tag: "dfe.t.lt", body: body, account: account, cookies: cookies)
-        let result = Self.parseMessages(root, account: account, conversation: conversation, selfID: ownID)
+        let root = try await rpc("list_topics", body: body, account: account, cookies: cookies)
+        let initial = Self.parseMessages(root, account: account, conversation: conversation, selfID: ownID)
+        var merged = Dictionary(initial.map { ($0.remoteID, $0) }, uniquingKeysWith: { first, _ in first })
+        // list_topics is a preview: it can return the head and newest reply,
+        // omitting intermediate messages even when read replies were requested.
+        let threads = Array(Set(GoogleChatWire.array(root, 1).compactMap { value -> String? in
+            guard let topic = value as? [Any], GoogleChatWire.array(topic, 7).count > 1 else { return nil }
+            let id = GoogleChatWire.string(GoogleChatWire.array(topic, 1), 2)
+            return id.isEmpty ? nil : id
+        }))
+        for start in stride(from: 0, to: threads.count, by: 4) {
+            await withTaskGroup(of: [Message].self) { tasks in
+                for thread in threads[start..<min(start + 4, threads.count)] {
+                    tasks.addTask {
+                        do {
+                            return try await self.messages(account: account, conversation: conversation, cookies: cookies, threadID: thread)
+                        } catch {
+                            self.logger.warning("Google Chat thread history unavailable: \(error.localizedDescription, privacy: .public)")
+                            return []
+                        }
+                    }
+                }
+                for await messages in tasks {
+                    for message in messages { merged[message.remoteID] = message }
+                }
+            }
+        }
+        let result = Self.applyingReadReceipts(root, to: Array(merged.values), selfID: ownID)
+            .sorted { $0.timestamp < $1.timestamp }
         logger.info("Google Chat history decoded messages=\(result.count, privacy: .public)")
         return result
     }
@@ -373,14 +409,14 @@ public actor GoogleChatNativeAPI {
         if let thread = replyTo?.threadID, !thread.isEmpty {
             let topic = GoogleChatWire.bytes(3,group) + GoogleChatWire.string(2,thread)
             let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(1,GoogleChatWire.bytes(4,topic)) + GoogleChatWire.string(2,text) + GoogleChatWire.string(4,localID)
-            let created = try await rpc("create_message", tag: "dfe.m.cm", body: body, account: account, cookies: cookies, readOnly: false)
+            let created = try await rpc("create_message", body: body, account: account, cookies: cookies, readOnly: false)
             var topicFields = [Any](repeating: NSNull(),count:7)
             topicFields[0] = [NSNull(), thread]
             topicFields[6] = [GoogleChatWire.array(created,1)]
             root = [[topicFields]]
         } else {
             let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(5,group) + GoogleChatWire.string(2,text) + GoogleChatWire.string(4,localID) + GoogleChatWire.number(8,1) + GoogleChatWire.bytes(9,GoogleChatWire.number(1,1))
-            let created = try await rpc("create_topic", tag: "dfe.t.ct", body: body, account: account, cookies: cookies, readOnly: false)
+            let created = try await rpc("create_topic", body: body, account: account, cookies: cookies, readOnly: false)
             createdTopic = GoogleChatWire.array(created,1)
             root = [[GoogleChatWire.array(created,1)]]
         }
@@ -400,7 +436,7 @@ public actor GoogleChatNativeAPI {
     public func markRead(account: Account, conversation: Conversation, messages: [Message], cookies: [String: String]) async throws {
         guard let latest = messages.map(\.timestamp).max() else { return }
         let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(1,try GoogleChatWire.group(conversation.remoteID)) + GoogleChatWire.number(2,UInt64(max(0,latest.timeIntervalSince1970 * 1_000_000)))
-        _ = try await rpc("mark_group_readstate", tag: "dfe.g.mgrs", body: body, account: account, cookies: cookies, readOnly: false)
+        _ = try await rpc("mark_group_readstate", body: body, account: account, cookies: cookies, readOnly: false)
     }
 
     public func editMessage(
@@ -425,7 +461,7 @@ public actor GoogleChatNativeAPI {
         let body = GoogleChatWire.bytes(100, GoogleChatWire.header)
             + GoogleChatWire.bytes(1, messageID)
             + GoogleChatWire.string(2, newBody)
-        _ = try await rpc("update_message", tag: "dfe.g.mgrs", body: body, account: account, cookies: cookies, readOnly: false)
+        _ = try await rpc("update_message", body: body, account: account, cookies: cookies, readOnly: false)
     }
 
     public func updateReaction(
@@ -461,7 +497,7 @@ public actor GoogleChatNativeAPI {
             + GoogleChatWire.bytes(1, messageID)
             + GoogleChatWire.bytes(2, emojiPayload)
             + GoogleChatWire.number(3, option)
-        _ = try await rpc("update_reaction", tag: "dfe.r.ur", body: body, account: account, cookies: cookies, readOnly: false)
+        _ = try await rpc("update_reaction", body: body, account: account, cookies: cookies, readOnly: false)
     }
 
     private static func messageThreadID(_ fields: [Any], topic: [Any]) -> String? {
@@ -487,6 +523,11 @@ public actor GoogleChatNativeAPI {
                 messages.append(Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat, remoteID: "gchat-\(id)", senderID: senderID, senderName: senderID == selfID ? "You" : GoogleChatWire.string(sender,2), body: body, timestamp: Date(timeIntervalSince1970: Double(time)/1_000_000), isOutgoing: senderID == selfID, threadID: Self.messageThreadID(fields, topic: topic)))
             }
         }
+        return applyingReadReceipts(root, to: messages, selfID: selfID).sorted { $0.timestamp < $1.timestamp }
+    }
+
+    private static func applyingReadReceipts(_ root: [Any], to input: [Message], selfID: String) -> [Message] {
+        var messages = input
         // Read receipts are part of the same typed list_topics response (field 6).
         let receipt = GoogleChatWire.array(root, 6)
         let enabledFlag = receipt.first
@@ -505,7 +546,7 @@ public actor GoogleChatNativeAPI {
                 messages[index] = messages[index].updatingDeliveryStatus(.read)
             }
         }
-        return messages.sorted { $0.timestamp < $1.timestamp }
+        return messages
     }
 
     static func enrichBodyWithAnnotations(_ body: String, annotations: [[Any]]) -> String {

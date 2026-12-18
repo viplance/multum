@@ -21,6 +21,7 @@ enum GoogleChatProtoResponse {
         "members": [1:.repeated("member")], "member": [1:.message("user")],
         "user": [1:.message("userID"),2:.text,3:.text,4:.text],
         "topics": [1:.repeated("topic"),6:.message("receiptSet")],
+        "messages": [1:.repeated("message")],
         "topic": [1:.message("topicID"),2:.integer,7:.repeated("message"),15:.integer],
         "topicID": [2:.text,3:.message("group")], "parentID": [4:.message("topicID")],
         "messageID": [1:.message("parentID"),2:.text],
@@ -35,19 +36,20 @@ enum GoogleChatProtoResponse {
         "markedRead": [1:.message("readState")], "updatedReaction": [1:.message("revision")],
         "presences": [1:.repeated("presence")], "presence": [1:.message("userID"),2:.integer,3:.integer]
     ]
-    static func decode(_ input: Data, tag: String) throws -> [Any] {
+    static func decode(_ input: Data, endpoint: String) throws -> [Any] {
         let schema: String
-        switch tag {
-        case "dfe.ust.gsus": schema = "self"
-        case "dfe.w.pw": schema = "world"
-        case "dfe.m.gm": schema = "members"
-        case "dfe.m.lm": schema = "roster"
-        case "dfe.t.lt": schema = "topics"
-        case "dfe.t.ct": schema = "createdTopic"
-        case "dfe.m.cm": schema = "createdMessage"
-        case "dfe.g.mgrs": schema = "markedRead"
-        case "dfe.r.ur": schema = "updatedReaction"
-        case "dfe.ust.gup": schema = "presences"
+        switch endpoint {
+        case "get_self_user_status": schema = "self"
+        case "paginated_world": schema = "world"
+        case "get_members": schema = "members"
+        case "list_members": schema = "roster"
+        case "list_topics": schema = "topics"
+        case "list_messages": schema = "messages"
+        case "create_topic": schema = "createdTopic"
+        case "create_message", "update_message": schema = "createdMessage"
+        case "mark_group_readstate": schema = "markedRead"
+        case "update_reaction": schema = "updatedReaction"
+        case "get_user_presence": schema = "presences"
         default: throw ProviderError.protocolError("Unsupported Google Chat response type.")
         }
         do { return try message(input, schema: schema, depth: 0) }
