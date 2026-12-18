@@ -1627,6 +1627,13 @@ public final class AppState {
             refreshingAccountIDs.remove(id)
             endAccountSync(accountID: id)
             if selectedConversation?.accountID == id { isLoadingMessages = false }
+            if self.account(for: id) != nil { startLiveReceiverIfNeeded(account: account) }
+        }
+        // A live receiver must finish before local history can be cleared;
+        // otherwise an in-flight snapshot can restore the history being reset.
+        if let receiver = liveReceiverTasks.removeValue(forKey: id) {
+            receiver.cancel()
+            await receiver.value
         }
         await syncCoordinator?.setAccountRefreshInProgress(accountID: id, active: true)
         do {
@@ -2396,9 +2403,9 @@ public final class AppState {
 
     private func didSaveLiveMessages(accountID: UUID, conversationID: UUID, fresh: [Message], notifyAfter: Date) async {
         guard let store, let account = account(for: accountID) else { return }
-        if let updated = try? await store.fetchConversations(), updated != conversations {
-            conversations = updated
-        }
+        // Coalesce bursts from account-wide inbox snapshots instead of fetching
+        // the full sidebar once for every changed conversation.
+        scheduleDebouncedReload()
         if failedMessageLoadConversationID == conversationID {
             failedMessageLoadConversationID = nil
             lastSyncBanner = nil
@@ -2406,10 +2413,11 @@ public final class AppState {
         if selectedConversationID == conversationID {
             isLoadingMessages = false
             await refreshSelectedMessages(conversationID: conversationID)
-            if selectedConversationID == conversationID {
+            if selectedConversationID == conversationID, !fresh.isEmpty {
                 await markVisibleConversationRead()
             }
-        } else if let conversation = try? await store.fetchConversations(accountID: accountID).first(where: { $0.id == conversationID }) {
+        } else if fresh.contains(where: { $0.timestamp >= notifyAfter }),
+                  let conversation = try? await store.fetchConversations(accountID: accountID).first(where: { $0.id == conversationID }) {
             // Initial inbox snapshots may contain old messages. Save them, but do
             // not produce a burst of historical notifications when reconnecting.
             for message in fresh where message.timestamp >= notifyAfter {
@@ -2417,7 +2425,6 @@ public final class AppState {
                     providerName: registry.descriptor(for: account.providerID)?.displayName ?? account.providerID.rawValue)
             }
         }
-        scheduleDebouncedReload()
     }
 
     private func shouldUseWebBridge(for account: Account, descriptor: ProviderDescriptor) -> Bool {

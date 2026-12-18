@@ -385,6 +385,10 @@ struct MessageBubbleView: View {
                                     .foregroundStyle(.white)
                             }
                             Text(Self.linkifiedBody(callEventPresentation?.text ?? message.body, isOutgoing: message.isOutgoing))
+                                .lineLimit(nil)
+                                // Lazy chat rows must measure the full wrapped body,
+                                // including replies whose quote also consumes height.
+                                .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("chat-message-body")
                         }
                             .font(.body)

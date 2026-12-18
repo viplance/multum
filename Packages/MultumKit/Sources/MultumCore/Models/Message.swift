@@ -122,6 +122,9 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
     public let threadID: String?
     public let attachments: [MessageAttachment]
     public let reactions: [MessageReaction]
+    /// Transport metadata only. False means the response omitted reaction state;
+    /// true permits an explicit empty snapshot to remove previously saved reactions.
+    public let reactionsAreAuthoritative: Bool?
     public let isPinned: Bool
     public let isEdited: Bool
 
@@ -148,6 +151,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         threadID: String? = nil,
         attachments: [MessageAttachment] = [],
         reactions: [MessageReaction] = [],
+        reactionsAreAuthoritative: Bool? = nil,
         isPinned: Bool = false,
         isEdited: Bool = false
     ) {
@@ -173,6 +177,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         self.threadID = threadID
         self.attachments = attachments
         self.reactions = reactions
+        self.reactionsAreAuthoritative = reactionsAreAuthoritative
         self.isPinned = isPinned
         self.isEdited = isEdited
     }
@@ -202,6 +207,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: attachments,
             reactions: newReactions,
+            reactionsAreAuthoritative: true,
             isPinned: isPinned,
             isEdited: isEdited
         )
@@ -232,6 +238,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: newAttachments,
             reactions: reactions,
+            reactionsAreAuthoritative: reactionsAreAuthoritative,
             isPinned: isPinned,
             isEdited: isEdited
         )
@@ -262,6 +269,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: attachments,
             reactions: reactions,
+            reactionsAreAuthoritative: reactionsAreAuthoritative,
             isPinned: isPinned,
             isEdited: isEdited
         )
@@ -292,6 +300,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: attachments,
             reactions: reactions,
+            reactionsAreAuthoritative: reactionsAreAuthoritative,
             isPinned: newPinned,
             isEdited: isEdited
         )
@@ -322,6 +331,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             threadID: threadID,
             attachments: attachments,
             reactions: reactions,
+            reactionsAreAuthoritative: reactionsAreAuthoritative,
             isPinned: isPinned,
             isEdited: isEdited
         )

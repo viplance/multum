@@ -3,7 +3,7 @@ import MultumCore
 
 /// Microsoft Teams provider supporting Microsoft Graph (`/me/chats`) OAuth tokens
 /// as well as local `teams.cloud.microsoft` / `teams.microsoft.com` / `teams.live.com` web sessions.
-public struct TeamsProvider: MessengerProvider {
+public struct TeamsProvider: MessengerProvider, LiveMessageReceiving {
     public let descriptor = ProviderDescriptor(
         id: .teams,
         displayName: "Microsoft Teams",
@@ -51,6 +51,27 @@ public struct TeamsProvider: MessengerProvider {
             let renewed = try await credentialResolver(account, current, true)
             return try await operation(renewed)
         }
+    }
+
+    public func startReceivingMessages(account: Account, credentials: AccountCredentials, store: SQLiteStore,
+                                       onMessagesSaved: @escaping @Sendable (UUID, [Message]) -> Void) async throws {
+        guard TeamsChatServiceClient.hasNativeToken(credentials) else { return }
+        let receiver = TeamsBackgroundSync(account: account, store: store, onSaved: onMessagesSaved)
+        await receiver.run(fetchInbox: {
+            try await readWithRenewal(account: account, credentials: credentials) { current in
+                let snapshot = try await TeamsChatServiceClient.fetchInbox(account: account, credentials: current)
+                return (snapshot, TeamsChatServiceClient.selfMRI(from: current))
+            }
+        }, fetchPresences: { peers in
+            (try? await readWithRenewal(account: account, credentials: credentials) { current in
+                await TeamsChatServiceClient.fetchPresences(mris: peers,
+                    skypeToken: TeamsChatServiceClient.skypeToken(from: current) ?? "",
+                    mtToken: TeamsChatServiceClient.mtToken(from: current),
+                    graphToken: TeamsChatServiceClient.graphToken(from: current),
+                    presenceToken: TeamsChatServiceClient.presenceToken(from: current),
+                    cookieHeader: TeamsChatServiceClient.cookieHeader(from: current))
+            }) ?? [:]
+        }, credentials: { try await resolved(account, credentials) })
     }
 
     public func authenticate(account: Account, credentials: AccountCredentials) async throws -> AuthResult {

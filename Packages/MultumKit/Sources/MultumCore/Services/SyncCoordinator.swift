@@ -34,6 +34,7 @@ public actor SyncCoordinator {
     private let notifications: NotificationCoordinator
     private var syncTask: Task<Void, Never>?
     private var prioritizedConversationID: UUID?
+    private var backgroundCursorByAccount: [UUID: Int] = [:]
     private var refreshingAccountIDs: Set<UUID> = []
     private var accountSyncEpochs: [UUID: UUID] = [:]
 
@@ -82,7 +83,7 @@ public actor SyncCoordinator {
         syncTask?.cancel()
         syncTask = Task { [weak self] in
             while let self, !Task.isCancelled {
-                let summary = await self.syncAllAccounts()
+                let summary = await self.syncAllAccounts(onProgress: onSynced)
                 onSynced(summary)
                 let delay = self.recommendedIntervalSeconds()
                 try? await Task.sleep(for: .seconds(delay))
@@ -96,7 +97,7 @@ public actor SyncCoordinator {
     }
 
     @discardableResult
-    public func syncAllAccounts() async -> SyncSummary {
+    public func syncAllAccounts(onProgress: (@Sendable (SyncSummary) -> Void)? = nil) async -> SyncSummary {
         let accounts = (try? await store.fetchAccounts()) ?? []
         var syncedCount = 0
         var convCount = 0
@@ -122,6 +123,12 @@ public actor SyncCoordinator {
                     guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
                     try await store.upsertConversation(conv, authoritativePreview: provider is any AuthoritativeConversationPreviewProviding)
                     convCount += 1
+                }
+                // Publish this account's sidebar before waiting for receipts,
+                // message history or any subsequent account's network requests.
+                if !conversations.isEmpty {
+                    onProgress?(SyncSummary(syncedAccounts: 0, updatedConversations: conversations.count,
+                                            newMessages: 0, errors: []))
                 }
                 if let activeID = prioritizedConversationID,
                    let receipts = provider as? any MessageReceiptRefreshing,
@@ -162,28 +169,27 @@ public actor SyncCoordinator {
                     seenTargetIDs.insert(activeConv.id)
                 }
 
-                let topVisible = conversations.prefix(15)
-                var backgroundAdded = 0
-                for conv in topVisible {
-                    guard backgroundAdded < 5 else { break }
-                    let persisted = persistedByRemoteID[conv.remoteID] ?? conv
-                    guard !seenTargetIDs.contains(persisted.id) else { continue }
-                    let previous = previousByRemoteID[conv.remoteID]
-                    let metadataChanged: Bool
-                    if let previous {
-                        metadataChanged = conv.lastMessageAt > previous.lastMessageAt
-                            || conv.lastMessagePreview != previous.lastMessagePreview
-                            || conv.unreadCount > previous.unreadCount
-                    } else {
-                        metadataChanged = true
-                    }
-                    let existing = (try? await store.fetchMessages(conversationID: persisted.id, limit: 1)) ?? []
-                    if metadataChanged || existing.isEmpty {
-                        targets.append(persisted)
-                        seenTargetIDs.insert(persisted.id)
-                        backgroundAdded += 1
-                    }
+                // Reactions/edits do not necessarily change inbox timestamps.
+                // Rotate a bounded batch across all chats instead of skipping
+                // unchanged metadata forever (or only considering the top 15).
+                let candidates = conversations.filter { !seenTargetIDs.contains((persistedByRemoteID[$0.remoteID] ?? $0).id) }
+                let offset = candidates.isEmpty ? 0 : (backgroundCursorByAccount[account.id] ?? 0) % candidates.count
+                let rotated = Array(candidates.dropFirst(offset)) + Array(candidates.prefix(offset))
+                let changed = rotated.filter { conv in
+                    guard let previous = previousByRemoteID[conv.remoteID] else { return true }
+                    return conv.lastMessageAt > previous.lastMessageAt
+                        || conv.lastMessagePreview != previous.lastMessagePreview
+                        || conv.unreadCount > previous.unreadCount
                 }
+                var backgroundAdded = 0
+                // Reserve two slots for rotation even when busy chats keep changing.
+                for conv in Array(rotated.prefix(2)) + Array(changed.prefix(3)) + rotated {
+                    let persisted = persistedByRemoteID[conv.remoteID] ?? conv
+                    guard backgroundAdded < 5, seenTargetIDs.insert(persisted.id).inserted else { continue }
+                    targets.append(persisted)
+                    backgroundAdded += 1
+                }
+                backgroundCursorByAccount[account.id] = offset + min(2, candidates.count)
 
                 for persisted in targets {
                     let existing = try await store.fetchMessages(conversationID: persisted.id)
@@ -204,6 +210,8 @@ public actor SyncCoordinator {
                         )
                     }
                 }
+                onProgress?(SyncSummary(syncedAccounts: 1, updatedConversations: targets.count,
+                                        newMessages: 0, errors: [], succeededAccountIDs: [account.id]))
                 syncedCount += 1
                 succeededAccountIDs.insert(account.id)
             } catch {

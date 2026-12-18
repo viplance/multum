@@ -133,6 +133,31 @@ public enum TeamsChatServiceClient: Sendable {
 
     // MARK: - Network Operations
 
+    static func fetchInbox(account: Account, credentials: AccountCredentials) async throws -> TeamsInboxSnapshot {
+        guard let token = skypeToken(from: credentials),
+              let url = URL(string: "\(baseURL(from: credentials))/users/ME/conversations?view=msnp24Equivalent&pageSize=50&startTime=0&targetType=Passport%7CSkype%7CLync%7CThread%7CPSTN") else {
+            throw ProviderError.missingCredentials("Microsoft Teams session is missing.")
+        }
+        let data = try await performRequest(url: url, method: "GET", token: token)
+        return try parseInbox(data, accountID: account.id, selfMRI: selfMRI(from: credentials))
+    }
+
+    static func parseInbox(_ data: Data, accountID: UUID, selfMRI: String?) throws -> TeamsInboxSnapshot {
+        let metadata = parseConversationsWithMetadata(data, accountID: accountID, selfMRI: selfMRI)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        var lastMessages: [String: Data] = [:]
+        for item in (json?["conversations"] as? [[String: Any]]) ?? [] {
+            if let remoteID = item["id"] as? String, let message = item["lastMessage"] as? [String: Any] {
+                lastMessages[remoteID] = try JSONSerialization.data(withJSONObject: ["messages": [message]])
+            }
+        }
+        return TeamsInboxSnapshot(conversations: metadata.map(\.conversation), lastMessages: lastMessages,
+            peerMRIs: Dictionary(metadata.compactMap { entry in
+                guard !entry.conversation.isGroup, let peer = entry.peerMRI else { return nil }
+                return (entry.conversation.remoteID, peer)
+            }, uniquingKeysWith: { first, _ in first }))
+    }
+
     public static func syncConversations(
         account: Account,
         credentials: AccountCredentials
@@ -420,7 +445,7 @@ public enum TeamsChatServiceClient: Sendable {
         let encodedID = encodePathSegment(convID)
         guard !encodedID.isEmpty,
               let url = URL(
-                  string: "\(base)/users/ME/conversations/\(encodedID)/messages?view=msnp24Equivalent&pageSize=50"
+                  string: "\(base)/users/ME/conversations/\(encodedID)/messages?view=msnp24Equivalent%7CsupportsMessageProperties&pageSize=50"
               ) else {
             return []
         }
@@ -887,6 +912,7 @@ public enum TeamsChatServiceClient: Sendable {
                 replyToPreview: replyPreview,
                 attachments: attachments,
                 reactions: reactions,
+                reactionsAreAuthoritative: reactionSnapshot(from: props) != nil,
                 isPinned: isPinned
             ))
         }
@@ -1194,7 +1220,7 @@ public enum TeamsChatServiceClient: Sendable {
         return variants
     }
 
-    private static func cookieHeader(from credentials: AccountCredentials) -> String? {
+    static func cookieHeader(from credentials: AccountCredentials) -> String? {
         let pairs = credentials.cookies
             .filter { !$0.key.hasPrefix("_") && !$0.value.isEmpty }
             .sorted { $0.key < $1.key }
@@ -1562,11 +1588,21 @@ public enum TeamsChatServiceClient: Sendable {
         return nil
     }
 
+    /// Missing/null/unreadable emotions are an omitted field, not a removal.
+    private static func reactionSnapshot(from props: [String: Any]?) -> [[String: Any]]? {
+        if let array = props?["emotions"] as? [[String: Any]] { return array }
+        if let encoded = props?["emotions"] as? String,
+           let data = encoded.data(using: .utf8) {
+            return (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+        }
+        return nil
+    }
+
     private static func parseReactions(
         from props: [String: Any]?,
         normalizedSelfMRI: String?
     ) -> [MessageReaction] {
-        guard let emotions = props?["emotions"] as? [[String: Any]] else {
+        guard let emotions = reactionSnapshot(from: props) else {
             return []
         }
         var result: [MessageReaction] = []
@@ -1580,7 +1616,7 @@ public enum TeamsChatServiceClient: Sendable {
             for user in users {
                 let mri = extractMRI(from: (user["mri"] as? String) ?? "")
                 let timeMs = (user["time"] as? Double) ?? 0
-                let date = timeMs > 0 ? Date(timeIntervalSince1970: timeMs / 1000.0) : Date()
+                let date = timeMs > 0 ? Date(timeIntervalSince1970: timeMs / 1000.0) : Date(timeIntervalSince1970: 0)
                 let isFromMe = normalizedSelfMRI.map { !$0.isEmpty && mri.lowercased() == $0 } ?? false
                 result.append(MessageReaction(
                     emoji: emoji,

@@ -881,7 +881,7 @@ public actor SQLiteStore {
             reply_to_preview = COALESCE(excluded.reply_to_preview, messages.reply_to_preview),
             thread_id = excluded.thread_id,
             attachments_json = excluded.attachments_json,
-            reactions_json = CASE WHEN excluded.provider_id = 'teams' OR excluded.reactions_json != '[]' THEN excluded.reactions_json ELSE messages.reactions_json END,
+            reactions_json = CASE WHEN ? THEN excluded.reactions_json ELSE messages.reactions_json END,
             is_pinned = CASE WHEN excluded.provider_id = 'telegram' THEN excluded.is_pinned ELSE MAX(messages.is_pinned, excluded.is_pinned) END,
             is_edited = MAX(messages.is_edited, excluded.is_edited);
         """
@@ -964,7 +964,11 @@ public actor SQLiteStore {
                 sqlite3_bind_text(msgStmt, 21, attJSON, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(msgStmt, 22, reactJSON, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_int(msgStmt, 23, m.isPinned ? 1 : 0)
-            sqlite3_bind_int(msgStmt, 24, m.isEdited ? 1 : 0)
+                sqlite3_bind_int(msgStmt, 24, m.isEdited ? 1 : 0)
+                // Resolve optional-field authority at the same write that merges
+                // the message. A prior read/merge would race another writer.
+                let replaceReactions = m.reactionsAreAuthoritative ?? !reactions.isEmpty
+                sqlite3_bind_int(msgStmt, 25, replaceReactions ? 1 : 0)
 
                 if sqlite3_step(msgStmt) != SQLITE_DONE {
                     throw SQLiteStoreError.stepFailed(lastErrorMessage())
