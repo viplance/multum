@@ -115,3 +115,17 @@
 
 "Show chat suggestions" = "Показать подсказки для чата";
 "Hide chat suggestions" = "Скрыть подсказки для чата";
+
+"Calendar" = "Календарь";
+"No upcoming events" = "Нет предстоящих событий";
+"Events for the next 30 days appear here." = "Здесь появятся события на ближайшие 30 дней.";
+"Connect an account with calendar access in Settings." = "Подключите аккаунт с доступом к календарю в настройках.";
+"Untitled event" = "Событие без названия";
+"All day" = "Весь день";
+"Join meeting" = "Подключиться к встрече";
+"Open in calendar" = "Открыть в календаре";
+"Today" = "Сегодня";
+"Tomorrow" = "Завтра";
+
+"Loading events…" = "Загрузка событий…";
+"No events loaded" = "События не загружены";

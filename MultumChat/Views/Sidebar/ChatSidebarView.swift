@@ -17,6 +17,7 @@ struct ChatSidebarView: View {
     @State private var showingArchivedChats = false
     @State private var activeParentConversation: Conversation? = nil
     @State private var isSearchExpanded = false
+    @State private var showingCalendar = false
     @State private var dropTargetedConversationID: UUID? = nil
     @FocusState private var isSearchFocused: Bool
 
@@ -379,6 +380,25 @@ struct ChatSidebarView: View {
 
     private var actionToolbarButtons: some View {
         HStack(spacing: 8) {
+            Button { showingCalendar.toggle() } label: {
+                Image(systemName: "calendar")
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .accessibilityLabel(L("Calendar"))
+            .accessibilityIdentifier("sidebarCalendarButton")
+            .hoverTooltip(L("Calendar"))
+            .popover(isPresented: $showingCalendar, arrowEdge: .bottom) {
+                CalendarAgendaView()
+                    .environment(appState)
+                    #if os(macOS)
+                    .frame(width: 440, height: 560)
+                    #else
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    #endif
+            }
             Button {
                 appState.isSettingsPresented = true
             } label: {

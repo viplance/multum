@@ -1,0 +1,210 @@
+import SwiftUI
+import MultumCore
+
+struct CalendarAgendaView: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.locale) private var locale
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedEvent: CalendarEvent?
+
+    private var days: [Date] {
+        Array(groupedEvents.keys).sorted()
+    }
+
+    private var groupedEvents: [Date: [CalendarEvent]] {
+        let today = Calendar.current.startOfDay(for: Date())
+        return Dictionary(grouping: appState.calendarAgenda.events) {
+            Calendar.current.startOfDay(for: max(today, $0.start))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack {
+                    Text(L("Calendar")).font(.title3.bold())
+                    Spacer()
+                    if appState.calendarAgenda.isLoading {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button {
+                        Task { await appState.refreshCalendar(force: true) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(appState.calendarAgenda.isLoading)
+                    .accessibilityLabel(L("Refresh"))
+                    .accessibilityIdentifier("calendarRefreshButton")
+                }
+                .padding()
+                Divider()
+                if !appState.calendarAgenda.issues.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(appState.calendarAgenda.issues) { issue in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(issue.accountLabel, systemImage: "exclamationmark.circle")
+                                    .font(.caption.bold())
+                                Text(issue.message).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Button(L("Accounts & Settings")) { appState.isSettingsPresented = true }
+                            .font(.caption)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(.orange.opacity(0.08))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("calendarSourceIssues")
+                }
+                if appState.calendarAgenda.events.isEmpty && (!appState.calendarAgenda.hasLoaded || appState.calendarAgenda.isLoading) {
+                    ProgressView(L("Loading events…"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("calendarLoadingIndicator")
+                } else if appState.calendarAgenda.events.isEmpty {
+                    ContentUnavailableView {
+                        Label(L(appState.calendarAgenda.issues.isEmpty ? "No upcoming events" : "No events loaded"), systemImage: "calendar")
+                    } description: {
+                        Text(L(appState.calendarAgenda.hasSources ? "Events for the next 30 days appear here." : "Connect an account with calendar access in Settings."))
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(days, id: \.self) { day in
+                            Section {
+                                ForEach(groupedEvents[day] ?? []) { event in
+                                    Button { selectedEvent = event } label: {
+                                        HStack(alignment: .top, spacing: 12) {
+                                            MessengerBadgeView(
+                                                descriptor: appState.registry.descriptor(for: event.providerID),
+                                                fallbackID: event.providerID,
+                                                size: 28
+                                            )
+                                            .accessibilityElement(children: .ignore)
+                                            .accessibilityLabel(appState.registry.descriptor(for: event.providerID)?.displayName ?? event.providerID.rawValue)
+                                            .accessibilityIdentifier("calendarEventProviderIcon")
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(event.title.isEmpty ? L("Untitled event") : event.title)
+                                                    .font(.body.weight(.medium))
+                                                    .foregroundStyle(.primary)
+                                                    .multilineTextAlignment(.leading)
+                                                Text(sourceLabel(event))
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Spacer(minLength: 0)
+                                            Text(event.isAllDay ? L("All day") : event.start.formatted(.dateTime.hour().minute().locale(locale)))
+                                                .font(.body.monospacedDigit())
+                                                .foregroundStyle(.primary)
+                                        }
+                                        .padding(.vertical, 4)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .opacity(Calendar.current.isDateInToday(day) ? 1 : 0.65)
+                                    .accessibilityIdentifier("calendarEventRow")
+                                }
+                            } header: {
+                                Text(dayLabel(day))
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(Calendar.current.isDateInToday(day)
+                                        ? (colorScheme == .dark ? Color.white : Color.primary)
+                                        : Color.secondary)
+                                    .textCase(nil)
+                                    .padding(.top, 8)
+                                    .padding(.bottom, 4)
+                                    .accessibilityIdentifier("calendarDayHeader")
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .accessibilityIdentifier("calendarEventsList")
+                }
+            }
+            .accessibilityIdentifier("calendarAgenda")
+            .task { await appState.refreshCalendar() }
+            .sheet(item: $selectedEvent) { event in
+                CalendarEventDetailView(event: event, sourceLabel: sourceLabel(event))
+            }
+        }
+    }
+
+    private func sourceLabel(_ event: CalendarEvent) -> String {
+        let provider = appState.registry.descriptor(for: event.providerID)?.displayName ?? event.providerID.rawValue
+        if let account = appState.accounts.first(where: { $0.id == event.accountID }) {
+            return "\(provider) · \(account.displayName)"
+        }
+        return provider
+    }
+
+    private func dayLabel(_ day: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.setLocalizedDateFormatFromTemplate("EEEE d MMMM")
+        let date = formatter.string(from: day)
+        if Calendar.current.isDateInToday(day) { return "\(L("Today")) (\(date))" }
+        if Calendar.current.isDateInTomorrow(day) { return "\(L("Tomorrow")) (\(date))" }
+        return date
+    }
+}
+
+private struct CalendarEventDetailView: View {
+    let event: CalendarEvent
+    let sourceLabel: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(event.title.isEmpty ? L("Untitled event") : event.title).font(.title2.bold())
+                    Text(sourceLabel).font(.subheadline).foregroundStyle(.secondary)
+                    Label {
+                        if event.isAllDay {
+                            Text(event.start, format: .dateTime.day().month(.wide).year())
+                            Text(L("All day"))
+                        } else {
+                            Text(event.start, format: .dateTime.weekday(.wide).day().month(.wide).hour().minute())
+                            Text(event.end, format: .dateTime.day().month(.wide).hour().minute())
+                        }
+                    } icon: { Image(systemName: "clock") }
+                    if !event.location.isEmpty { Label(event.location, systemImage: "mappin.and.ellipse") }
+                    if !event.organizer.isEmpty { Label(event.organizer, systemImage: "person") }
+                    if !event.details.isEmpty {
+                        Text(Self.plainText(event.details)).textSelection(.enabled)
+                    }
+                    if let url = event.joinURL {
+                        Link(destination: url) { Label(L("Join meeting"), systemImage: "video") }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("calendarJoinMeetingLink")
+                    }
+                    if let url = event.sourceURL {
+                        Link(L("Open in calendar"), destination: url)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+            .accessibilityIdentifier("calendarEventDetails")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("Done")) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("calendarEventDoneButton")
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(width: 440, height: 460)
+        #endif
+    }
+
+    private static func plainText(_ text: String) -> String {
+        text.replacingOccurrences(of: "(?i)<br\\s*/?>|</p>", with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+}

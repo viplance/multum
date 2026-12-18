@@ -282,6 +282,15 @@ public actor SQLiteStore {
         CREATE INDEX IF NOT EXISTS idx_messages_conv_time
             ON messages(conversation_id, timestamp ASC);
 
+        CREATE TABLE IF NOT EXISTS calendar_events (
+            id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            starts_at REAL NOT NULL,
+            ends_at REAL NOT NULL,
+            payload TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_calendar_events_range ON calendar_events(account_id, starts_at, ends_at);
+
         CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
             message_id UNINDEXED,
             conversation_id UNINDEXED,
@@ -1346,6 +1355,54 @@ public actor SQLiteStore {
             }
         }
         return convID
+    }
+
+    /// A successful range read replaces that account's snapshot; failures keep the cached agenda.
+    public func replaceCalendarEvents(accountID: UUID, interval: DateInterval, events: [CalendarEvent]) throws {
+        guard events.allSatisfy({ $0.accountID == accountID && $0.end >= $0.start }) else {
+            throw SQLiteStoreError.stepFailed("Invalid calendar account or event range")
+        }
+        let encoded = try events.filter { $0.start < interval.end && $0.end >= interval.start }.map {
+            ($0, String(decoding: try JSONEncoder().encode($0), as: UTF8.self))
+        }
+        try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            let deletion = try prepare("DELETE FROM calendar_events WHERE account_id = ? AND starts_at < ? AND ends_at >= ?;")
+            defer { sqlite3_finalize(deletion) }
+            sqlite3_bind_text(deletion, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_double(deletion, 2, interval.end.timeIntervalSince1970)
+            sqlite3_bind_double(deletion, 3, interval.start.timeIntervalSince1970)
+            guard sqlite3_step(deletion) == SQLITE_DONE else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+            let insertion = try prepare("INSERT OR REPLACE INTO calendar_events (id, account_id, starts_at, ends_at, payload) VALUES (?, ?, ?, ?, ?);")
+            defer { sqlite3_finalize(insertion) }
+            for (event, json) in encoded {
+                sqlite3_reset(insertion)
+                sqlite3_clear_bindings(insertion)
+                sqlite3_bind_text(insertion, 1, event.id, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(insertion, 2, accountID.uuidString, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_double(insertion, 3, event.start.timeIntervalSince1970)
+                sqlite3_bind_double(insertion, 4, event.end.timeIntervalSince1970)
+                sqlite3_bind_text(insertion, 5, json, -1, SQLITE_TRANSIENT)
+                guard sqlite3_step(insertion) == SQLITE_DONE else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+            }
+            try Self.executeRaw(db: db, sql: "COMMIT;")
+        } catch {
+            try? Self.executeRaw(db: db, sql: "ROLLBACK;")
+            throw error
+        }
+    }
+
+    public func fetchCalendarEvents(interval: DateInterval) throws -> [CalendarEvent] {
+        let statement = try prepare("SELECT payload FROM calendar_events WHERE starts_at < ? AND ends_at >= ? ORDER BY starts_at ASC, id ASC;")
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_double(statement, 1, interval.end.timeIntervalSince1970)
+        sqlite3_bind_double(statement, 2, interval.start.timeIntervalSince1970)
+        var events: [CalendarEvent] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let json = colText(statement, 0) else { continue }
+            events.append(try JSONDecoder().decode(CalendarEvent.self, from: Data(json.utf8)))
+        }
+        return events
     }
 
     public func fetchMessages(

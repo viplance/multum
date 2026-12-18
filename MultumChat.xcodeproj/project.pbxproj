@@ -15,12 +15,14 @@
 		0F3666D4C558070FCAFC80ED /* Lottie in Frameworks */ = {isa = PBXBuildFile; productRef = 5DC61C49A4EE076B1A96C0B4 /* Lottie */; };
 		0FC8E53EA0723DC74F409FFF /* VoiceMessagePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E73F58D99BB56602F98873 /* VoiceMessagePlayer.swift */; };
 		0FE58CC374EC2CF01D7DF6AC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094D59841E91C97503B0C17C /* SettingsView.swift */; };
+		111C5699B4639F89986167E8 /* CalendarAgendaModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D1CEDFE79020B73C772504F /* CalendarAgendaModel.swift */; };
 		15845AD0C4A387904737ABCF /* HoverTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E852F43A75C271DA6949516 /* HoverTooltip.swift */; };
 		1AAA6DD20E4DC8A91A4CFC0D /* VoiceMessagePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E73F58D99BB56602F98873 /* VoiceMessagePlayer.swift */; };
 		1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4113F543649CA585C831B8 /* MessageBubbleView.swift */; };
 		2362B7DB1CE46222432B9249 /* MultumCore in Frameworks */ = {isa = PBXBuildFile; productRef = E93B9E1F3F3D8AC0985534B0 /* MultumCore */; };
 		2624FA755269DCF1EA103C33 /* WebAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294F14551B1BDAA596033223 /* WebAuthSheet.swift */; };
 		2AC392CDAABA3332A91EDBB0 /* MessengerBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */; };
+		2EA9A8017E295C570335E4EF /* CalendarAgendaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E84528282E3306AB4A6F57 /* CalendarAgendaView.swift */; };
 		3A834C15A3CF33D7E1EB87EB /* WebAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294F14551B1BDAA596033223 /* WebAuthSheet.swift */; };
 		3E1E89BAB78EF709A097DBAC /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 92C5F303DC8A35485A92EB20 /* Localizable.strings */; };
 		3EAAD2C2205F3E7B18AD36E8 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6331BBB2F164ABEB55FA91B0 /* AppState.swift */; };
@@ -33,6 +35,7 @@
 		5B8B7ADA3736BCE636D4C5AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 15C608FA180C1DA8A653C7CA /* Assets.xcassets */; };
 		5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776214F3ED963B57AA121159 /* RootSplitView.swift */; };
 		5E2E327BDC839A468DCE559F /* ReactionContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = F266A13D318C6122D2F9FD82 /* ReactionContextMenu.swift */; };
+		5E8D34D9865916576219EC71 /* CalendarAgendaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E84528282E3306AB4A6F57 /* CalendarAgendaView.swift */; };
 		5FF2BD1686B21534B6AAB60D /* AttachmentPreviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426E984473B95004B771D27D /* AttachmentPreviewSheet.swift */; };
 		6160C67E8CCEF6D3FADF48BC /* ForwardPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4D8DA553A33818894D5009 /* ForwardPickerSheet.swift */; };
 		6B25B6E8DF0BD39AF6322DF7 /* AddAccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */; };
@@ -42,6 +45,7 @@
 		77BF8FE8768CFDDBABDADF3F /* MessageBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4113F543649CA585C831B8 /* MessageBubbleView.swift */; };
 		7ADF3FE4E462AE1335C7F125 /* NativeProtocolManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B4605697A9D4FBE6C73C4B3 /* NativeProtocolManager.swift */; };
 		7D83AD7DEC79C1889426AB3B /* AnimatedStickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130585B00EFE3EE74285CEFF /* AnimatedStickerView.swift */; };
+		844CF53233F04C4B61C5049D /* CalendarAgendaModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D1CEDFE79020B73C772504F /* CalendarAgendaModel.swift */; };
 		8C6FED29E0B5591E83C443DA /* NativeProtocolAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3673963B9DEA81C6ABE074C6 /* NativeProtocolAuthSheet.swift */; };
 		8D165D643192C9652A8CDCBE /* NativeProtocolManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B4605697A9D4FBE6C73C4B3 /* NativeProtocolManager.swift */; };
 		90779BBC04A1A769F23CD7A0 /* ChatRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */; };
@@ -88,6 +92,7 @@
 		0B802C93D707DC65F2636DD3 /* EmailThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailThreadView.swift; sourceTree = "<group>"; };
 		130585B00EFE3EE74285CEFF /* AnimatedStickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimatedStickerView.swift; sourceTree = "<group>"; };
 		15C608FA180C1DA8A653C7CA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		1D1CEDFE79020B73C772504F /* CalendarAgendaModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarAgendaModel.swift; sourceTree = "<group>"; };
 		26C305ADD3AC35278355A775 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		294F14551B1BDAA596033223 /* WebAuthSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAuthSheet.swift; sourceTree = "<group>"; };
 		29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatRowView.swift; sourceTree = "<group>"; };
@@ -121,6 +126,7 @@
 		B6E9FBD097C1ECBC78F8E2EC /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
 		C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddAccountSheet.swift; sourceTree = "<group>"; };
 		D2E6C867E1A7E255E326BBE1 /* ChatMediaPreviewCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMediaPreviewCache.swift; sourceTree = "<group>"; };
+		D9E84528282E3306AB4A6F57 /* CalendarAgendaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarAgendaView.swift; sourceTree = "<group>"; };
 		DA6D652822ED98683E8B4370 /* pt */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pt; path = pt.lproj/Localizable.strings; sourceTree = "<group>"; };
 		DB14CE52DEC6424D5858C79A /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		DE4113F543649CA585C831B8 /* MessageBubbleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageBubbleView.swift; sourceTree = "<group>"; };
@@ -167,6 +173,7 @@
 			isa = PBXGroup;
 			children = (
 				776214F3ED963B57AA121159 /* RootSplitView.swift */,
+				3E6F3848FC2BDB4667DB65F4 /* Calendar */,
 				51A7D2C4716E75B742CFCF88 /* Calls */,
 				2686640F76880CEF996568F6 /* Components */,
 				3601E6E631B2511DE8B2AE0F /* Detail */,
@@ -213,6 +220,14 @@
 			path = Detail;
 			sourceTree = "<group>";
 		};
+		3E6F3848FC2BDB4667DB65F4 /* Calendar */ = {
+			isa = PBXGroup;
+			children = (
+				D9E84528282E3306AB4A6F57 /* CalendarAgendaView.swift */,
+			);
+			path = Calendar;
+			sourceTree = "<group>";
+		};
 		4F93614442F8DDF3ED2A593F /* Resources */ = {
 			isa = PBXGroup;
 			children = (
@@ -253,6 +268,7 @@
 		BBEF1CF44C2582798C81BF93 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				1D1CEDFE79020B73C772504F /* CalendarAgendaModel.swift */,
 				D2E6C867E1A7E255E326BBE1 /* ChatMediaPreviewCache.swift */,
 				5628FD310830D72267F65E3A /* LocalizationManager.swift */,
 				9B4605697A9D4FBE6C73C4B3 /* NativeProtocolManager.swift */,
@@ -456,6 +472,8 @@
 				453A2AD085F382651CAF40B4 /* AnimatedStickerView.swift in Sources */,
 				3EAAD2C2205F3E7B18AD36E8 /* AppState.swift in Sources */,
 				5FF2BD1686B21534B6AAB60D /* AttachmentPreviewSheet.swift in Sources */,
+				111C5699B4639F89986167E8 /* CalendarAgendaModel.swift in Sources */,
+				2EA9A8017E295C570335E4EF /* CalendarAgendaView.swift in Sources */,
 				487B3C56D3511126E88E17CD /* CallOverlayView.swift in Sources */,
 				0E6BB93B09713AB7B773F242 /* ChatDetailView.swift in Sources */,
 				6FFC142655792A3F90032136 /* ChatMediaPreviewCache.swift in Sources */,
@@ -488,6 +506,8 @@
 				7D83AD7DEC79C1889426AB3B /* AnimatedStickerView.swift in Sources */,
 				E2023DBF917267E62F0C61AB /* AppState.swift in Sources */,
 				6DE098B5C0FDB582C5A2E2A6 /* AttachmentPreviewSheet.swift in Sources */,
+				844CF53233F04C4B61C5049D /* CalendarAgendaModel.swift in Sources */,
+				5E8D34D9865916576219EC71 /* CalendarAgendaView.swift in Sources */,
 				F3A43B2495F4D839E1E2E46B /* CallOverlayView.swift in Sources */,
 				C932251C3ED3FCA35CB20981 /* ChatDetailView.swift in Sources */,
 				E948E35FE7D4955B10AC9116 /* ChatMediaPreviewCache.swift in Sources */,

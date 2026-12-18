@@ -115,3 +115,17 @@
 
 "Show chat suggestions" = "Show chat suggestions";
 "Hide chat suggestions" = "Hide chat suggestions";
+
+"Calendar" = "Calendar";
+"No upcoming events" = "No upcoming events";
+"Events for the next 30 days appear here." = "Events for the next 30 days appear here.";
+"Connect an account with calendar access in Settings." = "Connect an account with calendar access in Settings.";
+"Untitled event" = "Untitled event";
+"All day" = "All day";
+"Join meeting" = "Join meeting";
+"Open in calendar" = "Open in calendar";
+"Today" = "Today";
+"Tomorrow" = "Tomorrow";
+
+"Loading events…" = "Loading events…";
+"No events loaded" = "No events loaded";

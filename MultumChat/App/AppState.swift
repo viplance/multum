@@ -286,6 +286,12 @@ public final class AppState {
     public let webBridge = WebSessionBridge()
     public let registry = ProviderRegistry.shared
     public let keychain: KeychainStore
+    let calendarAgenda = CalendarAgendaModel()
+
+    func refreshCalendar(force: Bool = false) async {
+        guard let store else { return }
+        await calendarAgenda.load(accounts: accounts, registry: registry, keychain: keychain, store: store, force: force)
+    }
 
     private var store: SQLiteStore?
     private var syncCoordinator: SyncCoordinator?
