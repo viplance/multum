@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import OSLog
 import MultumCore
 import MultumProviders
 #if os(macOS)
@@ -11,9 +12,7 @@ import UIKit
 private let desktopSafariUserAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
 
-/// Isolated per-account `WKWebView` keyed by `account.id` (`WKWebsiteDataStore(forIdentifier:)`)
-/// so multiple accounts of the same web messenger keep independent persistent sessions
-/// (cookies, IndexedDB, and localStorage).
+/// Each ordinary sign-in starts in a fresh ephemeral browser. Recovery uses the saved account session.
 struct WebAuthSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -32,6 +31,9 @@ struct WebAuthSheet: View {
     @State private var isValidatingSignIn = false
     @State private var signInError: String?
     @State private var didComplete = false
+    @State private var canCompleteSignIn = false
+    @State private var signInAttemptID = UUID()
+    @State private var isSheetActive = true
     @State private var isPreparingWebSession: Bool
     @State private var recoverySession: (any WebAccountRecoverySession)?
 
@@ -45,10 +47,10 @@ struct WebAuthSheet: View {
         self.account = account
         self.descriptor = descriptor
         self.loginURL = loginURL
-        self._isPreparingWebSession = State(initialValue: descriptor.id == .teams && recoverySession == nil)
+        self._isPreparingWebSession = State(initialValue: recoverySession != nil)
         self._recoverySession = State(initialValue: recoverySession)
         self.onCaptureSession = onCaptureSession
-        self._dataStore = State(initialValue: WKWebsiteDataStore(forIdentifier: account.id))
+        self._dataStore = State(initialValue: WebAccountDataStore.freshSignIn())
     }
 
     private var sheetTitle: String {
@@ -81,10 +83,11 @@ struct WebAuthSheet: View {
                     Divider()
                 }
                 if isPreparingWebSession {
-                    ProgressView("Preparing Microsoft sign-in…")
+                    ProgressView("Preparing sign-in…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     IsolatedWebView(url: recoverySession?.url ?? loginURL, dataStore: dataStore, holder: webViewHolder, recoverySession: recoverySession)
+                        .id(signInAttemptID)
                 }
             }
                 .navigationTitle(sheetTitle)
@@ -101,29 +104,61 @@ struct WebAuthSheet: View {
                         }
                     }
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { dismiss() }
+                        HStack(spacing: 12) {
+                            Button("Close") { dismiss() }
+                                .accessibilityIdentifier("webAuthCloseButton")
+                            if recoverySession == nil {
+                                Button(action: restartSignIn) {
+                                    Image(systemName: "arrow.counterclockwise")
+                                }
+                                .accessibilityLabel(L("Sign in again"))
+                                .hoverTooltip(L("Sign in again"))
+                                .disabled(isValidatingSignIn || isPreparingWebSession)
+                                .accessibilityIdentifier("webAuthRestartButton")
+                            }
+                        }
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
                             Task { await captureAndClose() }
                         }
-                        .disabled((recoverySession.map { !$0.isComplete || $0.isWorking } ?? false) || (descriptor.id == .linkedin && !canCompleteLinkedIn) || isValidatingSignIn || isPreparingWebSession)
+                        .disabled((recoverySession.map { !$0.isComplete || $0.isWorking } ?? !canCompleteSignIn) || (descriptor.id == .linkedin && !canCompleteLinkedIn) || isValidatingSignIn || isPreparingWebSession)
+                        .accessibilityIdentifier("webAuthDoneButton")
                     }
                 }
         }
-        .task {
+        .task(id: signInAttemptID) {
             if isPreparingWebSession {
-                statusText = "Preparing Microsoft sign-in…"
-                await TeamsSessionRenewal.shared.prepareInteractiveSignIn(account: account, keychain: appState.keychain)
+                statusText = "Preparing sign-in…"
+                dataStore = WebAccountDataStore.saved(accountID: account.id, cookies: appState.keychain.load(for: account.id).cookies)
                 guard !Task.isCancelled else { return }
                 isPreparingWebSession = false
             }
             if recoverySession == nil { await monitorLoginCompletion() }
         }
-        .onDisappear { recoverySession?.invalidate(); webViewHolder.uiDelegate.closePopups() }
+        .onDisappear {
+            isSheetActive = false
+            recoverySession?.invalidate()
+            webViewHolder.uiDelegate.closePopups()
+        }
         #if os(macOS)
         .frame(width: 840, height: 660)
         #endif
+    }
+
+    private func restartSignIn() {
+        webViewHolder.webView?.stopLoading()
+        webViewHolder.uiDelegate.closePopups()
+        webViewHolder = WebViewHolder()
+        dataStore = WebAccountDataStore.freshSignIn()
+        canCompleteSignIn = false
+        canCompleteLinkedIn = false
+        linkedInEmptyShellPolls = 0
+        failedLinkedInCookieSignature = nil
+        signInError = nil
+        isWaitingForManualCompletion = false
+        statusText = "Waiting for sign-in..."
+        signInAttemptID = UUID()
     }
 
     private func monitorLoginCompletion() async {
@@ -135,16 +170,20 @@ struct WebAuthSheet: View {
             guard !isValidatingSignIn, signInError == nil else { continue }
             switch state {
             case .waiting:
+                canCompleteSignIn = false
                 isWaitingForManualCompletion = false
                 statusText = "Waiting for sign-in..."
             case .loadingSession:
+                canCompleteSignIn = false
                 isWaitingForManualCompletion = false
                 statusText = "Loading chats..."
             case .manualCompletion:
+                canCompleteSignIn = true
                 isWaitingForManualCompletion = true
                 statusText = "Signed in. Click Done to connect \(descriptor.displayName)."
                 if descriptor.id != .linkedin { return }
             case .authenticated:
+                canCompleteSignIn = true
                 isWaitingForManualCompletion = false
                 statusText = "Signed in!"
                 try? await Task.sleep(for: .milliseconds(450))
@@ -363,7 +402,7 @@ struct WebAuthSheet: View {
 
     @MainActor
     private func captureAndClose() async {
-        guard !didComplete, !isValidatingSignIn else { return }
+        guard isSheetActive, !Task.isCancelled, !didComplete, !isValidatingSignIn else { return }
         isValidatingSignIn = true
         defer { isValidatingSignIn = false }
         signInError = nil
@@ -447,10 +486,21 @@ struct WebAuthSheet: View {
                 map["_teams_presence_token"] = presence
             }
         }
-        guard !didComplete else { return }
+        guard isSheetActive, !didComplete, !Task.isCancelled else { return }
+        if recoverySession == nil {
+            do {
+                let currentCookies = await dataStore.httpCookieStore.allCookies()
+                let identifier = try await WebAccountDataStore.persist(cookies: currentCookies)
+                map[WebAccountDataStore.identifierKey] = identifier.uuidString
+            } catch {
+                if !Task.isCancelled { signInError = "Could not save the new browser session. Try again." }
+                return
+            }
+        }
         didComplete = true
 
         let detectedID = await detectAccountIdentifierFromWebView(cookies: cookies)
+        guard isSheetActive, !Task.isCancelled else { return }
         let nativeProvider = ProviderRegistry.shared.provider(for: descriptor.id) is any LocalClientProvider
         let liveWebView = nativeProvider ? nil : webViewHolder.webView
         if nativeProvider { webViewHolder.webView?.stopLoading() }
@@ -761,6 +811,61 @@ extension WebAuthUIDelegate: UIAdaptivePresentationControllerDelegate {
 private final class WebViewHolder {
     weak var webView: WKWebView?
     let uiDelegate = WebAuthUIDelegate()
+    let navigationDelegate = WebAuthNavigationDelegate()
+}
+
+/// Opt-in diagnostics for real web sign-in e2e runs. Never logs URLs, field values, or cookies.
+@MainActor
+private final class WebAuthNavigationDelegate: NSObject, WKNavigationDelegate {
+    private let diagnosticsEnabled = CommandLine.arguments.contains("--ui-test-web-signin")
+    private let logger = Logger(subsystem: "enotix.MultumChat", category: "WebSignInE2E")
+
+    func observe(_ webView: WKWebView) {
+        guard diagnosticsEnabled else { return }
+        logger.notice("Web sign-in browser created: persistent=\(webView.configuration.websiteDataStore.isPersistent)")
+        Task { @MainActor [weak webView] in
+            for delay in [1, 2, 4] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let webView else { return }
+                await probe(webView)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard diagnosticsEnabled else { return }
+        Task { @MainActor [weak webView] in
+            try? await Task.sleep(for: .seconds(2))
+            if let webView { await probe(webView) }
+        }
+    }
+
+    private func probe(_ webView: WKWebView) async {
+        let script = """
+        JSON.stringify({
+            fields: document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"])').length,
+            password: !!document.querySelector('input[type="password"]'),
+            email: !!document.querySelector('input[type="email"], input[name="identifier"], input[autocomplete="username"]')
+        })
+        """
+        do {
+            guard let raw = try await webView.evaluateJavaScript(script) as? String,
+                  let data = raw.data(using: .utf8),
+                  let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let host = webView.url?.host?.lowercased() ?? ""
+            let service = ["google.com", "microsoftonline.com", "live.com", "teams.cloud.microsoft", "linkedin.com", "facebook.com", "zoom.us", "zoom.com"].first {
+                host == $0 || host.hasSuffix("." + $0)
+            } ?? "other"
+            logger.notice("Web sign-in: service=\(service, privacy: .public), persistent=\(webView.configuration.websiteDataStore.isPersistent), fields=\((result["fields"] as? Int) ?? 0), email=\((result["email"] as? Bool) ?? false), password=\((result["password"] as? Bool) ?? false), height=\(webView.bounds.height)")
+        } catch {
+            logger.notice("Web sign-in DOM probe unavailable: code=\((error as NSError).code)")
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard diagnosticsEnabled else { return }
+        logger.notice("Web sign-in navigation failed: code=\((error as NSError).code)")
+    }
 }
 
 @MainActor
@@ -772,14 +877,21 @@ private func makeConfiguredWebView(url: URL, dataStore: WKWebsiteDataStore, hold
     recoverySession?.configure(config)
 
     let webView = WKWebView(frame: .zero, configuration: config)
+    #if os(macOS)
+    webView.setAccessibilityIdentifier("webAuthBrowser")
+    #else
+    webView.accessibilityIdentifier = "webAuthBrowser"
+    #endif
     webView.customUserAgent = desktopSafariUserAgent
     webView.uiDelegate = holder.uiDelegate
+    webView.navigationDelegate = holder.navigationDelegate
     holder.webView = webView
     recoverySession?.attach(webView)
 
     var request = URLRequest(url: url)
     request.setValue(desktopSafariUserAgent, forHTTPHeaderField: "User-Agent")
     webView.load(request)
+    holder.navigationDelegate.observe(webView)
     return webView
 }
 

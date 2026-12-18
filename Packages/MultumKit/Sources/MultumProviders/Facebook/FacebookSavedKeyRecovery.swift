@@ -14,7 +14,7 @@ enum FacebookSavedKeyRecovery {
     static func attempt(account: Account, conversation: Conversation) async -> Bool {
         let recovery = FacebookWebRecoverySession(account: account, conversation: conversation, interactive: false)
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: account.id)
+        configuration.websiteDataStore = WebAccountDataStore.saved(accountID: account.id, cookies: KeychainStore.shared.load(for: account.id).cookies)
         configuration.defaultWebpagePreferences.preferredContentMode = .desktop
         recovery.configure(configuration)
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 860), configuration: configuration)

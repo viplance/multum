@@ -54,6 +54,7 @@ struct SettingsView: View {
                 if showsDoneButton {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(L("Done")) { dismiss() }
+                            .accessibilityIdentifier("settingsDoneButton")
                     }
                 }
             }
@@ -88,9 +89,12 @@ struct SettingsView: View {
                    let loginURL = desc.webLoginURL {
                     WebAuthSheet(account: account, descriptor: desc, loginURL: loginURL) { cookies, detectedID, webView in
                         Task {
-                            var creds = appState.keychain.load(for: account.id)
-                            creds.cookies.merge(cookies) { _, new in new }
-                            try? appState.keychain.save(creds, for: account.id)
+                            do {
+                                try appState.keychain.update(for: account.id) { $0.cookies = cookies }
+                            } catch {
+                                appState.lastSyncBanner = "Could not save account session: \(error.localizedDescription)"
+                                return
+                            }
                             if let detectedID, !detectedID.isEmpty,
                                account.accountIdentifier.hasSuffix("Session") || account.accountIdentifier.isEmpty {
                                 await appState.updateAccountIdentifier(accountID: account.id, identifier: detectedID)
@@ -120,6 +124,7 @@ struct SettingsView: View {
                         .font(.headline)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityIdentifier("settingsAddAccountButton")
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -208,6 +213,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 .hoverTooltip("Sign in or refresh \(descriptor?.displayName ?? "account") session")
+                .accessibilityIdentifier("accountWebSignIn.\(account.providerID.rawValue).\(account.id.uuidString)")
             }
 
             Button {

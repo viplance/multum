@@ -40,7 +40,7 @@ public final class TeamsSessionRenewal {
     /// Explicit reauthentication must not restore a stale Teams shell from IndexedDB/service workers.
     public func prepareInteractiveSignIn(account: Account, keychain: KeychainStore) async {
         await prepareInteractiveSignIn(account: account, keychain: keychain) { accountID in
-            let store = WKWebsiteDataStore(forIdentifier: accountID)
+            let store = WebAccountDataStore.saved(accountID: accountID, cookies: keychain.load(for: accountID).cookies)
             await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         }
     }
@@ -117,7 +117,7 @@ public final class TeamsSessionRenewal {
     private func renew(account: Account, original: AccountCredentials, keychain: KeychainStore) async throws -> AccountCredentials {
         logger.info("Teams silent session renewal started")
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: account.id)
+        configuration.websiteDataStore = WebAccountDataStore.saved(accountID: account.id, cookies: original.cookies)
         configuration.defaultWebpagePreferences.preferredContentMode = .desktop
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 860), configuration: configuration)
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"

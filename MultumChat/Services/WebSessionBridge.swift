@@ -254,7 +254,8 @@ public final class WebSessionBridge {
         }
 
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: account.id)
+        let savedCookies = cookies.isEmpty ? KeychainStore.shared.load(for: account.id).cookies : cookies
+        config.websiteDataStore = WebAccountDataStore.saved(accountID: account.id, cookies: savedCookies)
         config.applicationNameForUserAgent = "Version/18.3 Safari/605.1.15"
         config.defaultWebpagePreferences.preferredContentMode = .desktop
 

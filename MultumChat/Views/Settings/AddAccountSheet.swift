@@ -65,6 +65,7 @@ struct AddAccountSheet: View {
                         }
                     }
                     .disabled(editingAccount != nil)
+                    .accessibilityIdentifier("accountProviderPicker")
 
                     if let note = currentDescriptor?.unofficialProtocolNote {
                         Label(note, systemImage: "info.circle")
@@ -136,6 +137,7 @@ struct AddAccountSheet: View {
                         } label: {
                             Label("Sign In with \(desc.displayName)", systemImage: "qrcode.viewfinder")
                         }
+                        .accessibilityIdentifier("accountWebSignIn.\(desc.id.rawValue)")
                         let isDisconnected = editingAccount.map { appState.isAccountDisconnected($0.id) } ?? false
                         if hasValidWebSession(for: desc.id) && (!isDisconnected || didFreshWebSignIn) {
                             Label("Signed in to \(desc.displayName)", systemImage: "checkmark.seal.fill")
@@ -164,6 +166,7 @@ struct AddAccountSheet: View {
                         }
                         dismiss()
                     }
+                    .accessibilityIdentifier("accountDraftCancelButton")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(
@@ -354,7 +357,7 @@ struct AddAccountSheet: View {
                 }
                 if didCaptureWebSession, !capturedCookies.isEmpty {
                     do {
-                        try appState.keychain.update(for: existing.id) { $0.cookies.merge(capturedCookies) { _, new in new } }
+                        try appState.keychain.update(for: existing.id) { $0.cookies = capturedCookies }
                     } catch {
                         appState.lastSyncBanner = "Could not save account session: \(error.localizedDescription)"
                         isSaving = false

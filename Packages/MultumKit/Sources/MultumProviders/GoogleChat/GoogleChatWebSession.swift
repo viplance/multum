@@ -8,7 +8,8 @@ public enum GoogleChatWebSession {
     public static func cookies(accountID: UUID, fallback: [String: String]) async throws -> [String: String] {
         let keychain = KeychainStore.shared
         let baseline = keychain.load(for: accountID)
-        let all = await WKWebsiteDataStore(forIdentifier: accountID).httpCookieStore.allCookies()
+        let browserCookies = baseline == .empty ? fallback : baseline.cookies
+        let all = await WebAccountDataStore.saved(accountID: accountID, cookies: browserCookies).httpCookieStore.allCookies()
         let relevant = all.filter {
             let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
             return (domain == "google.com" || domain == "chat.google.com") && ($0.expiresDate.map { $0 > Date() } ?? true)
