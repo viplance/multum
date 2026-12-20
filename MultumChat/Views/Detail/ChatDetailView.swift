@@ -36,6 +36,7 @@ struct ChatDetailView: View {
     @State private var chatAreaWidth: CGFloat = 680
     @State private var summaryContentHeight: CGFloat = 80
     @FocusState private var isComposerFocused: Bool
+    @State private var composerFocusTick = 0
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
     @State private var pasteKeyMonitor: Any?
@@ -1000,27 +1001,7 @@ struct ChatDetailView: View {
                     .padding(12)
                 }
 
-                TextField(L("Write a message..."), text: $draftText, axis: .vertical)
-                    .accessibilityIdentifier("composerTextField")
-                    .focused($isComposerFocused)
-                    .lineLimit(1...4)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .frame(minHeight: 32)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.08)))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
-                    )
-                    .onSubmit {
-                        sendCurrentDraft()
-                    }
-                    .contextMenu {
-                        Button("Paste", systemImage: "doc.on.clipboard") {
-                            pasteFromSystemClipboard()
-                        }
-                    }
+                composerField
 
                 Button {
                     sendCurrentDraft()
@@ -1053,6 +1034,38 @@ struct ChatDetailView: View {
         .modifier(ComposerPasteModifier { providers in
             handleItemProvidersPaste(providers)
         })
+    }
+
+    @ViewBuilder
+    private var composerField: some View {
+        #if os(macOS)
+        ComposerTextView(
+            text: $draftText,
+            placeholder: L("Write a message..."),
+            focusTick: composerFocusTick,
+            onSubmit: { sendCurrentDraft() }
+        )
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.08)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+        )
+        #else
+        TextField(L("Write a message..."), text: $draftText, axis: .vertical)
+            .accessibilityIdentifier("composerTextField")
+            .focused($isComposerFocused)
+            .lineLimit(1...4)
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(minHeight: 32)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.08)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+            )
+            .onSubmit { sendCurrentDraft() }
+        #endif
     }
 
     @ViewBuilder
@@ -1234,6 +1247,7 @@ struct ChatDetailView: View {
     private func focusComposer() {
         DispatchQueue.main.async {
             isComposerFocused = true
+            composerFocusTick += 1
         }
     }
 

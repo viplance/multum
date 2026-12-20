@@ -1,0 +1,121 @@
+#if os(macOS)
+import SwiftUI
+import AppKit
+
+/// Native multi-line composer: wraps text normally, grows up to `maxLines`, then scrolls.
+/// Return sends; Shift/Option+Return inserts a newline.
+struct ComposerTextView: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let focusTick: Int
+    let onSubmit: () -> Void
+
+    static let maxLines = 4
+    static let minHeight: CGFloat = 32
+    static let horizontalInset: CGFloat = 10
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let textView = PlaceholderTextView()
+        textView.delegate = context.coordinator
+        textView.placeholder = placeholder
+        textView.font = .systemFont(ofSize: NSFont.systemFontSize)
+        textView.textColor = .labelColor
+        textView.drawsBackground = false
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.setAccessibilityIdentifier("composerTextField")
+        textView.string = text
+
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.documentView = textView
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scroll.documentView as? PlaceholderTextView else { return }
+        textView.placeholder = placeholder
+        if textView.string != text, !textView.hasMarkedText() {
+            textView.string = text
+            textView.needsDisplay = true
+        }
+        if context.coordinator.lastFocusTick != focusTick {
+            context.coordinator.lastFocusTick = focusTick
+            DispatchQueue.main.async { textView.window?.makeFirstResponder(textView) }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
+        guard let textView = scroll.documentView as? NSTextView,
+              let container = textView.textContainer,
+              let layout = textView.layoutManager else { return nil }
+        let width = max(proposal.width ?? 200, 40)
+        let font = textView.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+        let lineHeight = layout.defaultLineHeight(for: font)
+        // Centre a single line vertically inside the minimum height.
+        let vInset = max(6, ((Self.minHeight - lineHeight) / 2).rounded(.down))
+        textView.textContainerInset = NSSize(width: Self.horizontalInset, height: vInset)
+        container.containerSize = NSSize(width: width - 2 * Self.horizontalInset, height: .greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        let used = max(layout.usedRect(for: container).height, lineHeight)
+        let full = used + 2 * vInset
+        let cap = lineHeight * CGFloat(Self.maxLines) + 2 * vInset
+        let height = max(Self.minHeight, min(full, cap))
+        scroll.hasVerticalScroller = full > cap
+        return CGSize(width: width, height: height)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ComposerTextView
+        var lastFocusTick: Int
+
+        init(_ parent: ComposerTextView) {
+            self.parent = parent
+            self.lastFocusTick = parent.focusTick
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            if parent.text != tv.string { parent.text = tv.string }
+            tv.needsDisplay = true
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            let flags = NSApp.currentEvent?.modifierFlags ?? []
+            if flags.contains(.shift) || flags.contains(.option) { return false }
+            parent.onSubmit()
+            return true
+        }
+    }
+}
+
+private final class PlaceholderTextView: NSTextView {
+    var placeholder = ""
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !hasMarkedText(), !placeholder.isEmpty else { return }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
+            .foregroundColor: NSColor.placeholderTextColor
+        ]
+        let origin = NSPoint(x: textContainerInset.width, y: textContainerInset.height)
+        (placeholder as NSString).draw(at: origin, withAttributes: attrs)
+    }
+}
+#endif
