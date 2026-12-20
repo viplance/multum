@@ -10,7 +10,7 @@ struct ComposerTextView: NSViewRepresentable {
     let focusTick: Int
     let onSubmit: () -> Void
 
-    static let maxLines = 4
+    static let maxLines = 5
     static let minHeight: CGFloat = 32
     static let horizontalInset: CGFloat = 10
 
@@ -65,7 +65,11 @@ struct ComposerTextView: NSViewRepresentable {
               let layout = textView.layoutManager else { return nil }
         let width = max(proposal.width ?? 200, 40)
         let font = textView.font ?? .systemFont(ofSize: NSFont.systemFontSize)
-        let lineHeight = layout.defaultLineHeight(for: font)
+        var lineHeight = layout.defaultLineHeight(for: font)
+        if layout.numberOfGlyphs > 0 {
+            // Real line pitch (includes leading), so N lines fit exactly.
+            lineHeight = max(lineHeight, layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).height)
+        }
         // Centre a single line vertically inside the minimum height.
         let vInset = max(6, ((Self.minHeight - lineHeight) / 2).rounded(.down))
         textView.textContainerInset = NSSize(width: Self.horizontalInset, height: vInset)
@@ -92,6 +96,8 @@ struct ComposerTextView: NSViewRepresentable {
             guard let tv = notification.object as? NSTextView else { return }
             if parent.text != tv.string { parent.text = tv.string }
             tv.needsDisplay = true
+            // Keep the caret visible after the field has resized.
+            DispatchQueue.main.async { tv.scrollRangeToVisible(tv.selectedRange()) }
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
