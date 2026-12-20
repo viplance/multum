@@ -1277,12 +1277,26 @@ func (w *WhatsMeowClient) convertEventMessage(evt *events.Message, downloadFullM
 		attachments = append(attachments, att)
 	}
 
-	if loc := msg.GetLocationMessage(); loc != nil && body == "" {
-		name := strings.TrimSpace(loc.GetName())
-		if name != "" {
-			body = "📍 " + name
-		} else {
-			body = "📍 Location"
+	if loc := msg.GetLocationMessage(); loc != nil {
+		applyContext(loc.GetContextInfo())
+		if body == "" {
+			body = "📍 " + firstNonEmpty(strings.TrimSpace(loc.GetName()), "Location")
+		}
+		if loc.DegreesLatitude != nil && loc.DegreesLongitude != nil {
+			if att, ok := w.locationAttachment(evt.Info.ID, loc.GetDegreesLatitude(), loc.GetDegreesLongitude(), loc.GetName(), loc.GetAddress(), loc.GetJPEGThumbnail()); ok {
+				attachments = append(attachments, att)
+			}
+		}
+	}
+	if loc := msg.GetLiveLocationMessage(); loc != nil {
+		applyContext(loc.GetContextInfo())
+		if body == "" {
+			body = "📍 " + firstNonEmpty(strings.TrimSpace(loc.GetCaption()), "Location")
+		}
+		if loc.DegreesLatitude != nil && loc.DegreesLongitude != nil {
+			if att, ok := w.locationAttachment(evt.Info.ID, loc.GetDegreesLatitude(), loc.GetDegreesLongitude(), loc.GetCaption(), "", loc.GetJPEGThumbnail()); ok {
+				attachments = append(attachments, att)
+			}
 		}
 	}
 

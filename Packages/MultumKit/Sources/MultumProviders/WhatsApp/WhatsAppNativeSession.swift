@@ -234,6 +234,10 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
         )
     }
 
+    public func requestMessage(chatRemoteID: String, senderID: String, messageRemoteID: String) throws {
+        try client.requestMessage(chatRemoteID, senderID: senderID, messageID: messageRemoteID)
+    }
+
     public func downloadMedia(messageRemoteID: String, filename: String, remotePayload: String) throws -> String {
         var dlErr: NSError?
         let path = client.downloadMedia(messageRemoteID, filename: filename, remotePayloadJSON: remotePayload, error: &dlErr)

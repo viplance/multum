@@ -131,3 +131,9 @@
 "No events loaded" = "События не загружены";
 
 "Sign in again" = "Войти заново";
+
+"Location" = "Геопозиция";
+"Location map preview" = "Превью карты";
+"Open in Apple Maps" = "Открыть в Apple Maps";
+
+"Map preview unavailable" = "Превью карты недоступно";

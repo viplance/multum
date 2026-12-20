@@ -14,21 +14,20 @@ func getFrame(_ el: AXUIElement) -> CGRect {
 }
 
 func findFirst(_ el: AXUIElement, where pred: (AXUIElement, String, String) -> Bool) -> AXUIElement? {
-    var roleRef: CFTypeRef?
-    var idRef: CFTypeRef?
-    AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
-    AXUIElementCopyAttributeValue(el, kAXIdentifierAttribute as CFString, &idRef)
-    let role = (roleRef as? String) ?? ""
-    let id = (idRef as? String) ?? ""
-    if pred(el, role, id) { return el }
-    var childrenRef: CFTypeRef?
-    if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-       let children = childrenRef as? [AXUIElement] {
-        for c in children {
-            if let hit = findFirst(c, where: pred) { return hit }
+    var seen: Set<AXUIElement> = []
+    func visit(_ element: AXUIElement) -> AXUIElement? {
+        guard seen.count < 16_384, seen.insert(element).inserted else { return nil }
+        var roleRef: CFTypeRef?, idRef: CFTypeRef?, childrenRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef)
+        AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &idRef)
+        if pred(element, (roleRef as? String) ?? "", (idRef as? String) ?? "") { return element }
+        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+           let children = childrenRef as? [AXUIElement] {
+            for child in children { if let found = visit(child) { return found } }
         }
+        return nil
     }
-    return nil
+    return visit(el)
 }
 
 func isMessageBody(_ el: AXUIElement) -> Bool {
@@ -336,4 +335,93 @@ func runTest() -> Int32 {
     return 0
 }
 
-exit(runTest())
+func focusedApplicationBundleID() -> String? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &value) == .success,
+          let value else { return nil }
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(value as! AXUIElement, &pid) == .success else { return nil }
+    return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+}
+
+// Run against the already open real account, never demo data:
+// swift scripts/ui-test-macos.swift --real-location <selected conversation UUID>
+func runRealLocationTest() -> Int32 {
+    guard AXIsProcessTrusted(), focusedApplicationBundleID() != "com.apple.loginwindow" else {
+        print("BLOCKED: Unlock macOS and allow Accessibility for real location e2e."); return 1
+    }
+    guard let flag = CommandLine.arguments.firstIndex(of: "--real-location"), CommandLine.arguments.count > flag + 1,
+          let conversationID = UUID(uuidString: CommandLine.arguments[flag + 1]),
+          let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "enotix.MultumChat" }) else {
+        print("FAIL: Supply the real selected conversation UUID and open Multum."); return 1
+    }
+    let root = AXUIElementCreateApplication(app.processIdentifier)
+    func activateConversationWindow() {
+        let activate = Process()
+        activate.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        activate.arguments = ["-e", "tell application id \"enotix.MultumChat\" to activate"]
+        try? activate.run()
+        activate.waitUntilExit()
+        if let window = findFirst(root, where: { element, role, _ in
+            let frame = getFrame(element)
+            return role == "AXWindow" && frame.width > 600 && frame.minX >= 0 && frame.minY >= 0
+        }) {
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        }
+        _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.4))
+    }
+    activateConversationWindow()
+    let deadline = Date().addingTimeInterval(120)
+    var card: AXUIElement?
+    while Date() < deadline {
+        guard !app.isTerminated, focusedApplicationBundleID() != "com.apple.loginwindow" else {
+            print("BLOCKED: App exited or macOS locked during real e2e."); return 1
+        }
+        card = findFirst(root, where: { _, _, id in id == "chat-location-card" })
+        if card != nil { break }
+        Thread.sleep(forTimeInterval: 1)
+    }
+    guard let card else { print("FAIL: The real location card did not appear."); return 1 }
+    let db = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MultumChat/multum.sqlite").path
+    let query = "SELECT EXISTS(SELECT 1 FROM (SELECT attachments_json FROM messages WHERE conversation_id='\(conversationID.uuidString)' ORDER BY timestamp DESC LIMIT 1) m,json_each(m.attachments_json) a WHERE json_extract(a.value,'$.mimeType')='application/geo+json');"
+    let process = Process(), pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    process.arguments = ["-readonly", db, query]
+    process.standardOutput = pipe
+    do { try process.run() } catch { print("FAIL: Unable to inspect real cached location."); return 1 }
+    let result = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    process.waitUntilExit()
+    guard process.terminationStatus == 0, result == "1" else { print("FAIL: Latest real message has no saved location payload."); return 1 }
+    let preview = findFirst(card, where: { _, _, id in id == "chat-location-map-preview" })
+    guard let preview else { print("FAIL: Location card has no map preview."); return 1 }
+    guard let link = findFirst(card, where: { _, _, id in id == "chat-location-open-apple-maps" }) else {
+        print("FAIL: Location card has no Apple Maps text link."); return 1
+    }
+    // Exercise real pointer routing over both the native preview and the text link.
+    for (label, target) in [("map thumbnail", preview), ("text link", link)] {
+        activateConversationWindow()
+        let frame = getFrame(target)
+        guard frame.width > 100 || frame.height > 15 else {
+            print("FAIL: The real \(label) has no clickable frame."); return 1
+        }
+        print("CLICK: \(label), frame=\(frame)")
+        fflush(stdout)
+        clickAt(CGPoint(x: frame.midX, y: frame.midY))
+        var opened = false
+        for _ in 0..<30 {
+            if focusedApplicationBundleID() == "com.apple.Maps" {
+                opened = true
+                break
+            }
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.5))
+        }
+        guard opened else { print("FAIL: Clicking the real \(label) did not open Apple Maps."); return 1 }
+        print("PASS: Clicking the real \(label) opened Apple Maps.")
+    }
+    activateConversationWindow()
+    print("PASS: Latest real message contains its location payload and map preview; both preview and text link open Apple Maps.")
+    return 0
+
+}
+
+exit(CommandLine.arguments.contains("--real-location") ? runRealLocationTest() : runTest())

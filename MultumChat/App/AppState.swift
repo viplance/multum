@@ -623,6 +623,7 @@ public final class AppState {
                     }
                 } else {
                     nativeProtocols.connect(account: acc)
+                    nativeProtocols.restoreIncompleteMessages(account: acc, conversation: conv, messages: currentMessages)
                 }
             } else if shouldUseWebBridge(for: acc, descriptor: desc) {
                 isLoadingMessages = true
@@ -2086,6 +2087,10 @@ public final class AppState {
             guard let self else { return }
             if isConnected {
                 self.markAccountConnected(accountID)
+                if let conversation = self.selectedConversation, conversation.accountID == accountID,
+                   let account = self.account(for: accountID) {
+                    self.nativeProtocols.restoreIncompleteMessages(account: account, conversation: conversation, messages: self.messages)
+                }
             } else {
                 self.markAccountDisconnected(accountID)
             }

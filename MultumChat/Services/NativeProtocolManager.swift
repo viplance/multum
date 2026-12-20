@@ -35,6 +35,7 @@ public final class NativeProtocolManager {
     public var onCallSignalingData: (@MainActor (UUID, String, String) -> Void)?
     public var onCallEnded: (@MainActor (UUID, String, String) -> Void)?
 
+    private var restoredMessageRequests: [String: Date] = [:]
     private var whatsappSessions: [UUID: WhatsAppNativeSession] = [:]
     private var telegramSessions: [UUID: TelegramNativeSession] = [:]
     private var whatsAppSyncTimers: [UUID: Task<Void, Never>] = [:]
@@ -181,6 +182,24 @@ public final class NativeProtocolManager {
             }.value
         default:
             throw ProviderError.unsupportedCapability("Native history refresh is unavailable.")
+        }
+    }
+
+    /// Older versions stored location placeholders without their original payload.
+    public func restoreIncompleteMessages(account: Account, conversation: Conversation, messages: [Message]) {
+        guard let session = whatsappSessions[account.id], session.isLoggedIn else { return }
+        for message in messages.suffix(50) where message.attachments.isEmpty && message.body.hasPrefix("📍 ") {
+            let key = account.id.uuidString + ":" + conversation.remoteID + ":" + message.remoteID
+            if let last = restoredMessageRequests[key], Date().timeIntervalSince(last) < 300 { continue }
+            restoredMessageRequests[key] = Date()
+            Task.detached(priority: .utility) {
+                do {
+                    try session.requestMessage(chatRemoteID: conversation.remoteID, senderID: message.senderID, messageRemoteID: message.remoteID)
+                    protocolLogger.info("Native message content restoration requested")
+                } catch {
+                    protocolLogger.warning("Native message content restoration failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
         }
     }
 

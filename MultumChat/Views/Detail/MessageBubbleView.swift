@@ -226,6 +226,7 @@ struct MessageBubbleView: View {
     private var shouldRenderBodyText: Bool {
         let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        if trimmed.hasPrefix("📍 "), message.attachments.contains(where: { MessageLocation(attachment: $0) != nil }) { return false }
         let hasAudio = message.attachments.contains { AttachmentBubbleCard.isAudioFile($0) }
         if hasAudio {
             let normalized = trimmed.lowercased()
@@ -877,7 +878,9 @@ struct AttachmentBubbleCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if isAnimatedSticker {
+            if let location = MessageLocation(attachment: attachment) {
+                LocationAttachmentView(location: location, isOutgoing: isOutgoing, thumbnailPath: attachment.thumbnailPath)
+            } else if isAnimatedSticker {
                 AnimatedStickerAttachmentView(
                     attachment: attachment,
                     localURL: localURL,
