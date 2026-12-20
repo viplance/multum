@@ -23,7 +23,7 @@
 "Auto-play videos" = "自动播放视频";
 "Automatically start playing downloaded videos inline (muted)." = "在聊天中自动静音播放已下载的视频。";
 "Add Messenger or Email Account" = "添加聊天或邮箱账号";
-"Configured Accounts (%d)" = "已配置账号 (%d)";
+"Accounts (%d)" = "账号 (%d)";
 "No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more." = "尚未配置账号。点击上方按钮连接邮箱、Telegram、WhatsApp、Teams、Zoom 等。";
 "On-Device AI" = "端侧 AI";
 "AI Engine" = "AI 引擎";

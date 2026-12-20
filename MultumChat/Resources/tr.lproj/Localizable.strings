@@ -23,7 +23,7 @@
 "Auto-play videos" = "Videoları otomatik oynat";
 "Automatically start playing downloaded videos inline (muted)." = "İndirilen videoları sohbette sessiz olarak otomatik oynat.";
 "Add Messenger or Email Account" = "Mesajlaşma veya E-posta Hesabı Ekle";
-"Configured Accounts (%d)" = "Yapılandırılmış Hesaplar (%d)";
+"Accounts (%d)" = "Hesaplar (%d)";
 "No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more." = "Henüz hesap eklenmedi. E-posta, Telegram, WhatsApp, Teams, Zoom ve daha fazlasını bağlamak için yukarıya dokunun.";
 "On-Device AI" = "Cihaz İçi Yapay Zeka";
 "AI Engine" = "Yapay Zeka Motoru";

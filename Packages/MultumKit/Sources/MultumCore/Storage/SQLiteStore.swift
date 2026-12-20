@@ -1256,6 +1256,18 @@ public actor SQLiteStore {
         return idsToDelete.count
     }
 
+    /// Attachments of the newest message when it has no text body (media-only message), else empty.
+    /// Reads a single row, so it is cheap enough to call from chat list rows.
+    public func latestMediaOnlyAttachments(conversationID: UUID) throws -> [MessageAttachment] {
+        let stmt = try prepare("SELECT body, attachments_json FROM messages WHERE conversation_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT 1;")
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return [] }
+        let body = (colText(stmt, 0) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard body.isEmpty, let json = colText(stmt, 1), json.count > 2 else { return [] }
+        return (try? JSONDecoder().decode([MessageAttachment].self, from: Data(json.utf8))) ?? []
+    }
+
     /// Recomputes a conversation's last_message_at and last_message_preview from its newest remaining message.
     public func refreshConversationPreview(conversationID: UUID, allowOlder: Bool = true) throws {
         let selectSQL = "SELECT m.body, m.timestamp, m.attachments_json, m.sender_name, m.is_outgoing, c.is_group FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id = ? ORDER BY m.timestamp DESC, m.rowid DESC LIMIT 1;"

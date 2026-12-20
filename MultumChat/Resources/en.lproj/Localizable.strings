@@ -23,7 +23,7 @@
 "Auto-play videos" = "Auto-play videos";
 "Automatically start playing downloaded videos inline (muted)." = "Automatically start playing downloaded videos inline (muted).";
 "Add Messenger or Email Account" = "Add Messenger or Email Account";
-"Configured Accounts (%d)" = "Configured Accounts (%d)";
+"Accounts (%d)" = "Accounts (%d)";
 "No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more." = "No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more.";
 "On-Device AI" = "On-Device AI";
 "AI Engine" = "AI Engine";

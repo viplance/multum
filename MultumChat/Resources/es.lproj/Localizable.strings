@@ -23,7 +23,7 @@
 "Auto-play videos" = "Reproducir vídeos automáticamente";
 "Automatically start playing downloaded videos inline (muted)." = "Reproducir automáticamente los vídeos descargados en el chat (silenciados).";
 "Add Messenger or Email Account" = "Añadir cuenta de mensajería o correo";
-"Configured Accounts (%d)" = "Cuentas configuradas (%d)";
+"Accounts (%d)" = "Cuentas (%d)";
 "No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more." = "Aún no hay cuentas configuradas. Pulsa arriba para conectar correo, Telegram, WhatsApp, Teams, Zoom y más.";
 "On-Device AI" = "IA en el dispositivo";
 "AI Engine" = "Motor de IA";

@@ -74,10 +74,7 @@ struct ChatRowView: View {
                 }
 
                 HStack(alignment: .top, spacing: 4) {
-                    Text(TGSStickerDecoder.humanReadablePreview(conversation.lastMessagePreview))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    ChatRowPreviewContent(conversation: conversation)
                     Spacer()
                     if conversation.unreadCount > 0 {
                         Text("\(conversation.unreadCount)")

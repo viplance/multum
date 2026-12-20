@@ -23,7 +23,7 @@
 "Auto-play videos" = "تشغيل الفيديو تلقائياً";
 "Automatically start playing downloaded videos inline (muted)." = "بدء تشغيل مقاطع الفيديو المحملة تلقائياً داخل المحادثة (بصمت).";
 "Add Messenger or Email Account" = "إضافة حساب مراسلة أو بريد";
-"Configured Accounts (%d)" = "الحسابات المُعدّة (%d)";
+"Accounts (%d)" = "الحسابات (%d)";
 "No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more." = "لم يتم إعداد أي حسابات بعد. اضغط أعلاه لربط البريد أو تيليغرام أو واتساب أو Teams وغيرها.";
 "On-Device AI" = "الذكاء الاصطناعي على الجهاز";
 "AI Engine" = "محرك الذكاء الاصطناعي";

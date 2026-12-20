@@ -74,41 +74,6 @@ struct AddAccountSheet: View {
                     }
                 }
 
-                Section(L("Account Identity")) {
-                    TextField(currentDescriptor?.accountLabelPlaceholder ?? "Account Label", text: $displayName)
-                    if currentDescriptor?.identifierRequired == true {
-                        TextField(currentDescriptor?.identifierFieldLabel ?? "Account Identifier", text: $identifier)
-                    } else if !identifier.isEmpty {
-                        LabeledContent("Account", value: identifier)
-                    }
-                    Toggle(L("Enable Notifications for this Account"), isOn: $notificationsEnabled)
-                }
-
-                if !connectionFields.isEmpty {
-                    Section("Connection & Credentials (Stored in Keychain)") {
-                        ForEach(connectionFields) { field in
-                            if field.isSecret {
-                                SecureField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
-                            } else {
-                                TextField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
-                            }
-                        }
-
-                        if connectionFields.contains(where: { $0.key == "accessToken" }) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Personal Gmail: leave token empty and use 'Sign In with \(currentDescriptor?.displayName ?? "Google Chat")' below.")
-                                Text("Google Workspace API: get an OAuth2 accessToken with scopes chat.spaces.readonly & chat.messages.")
-                                if let playgroundURL = URL(string: "https://developers.google.com/oauthplayground/") {
-                                    Link("Open Google OAuth Playground", destination: playgroundURL)
-                                        .font(.caption.weight(.medium))
-                                }
-                            }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
                 if let desc = currentDescriptor, desc.authStrategy == .qrOrPhone {
                     Section {
                         Button {
@@ -154,6 +119,42 @@ struct AddAccountSheet: View {
                         }
                     }
                 }
+
+                Section(L("Account Identity")) {
+                    TextField(currentDescriptor?.accountLabelPlaceholder ?? "Account Label", text: $displayName)
+                    if currentDescriptor?.identifierRequired == true {
+                        TextField(currentDescriptor?.identifierFieldLabel ?? "Account Identifier", text: $identifier)
+                    } else if !identifier.isEmpty {
+                        LabeledContent("Account", value: identifier)
+                    }
+                    Toggle(L("Enable Notifications for this Account"), isOn: $notificationsEnabled)
+                }
+
+                if !connectionFields.isEmpty {
+                    Section("Connection & Credentials (Stored in Keychain)") {
+                        ForEach(connectionFields) { field in
+                            if field.isSecret {
+                                SecureField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
+                            } else {
+                                TextField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
+                            }
+                        }
+
+                        if connectionFields.contains(where: { $0.key == "accessToken" }) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Personal Gmail: leave token empty and use 'Sign In with \(currentDescriptor?.displayName ?? "Google Chat")' below.")
+                                Text("Google Workspace API: get an OAuth2 accessToken with scopes chat.spaces.readonly & chat.messages.")
+                                if let playgroundURL = URL(string: "https://developers.google.com/oauthplayground/") {
+                                    Link("Open Google OAuth Playground", destination: playgroundURL)
+                                        .font(.caption.weight(.medium))
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
             }
             .formStyle(.grouped)
             .navigationTitle(editingAccount == nil ? "Add Account" : "Edit Account")

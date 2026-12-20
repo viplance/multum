@@ -23,7 +23,7 @@
 "Auto-play videos" = "Автовідтворення відео";
 "Automatically start playing downloaded videos inline (muted)." = "Автоматично відтворювати завантажені відео в чаті (без звуку).";
 "Add Messenger or Email Account" = "Додати месенджер або пошту";
-"Configured Accounts (%d)" = "Налаштовані акаунти (%d)";
+"Accounts (%d)" = "Акаунти (%d)";
 "No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more." = "Акаунти ще не налаштовані. Натисніть кнопку вище, щоб підключити пошту, Telegram, WhatsApp, Teams, Zoom тощо.";
 "On-Device AI" = "Локальний ШІ";
 "AI Engine" = "Рушій ШІ";

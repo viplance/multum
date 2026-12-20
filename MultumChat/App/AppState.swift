@@ -3158,6 +3158,12 @@ public final class AppState {
         }
     }
 
+    /// Attachments of the conversation's newest message if it is media-only (for chat list thumbnails).
+    func latestMediaOnlyAttachments(conversationID: UUID) async -> [MessageAttachment] {
+        guard let store else { return [] }
+        return (try? await store.latestMediaOnlyAttachments(conversationID: conversationID)) ?? []
+    }
+
     public func resetDemoWorkspace() async {
         guard let store else { return }
         try? await store.clearDemoData()

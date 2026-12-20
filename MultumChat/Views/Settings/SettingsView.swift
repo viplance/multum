@@ -131,7 +131,7 @@ struct SettingsView: View {
             .padding(.vertical, 10)
 
             List {
-                Section(L("Configured Accounts (%d)", appState.accounts.count)) {
+                Section(L("Accounts (%d)", appState.accounts.count)) {
                     if appState.accounts.isEmpty {
                         Text(L("No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more."))
                             .foregroundStyle(.secondary)

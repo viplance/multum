@@ -23,7 +23,7 @@
 "Auto-play videos" = "Автовоспроизведение видео";
 "Automatically start playing downloaded videos inline (muted)." = "Автоматически воспроизводить загруженные видео в чате (без звука).";
 "Add Messenger or Email Account" = "Добавить мессенджер или почту";
-"Configured Accounts (%d)" = "Настроенные аккаунты (%d)";
+"Accounts (%d)" = "Аккаунты (%d)";
 "No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more." = "Аккаунты ещё не настроены. Нажмите кнопку выше, чтобы подключить почту, Telegram, WhatsApp, Teams, Zoom и др.";
 "On-Device AI" = "Локальный ИИ";
 "AI Engine" = "Движок ИИ";

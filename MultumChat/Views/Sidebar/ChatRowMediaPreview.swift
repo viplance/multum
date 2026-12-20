@@ -1,0 +1,283 @@
+import SwiftUI
+import ImageIO
+import AVFoundation
+import Lottie
+import MultumCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// Last-message line of a chat row: text, or tiny media thumbnails for media-only messages.
+struct ChatRowPreviewContent: View {
+    @Environment(AppState.self) private var appState
+    let conversation: Conversation
+
+    @State private var media: ChatRowMedia?
+
+    private var preview: String { conversation.lastMessagePreview }
+
+    /// Sender prefix ("Name: ") and whether the remainder is an attachment label.
+    private var split: (prefix: String, isAttachment: Bool) {
+        var prefix = ""
+        var rest = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let r = rest.range(of: ": ") {
+            prefix = String(rest[..<r.upperBound])
+            rest = String(rest[r.upperBound...])
+        }
+        let lower = rest.lowercased()
+        return (prefix, rest.hasPrefix("📎") || lower == "sticker")
+    }
+
+    var body: some View {
+        Group {
+            if let media, !media.isEmpty {
+                HStack(spacing: 3) {
+                    if !split.prefix.isEmpty {
+                        Text(split.prefix)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    ForEach(media.images) { ChatRowThumbnailView(item: $0) }
+                    if media.imageTotal > ChatRowMedia.maxPerGroup {
+                        Text("(\(media.imageTotal))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(media.videos) { ChatRowThumbnailView(item: $0) }
+                    if media.videoTotal > ChatRowMedia.maxPerGroup {
+                        Text("(\(media.videoTotal))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Text(TGSStickerDecoder.humanReadablePreview(preview))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .task(id: "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)|\(preview)") {
+            guard split.isAttachment else { media = nil; return }
+            let key = "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)" as NSString
+            if let cached = ChatRowMediaCache.shared.object(forKey: key) {
+                media = cached.value
+            }
+            let attachments = await appState.latestMediaOnlyAttachments(conversationID: conversation.id)
+            guard !Task.isCancelled else { return }
+            let built = ChatRowMedia(attachments: attachments)
+            ChatRowMediaCache.shared.setObject(ChatRowMediaBox(built), forKey: key)
+            media = built
+        }
+    }
+}
+
+// MARK: - Model
+
+struct ChatRowMediaItem: Identifiable, Hashable {
+    enum Kind { case image, video, sticker }
+    let id: UUID
+    let kind: Kind
+    let path: String?
+    let thumbnailPath: String?
+    let isAnimatedSticker: Bool
+}
+
+struct ChatRowMedia {
+    static let maxPerGroup = 5
+
+    let images: [ChatRowMediaItem]
+    let videos: [ChatRowMediaItem]
+    let imageTotal: Int
+    let videoTotal: Int
+
+    var isEmpty: Bool { images.isEmpty && videos.isEmpty }
+
+    init(attachments: [MessageAttachment]) {
+        var imgs: [ChatRowMediaItem] = []
+        var vids: [ChatRowMediaItem] = []
+        for a in attachments {
+            let sticker = TGSStickerDecoder.isAnimatedSticker(filename: a.filename, mimeType: a.mimeType)
+            let kind: ChatRowMediaItem.Kind
+            if sticker { kind = .sticker }
+            else if AttachmentBubbleCard.isImageFile(a) { kind = .image }
+            else if AttachmentBubbleCard.isVideoFile(a) { kind = .video }
+            else { continue }
+            let item = ChatRowMediaItem(id: a.id, kind: kind, path: a.localPath,
+                                        thumbnailPath: a.thumbnailPath, isAnimatedSticker: sticker)
+            if kind == .video { vids.append(item) } else { imgs.append(item) }
+        }
+        imageTotal = imgs.count
+        videoTotal = vids.count
+        images = Self.sample(imgs)
+        videos = Self.sample(vids)
+    }
+
+    /// Up to 5 evenly spaced items including first and last (10 items → 1, 3, 5, 7, 10).
+    static func sample(_ items: [ChatRowMediaItem]) -> [ChatRowMediaItem] {
+        let n = items.count
+        guard n > maxPerGroup else { return items }
+        return (0..<maxPerGroup).map { items[($0 * (n - 1)) / (maxPerGroup - 1)] }
+    }
+}
+
+private final class ChatRowMediaBox {
+    let value: ChatRowMedia
+    init(_ v: ChatRowMedia) { value = v }
+}
+
+private enum ChatRowMediaCache {
+    nonisolated(unsafe) static let shared: NSCache<NSString, ChatRowMediaBox> = {
+        let c = NSCache<NSString, ChatRowMediaBox>()
+        c.countLimit = 300
+        return c
+    }()
+}
+
+// MARK: - Thumbnail view
+
+struct ChatRowThumbnailView: View {
+    let item: ChatRowMediaItem
+    private static let side: CGFloat = 28
+
+    @State private var image: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(decorative: image, scale: 2)
+                    .resizable()
+                    .aspectRatio(contentMode: item.kind == .sticker ? .fit : .fill)
+            } else {
+                Rectangle().fill(Color.secondary.opacity(0.15))
+                Image(systemName: failed ? placeholderSymbol : "photo")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            if item.kind == .video, image != nil {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white)
+                    .shadow(radius: 1.5)
+            }
+        }
+        .frame(width: Self.side, height: Self.side)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .task(id: item.id) {
+            if let cached = ChatRowThumbnailLoader.cached(item) { image = cached; return }
+            let loaded = await ChatRowThumbnailLoader.load(item)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            failed = loaded == nil
+        }
+    }
+
+    private var placeholderSymbol: String {
+        switch item.kind {
+        case .video: return "video.fill"
+        case .sticker: return "face.smiling"
+        case .image: return "photo"
+        }
+    }
+}
+
+// MARK: - Loader (downsampled, cached, off the main thread)
+
+private struct SendableCGImage: @unchecked Sendable { let image: CGImage? }
+
+enum ChatRowThumbnailLoader {
+    private static let maxPixel = 64 // 28pt @2x, rounded up
+    nonisolated(unsafe) private static let cache: NSCache<NSString, CGImage> = {
+        let c = NSCache<NSString, CGImage>()
+        c.countLimit = 500
+        c.totalCostLimit = 12 * 1024 * 1024
+        return c
+    }()
+
+    private static func key(_ item: ChatRowMediaItem) -> NSString { item.id.uuidString as NSString }
+
+    static func cached(_ item: ChatRowMediaItem) -> CGImage? { cache.object(forKey: key(item)) }
+
+    static func load(_ item: ChatRowMediaItem) async -> CGImage? {
+        let result: CGImage?
+        if item.isAnimatedSticker {
+            result = await renderTGS(item)
+        } else {
+            result = await Task.detached(priority: .utility) { () -> SendableCGImage in
+                SendableCGImage(image: decode(item))
+            }.value.image
+        }
+        if let result {
+            cache.setObject(result, forKey: key(item), cost: result.bytesPerRow * result.height)
+        }
+        return result
+    }
+
+    private static func existing(_ path: String?) -> URL? {
+        guard let path, !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    private static func downsample(_ url: URL) -> CGImage? {
+        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, opts as CFDictionary) else { return nil }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+    }
+
+    private static func decode(_ item: ChatRowMediaItem) -> CGImage? {
+        switch item.kind {
+        case .image, .sticker:
+            if let url = existing(item.path), let img = downsample(url) { return img }
+            if let url = existing(item.thumbnailPath) { return downsample(url) }
+            return nil
+        case .video:
+            if let url = existing(item.thumbnailPath), let img = downsample(url) { return img }
+            guard let url = existing(item.path) else { return nil }
+            let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: maxPixel, height: maxPixel)
+            return try? gen.copyCGImage(at: .zero, actualTime: nil)
+        }
+    }
+
+    @MainActor
+    private static func renderTGS(_ item: ChatRowMediaItem) async -> CGImage? {
+        if let url = existing(item.thumbnailPath), let img = downsample(url) { return img }
+        guard let url = existing(item.path) else { return nil }
+        let path = url.path
+        var animation = TGSAnimationCache.shared.animation(for: path)
+        if animation == nil {
+            animation = await Task.detached(priority: .utility) { () -> LottieAnimation? in
+                guard let json = try? TGSStickerDecoder.decompress(at: url) else { return nil }
+                return try? LottieAnimation.from(data: json)
+            }.value
+            if let animation { TGSAnimationCache.shared.store(animation, for: path) }
+        }
+        guard let animation else { return nil }
+        let side = CGFloat(maxPixel)
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        let view = LottieAnimationView(animation: animation, configuration: LottieConfiguration(renderingEngine: .mainThread))
+        view.frame = rect
+        view.currentProgress = 0
+        #if os(macOS)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        view.cacheDisplay(in: rect, to: rep)
+        return rep.cgImage
+        #else
+        view.layoutIfNeeded()
+        let renderer = UIGraphicsImageRenderer(size: rect.size)
+        return renderer.image { ctx in view.layer.render(in: ctx.cgContext) }.cgImage
+        #endif
+    }
+}
