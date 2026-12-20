@@ -1,9 +1,10 @@
 import Foundation
 import MultumCore
+import WebKit
 
 extension GoogleChatProvider: CalendarEventProviding {
     public func calendarEvents(account: Account, credentials: AccountCredentials, interval: DateInterval) async throws -> [CalendarEvent] {
-        try await GoogleCalendarClient.events(account: account, credentials: credentials, interval: interval)
+        return try await GoogleCalendarClient.events(account: account, credentials: credentials, interval: interval)
     }
 }
 
@@ -33,26 +34,127 @@ public enum GoogleCalendarClient {
         var request = URLRequest(url: URL(string: "https://calendar.google.com/calendar/u/0/sync.prefetcheventrange")!)
         request.httpMethod = "POST"
         request.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
-        let cookies = credentials.cookies.filter { !$0.key.hasPrefix("_") || $0.key.hasPrefix("__Secure-") || $0.key.hasPrefix("__Host-") }
-        request.setValue(cookies.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
         request.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.setValue("1", forHTTPHeaderField: "X-Is-Xhr-Request")
         request.setValue("1", forHTTPHeaderField: "X-If-No-Redirect")
         request.setValue("https://calendar.google.com", forHTTPHeaderField: "Origin")
         request.setValue("https://calendar.google.com/calendar/u/0/r", forHTTPHeaderField: "Referer")
-        let data = try await read(request)
-        return try parseSessionEvents(data, account: account).filter { $0.start < interval.end && $0.end >= interval.start }
+        let browserStore = await MainActor.run { WebAccountDataStore.saved(accountID: account.id, cookies: credentials.cookies) }
+        let browserCookies = await browserStore.httpCookieStore.allCookies()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieAcceptPolicy = .always
+        configuration.httpCookieStorage?.cookieAcceptPolicy = .always
+        if browserCookies.isEmpty {
+            for (name, value) in credentials.cookies where !name.hasPrefix("_") || name.hasPrefix("__Secure-") || name.hasPrefix("__Host-") {
+                if let cookie = HTTPCookie(properties: [.name: name, .value: value, .domain: ".google.com", .path: "/", .secure: "TRUE"]) {
+                    configuration.httpCookieStorage?.setCookie(cookie)
+                }
+            }
+        } else {
+            for cookie in browserCookies { configuration.httpCookieStorage?.setCookie(cookie) }
+        }
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        func fetchEvents() async throws -> [CalendarEvent] {
+            var authenticated = request
+            // A calendar-scoped OSID must take precedence over an OSID from another Google service.
+            authenticated.setValue(Self.calendarCookieHeader(configuration.httpCookieStorage?.cookies(for: request.url!) ?? []), forHTTPHeaderField: "Cookie")
+            let data = try await read(authenticated, session: session)
+            return try parseSessionEvents(data, account: account)
+        }
+        let events: [CalendarEvent]
+        do { events = try await fetchEvents() }
+        catch ProviderError.authenticationFailed {
+            try await establishCalendarSession(session: session)
+            events = try await fetchEvents()
+        }
+        // Retain domain/path information; never flatten Calendar's OSID into Chat credentials.
+        for cookie in configuration.httpCookieStorage?.cookies ?? [] where cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "calendar.google.com" {
+            try Task.checkCancellation()
+            await browserStore.httpCookieStore.setCookie(cookie)
+        }
+        return events.filter { $0.start < interval.end && $0.end >= interval.start }
     }
 
-    private static func read(_ original: URLRequest) async throws -> Data {
+    private static func read(_ original: URLRequest, session: URLSession = transport) async throws -> Data {
         var request = original
         request.timeoutInterval = 25
-        let (data, response) = try await transport.data(for: request)
+        request.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 { throw ProviderError.authenticationFailed("Sign in to Google again in Accounts to load calendar events.") }
         if status == 403 { throw ProviderError.authenticationFailed("This Google session does not have calendar access.") }
         guard (200..<300).contains(status) else { throw ProviderError.networkFailure("Google Calendar is unavailable (HTTP \(status)).") }
         return data
+    }
+
+    private static let browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+
+    static func calendarCookieHeader(_ cookies: [HTTPCookie]) -> String {
+        var values: [String: String] = [:]
+        for cookie in cookies.sorted(by: { ($0.domain.count, $0.path.count) < ($1.domain.count, $1.path.count) }) {
+            values[cookie.name] = cookie.value
+        }
+        return values.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    private static func establishCalendarSession(session: URLSession) async throws {
+        var request = URLRequest(url: URL(string: "https://calendar.google.com/calendar/u/0/r")!)
+        request.timeoutInterval = 25
+        request.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
+        let (page, response) = try await session.data(for: request)
+        guard response.url?.host == "accounts.google.com", response.url?.path == "/ServiceLogin" else { return }
+        guard let exchange = try sessionExchangeRequest(page) else {
+            throw ProviderError.authenticationFailed("Sign in to Google again in Accounts to load calendar events.")
+        }
+        // Google auto-submits this form with JavaScript. URLSession follows HTTP redirects only.
+        _ = try await session.data(for: exchange)
+    }
+
+    static func sessionExchangeRequest(_ page: Data) throws -> URLRequest? {
+        let html = String(decoding: page, as: UTF8.self)
+        func matches(_ pattern: String, in text: String) throws -> [String] {
+            let regex = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators])
+            return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+                Range($0.range, in: text).map { String(text[$0]) }
+            }
+        }
+        func attributes(_ tag: String) throws -> [String: String] {
+            let regex = try NSRegularExpression(pattern: #"([a-zA-Z]+)\s*=\s*(["'])(.*?)\2"#, options: [.dotMatchesLineSeparators])
+            var result: [String: String] = [:]
+            for match in regex.matches(in: tag, range: NSRange(tag.startIndex..., in: tag)) {
+                guard let key = Range(match.range(at: 1), in: tag), let value = Range(match.range(at: 3), in: tag) else { continue }
+                result[String(tag[key]).lowercased()] = String(tag[value]).replacingOccurrences(of: "&amp;", with: "&")
+                    .replacingOccurrences(of: "&#39;", with: "'").replacingOccurrences(of: "&quot;", with: "\"")
+            }
+            return result
+        }
+        for form in try matches(#"<form\b[^>]*>.*?</form\s*>"#, in: html) {
+            guard let opening = form.firstIndex(of: ">") else { continue }
+            let attrs = try attributes(String(form[...opening]))
+            guard attrs["method"]?.lowercased() == "post", let action = attrs["action"],
+                  let url = URL(string: action), url.scheme == "https", url.host == "calendar.google.com",
+                  url.path == "/accounts/SetOSID", url.user == nil, url.password == nil,
+                  url.port == nil || url.port == 443 else { continue }
+            var fields: [URLQueryItem] = []
+            for input in try matches(#"<input\b[^>]*>"#, in: form) {
+                let attrs = try attributes(input)
+                guard let name = attrs["name"], ["authuser", "continue", "osidt", "nojssubmit"].contains(name), let value = attrs["value"] else { continue }
+                fields.append(URLQueryItem(name: name, value: value))
+            }
+            guard fields.contains(where: { $0.name == "osidt" && !($0.value ?? "").isEmpty }) else { continue }
+            guard let next = fields.first(where: { $0.name == "continue" })?.value.flatMap(URL.init(string:)),
+                  next.scheme == "https", next.host == "calendar.google.com", next.user == nil, next.password == nil else { continue }
+            var encoded = URLComponents(); encoded.queryItems = fields
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.httpBody = Data((encoded.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
+            request.timeoutInterval = 25
+            request.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            return request
+        }
+        return nil
     }
 
     private static func oauthEvents(account: Account, token: String, interval: DateInterval) async throws -> [CalendarEvent] {
@@ -106,7 +208,17 @@ public enum GoogleCalendarClient {
             throw ProviderError.protocolError("Google returned an unreadable calendar.")
         }
         if envelope.first as? String == "er" {
-            throw ProviderError.authenticationFailed("Sign in to Google again in Accounts to load calendar events.")
+            let status = envelope.count > 5 ? (envelope[5] as? NSNumber)?.intValue ?? 0 : 0
+            switch status {
+            case 401:
+                throw ProviderError.authenticationFailed("Sign in to Google again in Accounts to load calendar events.")
+            case 403:
+                throw ProviderError.authenticationFailed("This Google session does not have calendar access (HTTP 403).")
+            case 500...599:
+                throw ProviderError.networkFailure("Google Calendar is unavailable (HTTP \(status)).")
+            default:
+                throw ProviderError.protocolError("Google Calendar rejected the calendar request (HTTP \(status)).")
+            }
         }
         guard envelope.first as? String == "prefetcheventrangeaction.perr", envelope.count > 2,
               let payload = envelope[2] as? [Any], payload.count > 1, let blocks = payload[1] as? [[Any]], !blocks.isEmpty else {

@@ -32,7 +32,7 @@ final class CalendarAgendaModel {
         let sources = accounts.filter { !$0.isDemo && registry.provider(for: $0.providerID) is any CalendarEventProviding }
         hasSources = !sources.isEmpty
         let sourceIDs = Set(sources.map(\.id))
-        if !force, loadedDay == day, loadedSourceIDs == sourceIDs,
+        if !force, issues.isEmpty, loadedDay == day, loadedSourceIDs == sourceIDs,
            let lastRefresh, Date().timeIntervalSince(lastRefresh) < 60 { return }
         isLoading = true
         defer { isLoading = false }

@@ -64,6 +64,54 @@ struct CalendarEventTests {
         }
     }
 
+    @Test("Google RPC errors request sign-in only for an expired session")
+    func googleRPCErrorClassification() throws {
+        let account = Account(providerID: .googleChat, displayName: "Google", accountIdentifier: "test@example.com")
+        for status in [400, 401, 403, 503] {
+            let data = try JSONSerialization.data(withJSONObject: [["er", NSNull(), NSNull(), NSNull(), NSNull(), status]])
+            do {
+                _ = try GoogleCalendarClient.parseSessionEvents(data, account: account)
+                Issue.record("An error envelope must not become an empty calendar")
+            } catch let error as ProviderError {
+                switch (status, error) {
+                case (400, .protocolError), (401, .authenticationFailed), (403, .authenticationFailed), (503, .networkFailure): break
+                default: Issue.record("Wrong classification for HTTP \(status)")
+                }
+                if status != 401 { #expect(!error.localizedDescription.lowercased().contains("sign in")) }
+            }
+        }
+    }
+
+    @Test("Calendar bootstrap follows only Google's session exchange and preserves form tokens")
+    func googleSessionExchange() throws {
+        let html = """
+        <form method="post" action="https://calendar.google.com/accounts/SetOSID">
+        <input type="hidden" name="authuser" value="0">
+        <input name="continue" value="https://calendar.google.com/calendar/u/0/r?a=1&amp;b=2">
+        <input name="osidt" value="test+token/=">
+        </form>
+        """
+        let request = try #require(try GoogleCalendarClient.sessionExchangeRequest(Data(html.utf8)))
+        #expect(request.httpMethod == "POST")
+        var body = URLComponents(); body.percentEncodedQuery = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        #expect(body.queryItems?.first { $0.name == "osidt" }?.value == "test+token/=")
+        #expect(body.queryItems?.first { $0.name == "continue" }?.value == "https://calendar.google.com/calendar/u/0/r?a=1&b=2")
+        for replacement in ["https://example.com/accounts/SetOSID", "http://calendar.google.com/accounts/SetOSID", "https://calendar.google.com.evil.test/accounts/SetOSID"] {
+            let invalid = html.replacingOccurrences(of: "https://calendar.google.com/accounts/SetOSID", with: replacement)
+            #expect(try GoogleCalendarClient.sessionExchangeRequest(Data(invalid.utf8)) == nil)
+        }
+        let loginPage = html.replacingOccurrences(of: "name=\"osidt\"", with: "name=\"password\"")
+        #expect(try GoogleCalendarClient.sessionExchangeRequest(Data(loginPage.utf8)) == nil)
+    }
+
+    @Test("Calendar-scoped session cookies override Google-wide cookies regardless of order")
+    func googleCookieScope() throws {
+        let shared = try #require(HTTPCookie(properties: [.name: "OSID", .value: "chat", .domain: ".google.com", .path: "/"]))
+        let calendar = try #require(HTTPCookie(properties: [.name: "OSID", .value: "calendar", .domain: "calendar.google.com", .path: "/"]))
+        #expect(GoogleCalendarClient.calendarCookieHeader([calendar, shared]) == "OSID=calendar")
+        #expect(GoogleCalendarClient.calendarCookieHeader([shared, calendar]) == "OSID=calendar")
+    }
+
     @Test("Google OAuth calendar preserves all-day dates and rejects unsafe conference URLs")
     func googleOAuth() {
         let account = Account(providerID: .googleChat, displayName: "Google", accountIdentifier: "test")
