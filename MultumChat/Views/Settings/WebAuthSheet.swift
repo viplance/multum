@@ -32,7 +32,9 @@ struct WebAuthSheet: View {
     @State private var signInError: String?
     @State private var didComplete = false
     @State private var canCompleteSignIn = false
+    @State private var authenticatedTeamsWebView: WKWebView?
     @State private var signInAttemptID = UUID()
+    @State private var monitoringTask: Task<Void, Never>?
     @State private var isSheetActive = true
     @State private var isPreparingWebSession: Bool
     @State private var recoverySession: (any WebAccountRecoverySession)?
@@ -127,16 +129,14 @@ struct WebAuthSheet: View {
                     }
                 }
         }
-        .task(id: signInAttemptID) {
-            if isPreparingWebSession {
-                statusText = "Preparing sign-in…"
-                dataStore = WebAccountDataStore.saved(accountID: account.id, cookies: appState.keychain.load(for: account.id).cookies)
-                guard !Task.isCancelled else { return }
-                isPreparingWebSession = false
-            }
-            if recoverySession == nil { await monitorLoginCompletion() }
+        .onAppear {
+            isSheetActive = true
+            startMonitoringSignIn()
         }
+        .onChange(of: signInAttemptID) { _, _ in startMonitoringSignIn() }
         .onDisappear {
+            monitoringTask?.cancel()
+            monitoringTask = nil
             isSheetActive = false
             recoverySession?.invalidate()
             webViewHolder.uiDelegate.closePopups()
@@ -146,12 +146,27 @@ struct WebAuthSheet: View {
         #endif
     }
 
+    private func startMonitoringSignIn() {
+        monitoringTask?.cancel()
+        monitoringTask = Task { @MainActor in
+            Logger(subsystem: "enotix.MultumChat", category: "WebSignInE2E").notice("Web sign-in monitor started provider=\(descriptor.id.rawValue, privacy: .public)")
+            if isPreparingWebSession {
+                statusText = "Preparing sign-in…"
+                dataStore = WebAccountDataStore.saved(accountID: account.id, cookies: appState.keychain.load(for: account.id).cookies)
+                guard !Task.isCancelled else { return }
+                isPreparingWebSession = false
+            }
+            if recoverySession == nil { await monitorLoginCompletion() }
+        }
+    }
+
     private func restartSignIn() {
         webViewHolder.webView?.stopLoading()
         webViewHolder.uiDelegate.closePopups()
         webViewHolder = WebViewHolder()
         dataStore = WebAccountDataStore.freshSignIn()
         canCompleteSignIn = false
+        authenticatedTeamsWebView = nil
         canCompleteLinkedIn = false
         linkedInEmptyShellPolls = 0
         failedLinkedInCookieSignature = nil
@@ -315,11 +330,16 @@ struct WebAuthSheet: View {
             }
 
         case .teams:
-            guard !webViewHolder.uiDelegate.hasOpenPopups,
-                  TeamsSessionRenewal.isTeamsHost(webView.url?.host) else { return .waiting }
-            // Cached chat rows are not proof of a working Microsoft session.
-            let tokens = await TeamsWebSessionTokens.extract(in: webView)
-            return TeamsSessionRenewal.hasUsableSignInToken(tokens.skypeToken) ? .authenticated : .loadingSession
+            // OAuth may finish in the child window without closing it or navigating its opener.
+            let candidates = [webView] + webViewHolder.uiDelegate.popupWebViews
+            for candidate in candidates where TeamsSessionRenewal.isTeamsHost(candidate.url?.host) {
+                let tokens = await TeamsWebSessionTokens.extract(in: candidate)
+                if TeamsSessionRenewal.hasUsableSignInToken(tokens.skypeToken) {
+                    authenticatedTeamsWebView = candidate
+                    return .authenticated
+                }
+            }
+            return candidates.contains { TeamsSessionRenewal.isTeamsHost($0.url?.host) } ? .loadingSession : .waiting
 
         case .zoom:
             guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
@@ -457,7 +477,7 @@ struct WebAuthSheet: View {
                 return
             }
         }
-        if descriptor.id == .teams, let webView = webViewHolder.webView {
+        if descriptor.id == .teams, let webView = authenticatedTeamsWebView ?? webViewHolder.webView {
             statusText = "Checking Microsoft Teams session…"
             let tokens = await TeamsWebSessionTokens.extract(in: webView)
             guard TeamsSessionRenewal.isTeamsHost(webView.url?.host),
@@ -497,14 +517,14 @@ struct WebAuthSheet: View {
                 return
             }
         }
-        didComplete = true
-
         let detectedID = await detectAccountIdentifierFromWebView(cookies: cookies)
         guard isSheetActive, !Task.isCancelled else { return }
+        didComplete = true
         let nativeProvider = ProviderRegistry.shared.provider(for: descriptor.id) is any LocalClientProvider
         let liveWebView = nativeProvider ? nil : webViewHolder.webView
         if nativeProvider { webViewHolder.webView?.stopLoading() }
         onCaptureSession(map, detectedID, liveWebView)
+        Logger(subsystem: "enotix.MultumChat", category: "WebSignInE2E").notice("Web sign-in captured provider=\(descriptor.id.rawValue, privacy: .public)")
         dismiss()
     }
 
@@ -757,6 +777,14 @@ private final class WebAuthUIDelegate: NSObject, WKUIDelegate {
         controller.presentationController?.delegate = self
         #endif
         return popup
+    }
+
+    var popupWebViews: [WKWebView] {
+        #if os(macOS)
+        popupWindows.values.compactMap { $0.contentView as? WKWebView }
+        #else
+        popupControllers.values.compactMap { ($0 as? UINavigationController)?.viewControllers.first?.view as? WKWebView }
+        #endif
     }
 
     func webViewDidClose(_ webView: WKWebView) { closePopup(ObjectIdentifier(webView)) }
