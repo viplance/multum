@@ -241,6 +241,17 @@ public final class TelegramNativeSession: @unchecked Sendable {
         return sentID
     }
 
+    public func refreshReactions(chatRemoteID: String, messageRemoteIDs: [String]) throws {
+        let ids = messageRemoteIDs.compactMap { remoteID -> Int? in
+            let rawID = remoteID.hasPrefix("tg-") ? String(remoteID.dropFirst(3)) : remoteID
+            guard let id = Int(rawID), id > 0 else { return nil }
+            return id
+        }
+        guard !ids.isEmpty else { return }
+        let json = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+        try client.refreshReactions(chatRemoteID, messageIDsJSON: json)
+    }
+
     public func sendReaction(chatRemoteID: String, messageRemoteID: String, emoji: String) throws {
         let trimmedID = messageRemoteID.hasPrefix("tg-")
             ? String(messageRemoteID.dropFirst(3))

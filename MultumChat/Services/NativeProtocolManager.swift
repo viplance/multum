@@ -203,6 +203,24 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func refreshReactions(account: Account, conversation: Conversation, messages: [Message]) async {
+        guard account.providerID == .telegram,
+              let session = telegramSessions[account.id], session.isConnected else { return }
+        // Include messages whose reaction was removed or first added on another
+        // device; the local snapshot may not have any reactions yet.
+        let remoteIDs = messages.map(\.remoteID)
+        guard !remoteIDs.isEmpty else { return }
+        let remoteID = conversation.remoteID
+        await Task.detached(priority: .utility) {
+            do {
+                try session.refreshReactions(chatRemoteID: remoteID, messageRemoteIDs: remoteIDs)
+                protocolLogger.debug("Telegram reactions refreshed for \(remoteIDs.count) visible messages")
+            } catch {
+                protocolLogger.debug("Telegram reaction refresh failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }.value
+    }
+
     public func syncMessages(account: Account, conversation: Conversation) {
         guard account.providerID == .telegram,
               let session = telegramSessions[account.id],

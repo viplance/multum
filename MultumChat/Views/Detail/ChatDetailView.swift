@@ -17,6 +17,7 @@ private struct PendingComposerAttachment: Identifiable, Equatable {
 
 struct ChatDetailView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
     let conversation: Conversation
 
     @State private var draftText: String = ""
@@ -27,6 +28,7 @@ struct ChatDetailView: View {
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
     @State private var isMessageStreamScrolling = false
+    @State private var visibleReactionMessageIDs: Set<UUID> = []
     @State private var quoteNavigationTask: Task<Void, Never>?
     @State private var isNavigatingQuote = false
     @State private var highlightedQuoteTargetID: UUID?
@@ -185,6 +187,7 @@ struct ChatDetailView: View {
             #endif
         }
         .onChange(of: conversation.id) { _, _ in
+            visibleReactionMessageIDs.removeAll()
             clearSelection()
             consumeStagedDraftIfNeeded()
             focusComposer()
@@ -197,6 +200,22 @@ struct ChatDetailView: View {
         }
         .onDisappear {
             quoteNavigationTask?.cancel()
+        }
+        .task(id: "\(conversation.id)-\(scenePhase == .active)") {
+            guard scenePhase == .active, supportsReactions else { return }
+            // Let scroll visibility settle before the initial request. SwiftUI
+            // cancels this loop when the chat changes or the scene deactivates.
+            do {
+                try await Task.sleep(for: .seconds(1))
+                while !Task.isCancelled {
+                    await appState.refreshVisibleReactions(
+                        conversationID: conversation.id, visibleMessageIDs: visibleReactionMessageIDs
+                    )
+                    let constrained = ProcessInfo.processInfo.isLowPowerModeEnabled
+                        || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+                    try await Task.sleep(for: .seconds(constrained ? 30 : 15))
+                }
+            } catch { /* View task cancellation. */ }
         }
         #if os(macOS)
         .toolbar {
@@ -650,6 +669,14 @@ struct ChatDetailView: View {
                                 })
                             )
                             .id(group.id)
+                            .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                let ids = Set(group.messages.map(\.id))
+                                if visible {
+                                    visibleReactionMessageIDs.formUnion(ids)
+                                } else {
+                                    visibleReactionMessageIDs.subtract(ids)
+                                }
+                            }
                             .task(id: group.id) {
                                 for m in group.messages {
                                     await appState.prefetchVisibleMedia(in: m)

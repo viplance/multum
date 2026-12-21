@@ -839,6 +839,55 @@ func (t *TelegramClient) SendMediaMessage(chatRemoteID, filePath, filename, mime
 	return extractSentMessageID(updates), nil
 }
 
+// RefreshReactions short-polls visible messages. Telegram does not push every
+// reaction change to every session, particularly for incoming messages.
+func (t *TelegramClient) RefreshReactions(chatRemoteID string, messageIDsJSON string) error {
+	var ids []int
+	if err := json.Unmarshal([]byte(messageIDsJSON), &ids); err != nil {
+		return fmt.Errorf("invalid Telegram reaction message IDs: %w", err)
+	}
+	ids = reactionMessageIDs(ids)
+	if len(ids) == 0 {
+		return nil
+	}
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+	baseRemoteID, _ := parseTopicRemoteID(chatRemoteID)
+	peer, ok := t.lookupPeer(baseRemoteID)
+	if !ok {
+		return fmt.Errorf("unknown Telegram peer %s", baseRemoteID)
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
+	defer cancel()
+	updates, err := t.client.API().MessagesGetMessagesReactions(ctx, &tg.MessagesGetMessagesReactionsRequest{
+		Peer: peer,
+		ID:   ids,
+	})
+	if err != nil {
+		return err
+	}
+	// RPC results are not automatically delivered to the update handler by gotd.
+	return t.dispatcher.Handle(ctx, updates)
+}
+
+func reactionMessageIDs(ids []int) []int {
+	out := make([]int, 0, min(len(ids), 100))
+	seen := make(map[int]bool)
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) == 100 {
+			break
+		}
+	}
+	return out
+}
+
 // SendReaction adds or removes (when emoji is empty) a reaction on a Telegram message.
 func (t *TelegramClient) SendReaction(chatRemoteID string, messageID int, emoji string) error {
 	baseCtx := t.currentRunCtx()

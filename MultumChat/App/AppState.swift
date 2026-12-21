@@ -2866,6 +2866,16 @@ public final class AppState {
         return nil
     }
 
+    public func refreshVisibleReactions(conversationID: UUID, visibleMessageIDs: Set<UUID>) async {
+        guard selectedConversationID == conversationID,
+              let conversation = selectedConversation,
+              let account = account(for: conversation.accountID), !account.isDemo else { return }
+        await nativeProtocols.refreshReactions(
+            account: account, conversation: conversation,
+            messages: messages.filter { visibleMessageIDs.contains($0.id) }
+        )
+    }
+
     public func toggleReaction(emoji: String, on message: Message) async {
         guard let store,
               let conv = (selectedConversation?.id == message.conversationID ? selectedConversation : nil)
