@@ -5,6 +5,82 @@ import Testing
 
 @Suite("Calendar events")
 struct CalendarEventTests {
+    @Test("Agenda dims past and future days, highlights the next meeting, and changes urgency with time")
+    func agendaEmphasis() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = CalendarEvent.parseDate("2026-12-21T12:00:00Z")!
+        let account = UUID()
+        func event(_ id: String, start: TimeInterval, end: TimeInterval, allDay: Bool = false) -> CalendarEvent {
+            CalendarEvent(accountID: account, providerID: .teams, remoteID: id, title: id,
+                          start: now.addingTimeInterval(start), end: now.addingTimeInterval(end), isAllDay: allDay)
+        }
+        let past = event("past", start: -3600, end: 0)
+        let ongoing = event("ongoing", start: -600, end: 300)
+        let nearest = event("nearest", start: 900, end: 1800)
+        let later = event("later", start: 2400, end: 3600)
+        let tomorrow = event("tomorrow", start: 86400, end: 90000)
+        let allDay = event("all-day", start: -43200, end: 43200, allDay: true)
+        let events = [later, tomorrow, nearest, ongoing, past, allDay]
+        let initial = CalendarEvent.agendaEmphasis(events: events, now: now, calendar: calendar)
+        #expect(initial[past.id] == .subdued)
+        #expect(initial[ongoing.id] == .ongoing)
+        #expect(initial[nearest.id] == .next)
+        #expect(initial[later.id] == .normal)
+        #expect(initial[tomorrow.id] == .subdued)
+        #expect(initial[allDay.id] == .normal)
+        #expect(CalendarEvent.agendaEmphasis(events: events, now: now.addingTimeInterval(1), calendar: calendar)[nearest.id] == .soon)
+        let started = CalendarEvent.agendaEmphasis(events: events, now: nearest.start, calendar: calendar)
+        #expect(started[nearest.id] == .ongoing)
+        #expect(started[later.id] == .next)
+        #expect(CalendarEvent.agendaEmphasis(events: events, now: nearest.end, calendar: calendar)[nearest.id] == .subdued)
+    }
+
+    @Test("SQL cache freshness survives reopening, including empty calendars and account isolation")
+    func durableCalendarFreshness() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("calendar-\(UUID()).sqlite").path
+        defer {
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
+        }
+        let store = try SQLiteStore(path: path)
+        let first = Account(providerID: .teams, displayName: "First", accountIdentifier: "first")
+        let second = Account(providerID: .teams, displayName: "Second", accountIdentifier: "second")
+        try await store.upsertAccount(first)
+        try await store.upsertAccount(second)
+        let interval = DateInterval(start: Date(timeIntervalSince1970: 100), end: Date(timeIntervalSince1970: 1000))
+        let now = Date(timeIntervalSince1970: 2000)
+        #expect(try await !store.calendarCacheIsFresh(accountID: first.id, interval: interval, now: now))
+        try await store.replaceCalendarEvents(accountID: first.id, interval: interval, events: [], refreshedAt: now)
+        let reopened = try SQLiteStore(path: path)
+        #expect(try await reopened.calendarCacheIsFresh(accountID: first.id, interval: interval, now: now.addingTimeInterval(299)))
+        #expect(try await !reopened.calendarCacheIsFresh(accountID: first.id, interval: interval, now: now.addingTimeInterval(300)))
+        #expect(try await !reopened.calendarCacheIsFresh(accountID: second.id, interval: interval, now: now))
+        let expanded = DateInterval(start: interval.start, end: interval.end.addingTimeInterval(1))
+        #expect(try await !reopened.calendarCacheIsFresh(accountID: first.id, interval: expanded, now: now))
+        #expect(try await !reopened.calendarCacheIsFresh(accountID: first.id, interval: interval, now: now.addingTimeInterval(-1)))
+        let wrongAccount = CalendarEvent(accountID: second.id, providerID: .teams, remoteID: "invalid", title: "Invalid", start: interval.start, end: interval.end)
+        await #expect(throws: SQLiteStoreError.self) {
+            try await store.replaceCalendarEvents(accountID: first.id, interval: interval, events: [wrongAccount], refreshedAt: now.addingTimeInterval(300))
+        }
+        #expect(try await !reopened.calendarCacheIsFresh(accountID: first.id, interval: interval, now: now.addingTimeInterval(300)))
+    }
+
+    @Test("Stale calendar events remain readable the next day while a refresh is needed")
+    func nextDayCalendarCache() async throws {
+        let store = try SQLiteStore()
+        let account = Account(providerID: .teams, displayName: "Work", accountIdentifier: "work")
+        try await store.upsertAccount(account)
+        let today = Date(timeIntervalSince1970: 1_800_000_000)
+        let tomorrow = today.addingTimeInterval(86400)
+        let interval = DateInterval(start: today, duration: 30 * 86400)
+        let event = CalendarEvent(accountID: account.id, providerID: .teams, remoteID: "meeting", title: "Tomorrow's meeting",
+                                  start: tomorrow.addingTimeInterval(3600), end: tomorrow.addingTimeInterval(7200))
+        try await store.replaceCalendarEvents(accountID: account.id, interval: interval, events: [event], refreshedAt: today)
+        let nextDayRange = DateInterval(start: tomorrow, duration: 30 * 86400)
+        #expect(try await !store.calendarCacheIsFresh(accountID: account.id, interval: nextDayRange, now: tomorrow))
+        #expect(try await store.fetchCalendarEvents(interval: nextDayRange) == [event])
+    }
+
     @Test("Teams calendar expands individual occurrences and omits cancelled events")
     func teamsEvents() {
         let account = Account(providerID: .teams, displayName: "Work", accountIdentifier: "test")

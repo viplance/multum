@@ -306,7 +306,7 @@ public final class AppState {
 
     func refreshCalendar(force: Bool = false) async {
         guard let store else { return }
-        await calendarAgenda.load(accounts: accounts, registry: registry, keychain: keychain, store: store, force: force)
+        await calendarAgenda.load(accounts: accounts, registry: registry, keychain: keychain, store: store, cacheReader: messageReader ?? store, force: force)
     }
 
     private var store: SQLiteStore?

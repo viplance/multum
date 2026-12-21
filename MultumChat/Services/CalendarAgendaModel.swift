@@ -21,29 +21,34 @@ final class CalendarAgendaModel {
     private(set) var isLoading = false
     private(set) var hasLoaded = false
     private(set) var hasSources = false
-    private var lastRefresh: Date?
-    private var loadedDay: Date?
-    private var loadedSourceIDs = Set<UUID>()
 
-    func load(accounts: [Account], registry: ProviderRegistry, keychain: KeychainStore, store: SQLiteStore, force: Bool) async {
+    func load(accounts: [Account], registry: ProviderRegistry, keychain: KeychainStore, store: SQLiteStore, cacheReader: SQLiteStore, force: Bool) async {
         guard !isLoading else { return }
         let day = Calendar.current.startOfDay(for: Date())
         let interval = DateInterval(start: day, end: Calendar.current.date(byAdding: .day, value: 30, to: day)!)
         let sources = accounts.filter { !$0.isDemo && registry.provider(for: $0.providerID) is any CalendarEventProviding }
         hasSources = !sources.isEmpty
         let sourceIDs = Set(sources.map(\.id))
-        if !force, issues.isEmpty, loadedDay == day, loadedSourceIDs == sourceIDs,
-           let lastRefresh, Date().timeIntervalSince(lastRefresh) < 60 { return }
         isLoading = true
         defer { isLoading = false }
-        events = ((try? await store.fetchCalendarEvents(interval: interval)) ?? []).filter { sourceIDs.contains($0.accountID) }
+        // Display the durable snapshot before waiting for credentials or the network.
+        if let cached = try? await cacheReader.fetchCalendarEvents(interval: interval) {
+            events = cached.filter { sourceIDs.contains($0.accountID) }
+        } else {
+            events = events.filter { sourceIDs.contains($0.accountID) && $0.start < interval.end && $0.end >= interval.start }
+        }
+        hasLoaded = true
         issues = []
         await withTaskGroup(of: SourceResult.self) { group in
             for account in sources {
                 guard let provider = registry.provider(for: account.providerID) as? any CalendarEventProviding else { continue }
-                let credentials = keychain.load(for: account.id)
                 group.addTask {
                     do {
+                        if !force, try await cacheReader.calendarCacheIsFresh(accountID: account.id, interval: interval) {
+                            return SourceResult(account: account, events: nil, error: nil)
+                        }
+                        try Task.checkCancellation()
+                        let credentials = keychain.load(for: account.id)
                         let events = try await provider.calendarEvents(account: account, credentials: credentials, interval: interval)
                         try Task.checkCancellation()
                         try await store.replaceCalendarEvents(accountID: account.id, interval: interval, events: events)
@@ -58,15 +63,14 @@ final class CalendarAgendaModel {
                 if let fresh = result.events {
                     events.removeAll { $0.accountID == result.account.id }
                     events += fresh.filter { $0.start < interval.end && $0.end >= interval.start }
-                } else {
+                } else if let error = result.error {
                     let provider = registry.descriptor(for: result.account.providerID)?.displayName ?? result.account.providerID.rawValue
                     issues.append(SourceIssue(id: result.account.id,
                                               accountLabel: "\(provider) · \(result.account.displayName)",
-                                              message: result.error ?? ""))
+                                              message: error))
                 }
                 events.sort { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
             }
         }
-        if !Task.isCancelled { lastRefresh = Date(); loadedDay = day; loadedSourceIDs = sourceIDs; hasLoaded = true }
     }
 }

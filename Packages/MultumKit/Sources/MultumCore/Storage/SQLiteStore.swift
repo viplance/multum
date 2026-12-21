@@ -297,6 +297,12 @@ public actor SQLiteStore {
             payload TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_calendar_events_range ON calendar_events(account_id, starts_at, ends_at);
+        CREATE TABLE IF NOT EXISTS calendar_sync_state (
+            account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+            range_start REAL NOT NULL,
+            range_end REAL NOT NULL,
+            refreshed_at REAL NOT NULL
+        );
 
         CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
             message_id UNINDEXED,
@@ -1421,7 +1427,7 @@ public actor SQLiteStore {
     }
 
     /// A successful range read replaces that account's snapshot; failures keep the cached agenda.
-    public func replaceCalendarEvents(accountID: UUID, interval: DateInterval, events: [CalendarEvent]) throws {
+    public func replaceCalendarEvents(accountID: UUID, interval: DateInterval, events: [CalendarEvent], refreshedAt: Date = Date()) throws {
         guard events.allSatisfy({ $0.accountID == accountID && $0.end >= $0.start }) else {
             throw SQLiteStoreError.stepFailed("Invalid calendar account or event range")
         }
@@ -1448,6 +1454,13 @@ public actor SQLiteStore {
                 sqlite3_bind_text(insertion, 5, json, -1, SQLITE_TRANSIENT)
                 guard sqlite3_step(insertion) == SQLITE_DONE else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
             }
+            let sync = try prepare("INSERT INTO calendar_sync_state (account_id, range_start, range_end, refreshed_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET range_start = excluded.range_start, range_end = excluded.range_end, refreshed_at = excluded.refreshed_at;")
+            defer { sqlite3_finalize(sync) }
+            sqlite3_bind_text(sync, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_double(sync, 2, interval.start.timeIntervalSince1970)
+            sqlite3_bind_double(sync, 3, interval.end.timeIntervalSince1970)
+            sqlite3_bind_double(sync, 4, refreshedAt.timeIntervalSince1970)
+            guard sqlite3_step(sync) == SQLITE_DONE else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
             try Self.executeRaw(db: db, sql: "COMMIT;")
         } catch {
             try? Self.executeRaw(db: db, sql: "ROLLBACK;")
@@ -1466,6 +1479,20 @@ public actor SQLiteStore {
             events.append(try JSONDecoder().decode(CalendarEvent.self, from: Data(json.utf8)))
         }
         return events
+    }
+
+    /// Successful empty calendars are cached too. Only a fully covered, recent range is fresh.
+    public func calendarCacheIsFresh(accountID: UUID, interval: DateInterval, now: Date = Date(), maxAge: TimeInterval = 300) throws -> Bool {
+        let statement = try prepare("SELECT range_start, range_end, refreshed_at FROM calendar_sync_state WHERE account_id = ?;")
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, accountID.uuidString, -1, SQLITE_TRANSIENT)
+        let result = sqlite3_step(statement)
+        if result == SQLITE_DONE { return false }
+        guard result == SQLITE_ROW else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+        let age = now.timeIntervalSince1970 - sqlite3_column_double(statement, 2)
+        return sqlite3_column_double(statement, 0) <= interval.start.timeIntervalSince1970
+            && sqlite3_column_double(statement, 1) >= interval.end.timeIntervalSince1970
+            && age >= 0 && age < maxAge
     }
 
     public func fetchMessages(

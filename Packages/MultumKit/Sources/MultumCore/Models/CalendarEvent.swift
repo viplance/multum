@@ -1,6 +1,30 @@
 import Foundation
 
+public enum CalendarEventEmphasis: String, Sendable {
+    case subdued, normal, next, soon, ongoing
+}
+
 public struct CalendarEvent: Identifiable, Codable, Hashable, Sendable {
+    public static func agendaEmphasis(events: [CalendarEvent], now: Date, calendar: Calendar = .current) -> [String: CalendarEventEmphasis] {
+        let today = calendar.startOfDay(for: now)
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: today)!
+        let next = events.filter { !$0.isAllDay && $0.start > now && $0.start < nextDay }
+            .min { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }?.id
+        var result: [String: CalendarEventEmphasis] = [:]
+        for event in events {
+            if event.end <= now || event.start >= nextDay {
+                result[event.id] = .subdued
+            } else if !event.isAllDay && event.start <= now && event.end > now {
+                result[event.id] = .ongoing
+            } else if event.id == next {
+                result[event.id] = event.start.timeIntervalSince(now) < 15 * 60 ? .soon : .next
+            } else {
+                result[event.id] = .normal
+            }
+        }
+        return result
+    }
+
     public var id: String { "\(accountID.uuidString):\(remoteID):\(start.timeIntervalSince1970)" }
     public let accountID: UUID
     public let providerID: ProviderID

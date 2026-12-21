@@ -5,6 +5,7 @@ struct CalendarAgendaView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedEvent: CalendarEvent?
 
     private var days: [Date] {
@@ -19,7 +20,14 @@ struct CalendarAgendaView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            agenda(now: context.date)
+        }
+    }
+
+    private func agenda(now: Date) -> some View {
+        let emphasis = CalendarEvent.agendaEmphasis(events: appState.calendarAgenda.events, now: now)
+        return NavigationStack {
             VStack(spacing: 0) {
                 HStack {
                     Text(L("Calendar")).font(.title3.bold())
@@ -101,7 +109,9 @@ struct CalendarAgendaView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
-                                    .opacity(Calendar.current.isDateInToday(day) ? 1 : 0.65)
+                                    .opacity(emphasis[event.id] == .subdued ? 0.65 : 1)
+                                    .listRowBackground(eventBackground(emphasis[event.id] ?? .normal))
+                                    .accessibilityValue(emphasis[event.id]?.rawValue ?? "normal")
                                     .accessibilityIdentifier("calendarEventRow")
                                 }
                             } header: {
@@ -122,10 +132,25 @@ struct CalendarAgendaView: View {
                 }
             }
             .accessibilityIdentifier("calendarAgenda")
-            .task { await appState.refreshCalendar() }
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                repeat {
+                    await appState.refreshCalendar()
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                } while !Task.isCancelled
+            }
             .sheet(item: $selectedEvent) { event in
                 CalendarEventDetailView(event: event, sourceLabel: sourceLabel(event))
             }
+        }
+    }
+
+    private func eventBackground(_ emphasis: CalendarEventEmphasis) -> Color {
+        switch emphasis {
+        case .ongoing: return .red.opacity(colorScheme == .dark ? 0.28 : 0.16)
+        case .soon: return .yellow.opacity(colorScheme == .dark ? 0.25 : 0.2)
+        case .next: return .accentColor.opacity(colorScheme == .dark ? 0.2 : 0.1)
+        case .normal, .subdued: return .clear
         }
     }
 
