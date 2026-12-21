@@ -141,3 +141,16 @@
 "Play immediately with sound" = "Проигрывать сразу со звуком";
 "Automatically start playing downloaded videos inline and in the viewer." = "Автоматически воспроизводить загруженные видео в чате и в отдельном проигрывателе.";
 "When disabled, automatic playback starts muted." = "Если выключено, автоматическое воспроизведение начинается без звука.";
+
+"Sign-in method" = "Способ входа";
+"IMAP / SMTP (app password)" = "IMAP / SMTP (пароль приложения)";
+"Sign in securely in your browser. Multum does not receive your password." = "Войдите через браузер. Multum не получает ваш пароль.";
+"OAuth app registration" = "Регистрация приложения OAuth";
+"Client secret (optional for desktop Google clients)" = "Client secret (для клиента Google Desktop, если требуется)";
+"Register application" = "Зарегистрировать приложение";
+"Requires a registered Multum OAuth application. See docs/specs/EMAIL_OAUTH.md for platform settings." = "Нужна регистрация приложения Multum у почтового сервиса. Настройки платформ описаны в docs/specs/EMAIL_OAUTH.md.";
+"Sign in through browser" = "Войти через браузер";
+"Cancel sign-in" = "Отменить вход";
+"Mail account authorized" = "Доступ к почте разрешён";
+"Enter the registered Multum OAuth Client ID in OAuth app registration." = "Введите OAuth Client ID приложения Multum в разделе регистрации OAuth.";
+"This is a different mailbox. Add it as a separate account." = "Это другой почтовый ящик. Добавьте его как отдельный аккаунт.";

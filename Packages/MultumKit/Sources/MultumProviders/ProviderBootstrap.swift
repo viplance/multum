@@ -7,7 +7,7 @@ import MultumCore
 /// own folder under `MultumProviders` and register it here.
 public enum ProviderBootstrap {
     public static func registerAll(into registry: ProviderRegistry = .shared, keychain: KeychainStore? = nil) {
-        registry.register(EmailProvider())
+        registry.register(EmailProvider(keychain: keychain))
         registry.register(TelegramProvider())
         registry.register(WhatsAppProvider())
         registry.register(FacebookProvider())

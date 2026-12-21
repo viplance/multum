@@ -2671,11 +2671,11 @@ public final class AppState {
         do {
             let creds = try await Task.detached(priority: .userInitiated) {
                 try keychainStore.update(for: id) { current in
+                    if let token = secrets["accessToken"], token != current.secrets["accessToken"] {
+                        current.secrets.removeValue(forKey: "accessTokenExpiresAt")
+                    }
                     for (key, value) in secrets {
                         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if key == "accessToken", value != current.secrets[key] {
-                            current.secrets.removeValue(forKey: "accessTokenExpiresAt")
-                        }
                         if value.isEmpty { current.secrets.removeValue(forKey: key) }
                         else { current.secrets[key] = value }
                     }

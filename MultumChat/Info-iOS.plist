@@ -48,5 +48,18 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Email OAuth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>multum-mail</string>
+			</array>
+		</dict>
+	</array>
+	<key>MultumMicrosoftMailClientID</key>
+	<string>c61a989d-8fbd-4898-bf72-e6f76c9c8c20</string>
 </dict>
 </plist>

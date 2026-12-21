@@ -3,7 +3,7 @@ import CryptoKit
 import UniformTypeIdentifiers
 import MultumCore
 
-/// Direct local IMAP4rev1 + SMTP email provider.
+/// Direct local email: IMAP/SMTP or official OAuth mail APIs.
 ///
 /// Groups conversations by normalized sender address (`EmailThreadingEngine.canonicalSenderKey`)
 /// and preserves RFC 5322 `Message-ID`, `In-Reply-To`, and `References` headers so emails
@@ -11,7 +11,7 @@ import MultumCore
 public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
     public let descriptor = ProviderDescriptor(
         id: .email,
-        displayName: "Email (IMAP / SMTP)",
+        displayName: "Email",
         shortName: "EM",
         brandColorHex: "#3B82F6",
         sfSymbolName: "envelope.fill",
@@ -37,9 +37,22 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
         )
     )
 
-    public init() {}
+    private let oauth: EmailOAuthAPI
+    public init(keychain: KeychainStore? = nil) {
+        oauth = EmailOAuthAPI(google: OAuthSession(configuration: .google, keychain: keychain),
+                              microsoft: OAuthSession(configuration: .microsoftMail, keychain: keychain))
+    }
 
     public func authenticate(account: Account, credentials: AccountCredentials) async throws -> AuthResult {
+        if let service = EmailOAuthAPI.service(account) {
+            let session = service == "google" ? oauth.google : oauth.microsoft
+            let current = try await session.credentials(account: account, supplied: credentials)
+            let identity = try await EmailOAuthAPI.identity(service: service, token: current.secrets["accessToken"] ?? "")
+            guard identity.lowercased() == account.accountIdentifier.lowercased() else {
+                throw ProviderError.authenticationFailed("The authorized mailbox does not match this account. Sign in again.")
+            }
+            return AuthResult(isAuthenticated: true, accountIdentifier: identity, updatedSecrets: current.secrets)
+        }
         let email = account.config["email"] ?? account.accountIdentifier
         let imapHost = account.config["imapHost"] ?? ""
         let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
@@ -134,7 +147,10 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
         let recipient = conversation.senderAddress ?? conversation.remoteID.replacingOccurrences(of: "sender:", with: "")
         let refs = (replyTo?.referencesHeader ?? []) + (replyTo?.emailMessageID.map { [$0] } ?? [])
 
-        if !smtpHost.isEmpty && !password.isEmpty && !account.isDemo {
+        if EmailOAuthAPI.service(account) != nil, !account.isDemo {
+            try await oauth.send(account: account, credentials: credentials, to: recipient, subject: effectiveSubject,
+                                 body: body, messageID: generatedMsgID, inReplyTo: replyTo?.emailMessageID, references: refs)
+        } else if !smtpHost.isEmpty && !password.isEmpty && !account.isDemo {
             let smtp = SMTPClient(host: smtpHost, port: smtpPort)
             try await smtp.sendEmail(
                 username: email,
@@ -198,7 +214,11 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
         let recipient = conversation.senderAddress ?? conversation.remoteID.replacingOccurrences(of: "sender:", with: "")
         let refs = (replyTo?.referencesHeader ?? []) + (replyTo?.emailMessageID.map { [$0] } ?? [])
 
-        if !smtpHost.isEmpty && !password.isEmpty && !account.isDemo {
+        if EmailOAuthAPI.service(account) != nil, !account.isDemo {
+            try await oauth.send(account: account, credentials: credentials, to: recipient, subject: effectiveSubject,
+                                 body: caption, messageID: generatedMsgID, inReplyTo: replyTo?.emailMessageID, references: refs,
+                                 attachments: [(filename: filename, mimeType: mimeType, data: data)])
+        } else if !smtpHost.isEmpty && !password.isEmpty && !account.isDemo {
             let smtp = SMTPClient(host: smtpHost, port: smtpPort)
             try await smtp.sendEmail(
                 username: email,
@@ -251,6 +271,10 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
         credentials: AccountCredentials
     ) async throws {
         guard !account.isDemo else { return }
+        if EmailOAuthAPI.service(account) != nil {
+            try await oauth.markRead(account: account, credentials: credentials, messages: messages)
+            return
+        }
         let email = account.config["email"] ?? account.accountIdentifier
         let imapHost = account.config["imapHost"] ?? ""
         let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
@@ -278,6 +302,11 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
     }
 
     private func fetchEnvelopes(account: Account, credentials: AccountCredentials) async throws -> [ParsedEmailEnvelope] {
+        if EmailOAuthAPI.service(account) != nil {
+            return try await EmailInboxCache.shared.fetchOAuth(accountID: account.id) {
+                try await oauth.inbox(account: account, credentials: credentials)
+            }
+        }
         let email = account.config["email"] ?? account.accountIdentifier
         let imapHost = account.config["imapHost"] ?? ""
         let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
@@ -304,6 +333,12 @@ private actor EmailInboxCache {
     private var entries: [UUID: Entry] = [:]
     func invalidate(accountID: UUID) { entries.removeValue(forKey: accountID) }
     private let ttl: TimeInterval = 12
+    func fetchOAuth(accountID: UUID, load: @Sendable () async throws -> [ParsedEmailEnvelope]) async throws -> [ParsedEmailEnvelope] {
+        if let cached = entries[accountID], Date().timeIntervalSince(cached.fetchedAt) < ttl { return cached.envelopes }
+        let envelopes = try await load()
+        entries[accountID] = Entry(fetchedAt: Date(), envelopes: envelopes)
+        return envelopes
+    }
 
     func fetchRecentInbox(
         accountID: UUID,

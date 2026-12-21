@@ -9,6 +9,7 @@ actor OAuthSession {
         let endpoint: URL
         let basicClientAuthentication: Bool
         static let google = Configuration(endpoint: URL(string: "https://oauth2.googleapis.com/token")!, basicClientAuthentication: false)
+        static let microsoftMail = Configuration(endpoint: URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0/token")!, basicClientAuthentication: false)
         static let zoom = Configuration(endpoint: URL(string: "https://zoom.us/oauth/token")!, basicClientAuthentication: true)
     }
     private let configuration: Configuration

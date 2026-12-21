@@ -1,6 +1,8 @@
 import SwiftUI
+import AuthenticationServices
 import WebKit
 import MultumCore
+import MultumProviders
 
 struct AddAccountSheet: View {
     @Environment(AppState.self) private var appState
@@ -30,6 +32,22 @@ struct AddAccountSheet: View {
     @State private var nativeAuthTarget: NativeAuthTarget?
     @State private var isNativeAuthenticated = false
     @State private var isSaving = false
+    @State private var browserChoiceID = ""
+    @State private var browserClientID = ""
+    @State private var browserResult: BrowserSignInResult?
+    @State private var browserError: String?
+    @State private var browserIsSigningIn = false
+    @State private var browserCoordinator = BrowserSignInCoordinator()
+    @State private var browserTask: Task<Void, Never>?
+
+    private var browserProvider: (any BrowserAccountAuthenticating)? {
+        appState.registry.provider(for: selectedProviderID) as? any BrowserAccountAuthenticating
+    }
+    private var browserOptions: [BrowserSignInOption] { browserProvider?.browserSignInOptions ?? [] }
+    private var browserOption: BrowserSignInOption? { browserOptions.first { $0.id == browserChoiceID } }
+    private var hasBrowserAuthorization: Bool {
+        browserResult != nil || (editingAccount?.config["mailOAuthService"] == browserChoiceID && !(initialSecrets["accessToken"] ?? "").isEmpty)
+    }
 
     private var descriptors: [ProviderDescriptor] {
         appState.registeredDescriptors
@@ -40,7 +58,7 @@ struct AddAccountSheet: View {
     }
 
     private var connectionFields: [AuthFieldDescriptor] {
-        (currentDescriptor?.authFields ?? []).filter { !$0.isPrimaryIdentifier }
+        browserOption == nil ? (currentDescriptor?.authFields ?? []).filter { !$0.isPrimaryIdentifier } : []
     }
 
     var body: some View {
@@ -71,6 +89,45 @@ struct AddAccountSheet: View {
                         Label(note, systemImage: "info.circle")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                }
+
+                if !browserOptions.isEmpty {
+                    Section(L("Sign-in method")) {
+                        Picker(L("Sign-in method"), selection: $browserChoiceID) {
+                            Text(L("IMAP / SMTP (app password)")).tag("")
+                            ForEach(browserOptions) { Text($0.title).tag($0.id) }
+                        }
+                        .accessibilityIdentifier("accountBrowserMethodPicker")
+                        .disabled(browserIsSigningIn)
+                        if let option = browserOption {
+                            if !hasBrowserAuthorization {
+                                Text(L("Sign in securely in your browser. Multum does not receive your password."))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            DisclosureGroup(L("OAuth app registration")) {
+                                TextField("OAuth Client ID", text: $browserClientID)
+                                    .textContentType(.none)
+                                Link(L("Register application"), destination: option.registrationURL)
+                                Text(L("Requires a registered Multum OAuth application. See docs/specs/EMAIL_OAUTH.md for platform settings."))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Button {
+                                startBrowserSignIn(option)
+                            } label: {
+                                if browserIsSigningIn { ProgressView().controlSize(.small) }
+                                else { Label(L("Sign in through browser"), systemImage: "globe") }
+                            }
+                            .disabled(browserIsSigningIn)
+                            .accessibilityIdentifier("accountMailBrowserSignIn")
+                            if browserIsSigningIn {
+                                Button(L("Cancel sign-in")) { browserTask?.cancel(); browserCoordinator.cancel() }
+                            }
+                            if hasBrowserAuthorization {
+                                Label(L("Mail account authorized"), systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                            }
+                            if let browserError { Text(browserError).foregroundStyle(.red).font(.caption) }
+                        }
                     }
                 }
 
@@ -124,6 +181,7 @@ struct AddAccountSheet: View {
                     TextField(currentDescriptor?.accountLabelPlaceholder ?? "Account Label", text: $displayName)
                     if currentDescriptor?.identifierRequired == true {
                         TextField(currentDescriptor?.identifierFieldLabel ?? "Account Identifier", text: $identifier)
+                            .disabled(browserOption != nil)
                     } else if !identifier.isEmpty {
                         LabeledContent("Account", value: identifier)
                     }
@@ -219,7 +277,14 @@ struct AddAccountSheet: View {
         .onAppear {
             loadEditingAccountIfNeeded()
         }
+        .onDisappear { browserTask?.cancel(); browserCoordinator.cancel() }
+        .onChange(of: browserChoiceID) { _, _ in
+            browserResult = nil; browserError = nil
+            browserClientID = browserOption.flatMap { Bundle.main.object(forInfoDictionaryKey: $0.defaultClientIDKey) as? String } ?? ""
+        }
         .onChange(of: selectedProviderID) { _, _ in
+            browserTask?.cancel(); browserCoordinator.cancel()
+            browserChoiceID = ""; browserResult = nil; browserError = nil
             guard editingAccount == nil else { return }
             appState.clearBufferedNativeEvents(for: draftAccountID)
             appState.nativeProtocols.disconnect(accountID: draftAccountID)
@@ -283,6 +348,8 @@ struct AddAccountSheet: View {
     }
 
     private var canSaveAccount: Bool {
+        if browserIsSigningIn { return false }
+        if browserOption != nil { return hasBrowserAuthorization && !effectiveIdentifier.isEmpty }
         if editingAccount != nil {
             return !effectiveDisplayName.isEmpty || !effectiveIdentifier.isEmpty
         }
@@ -310,6 +377,7 @@ struct AddAccountSheet: View {
         fieldValues = merged
         capturedCookies = creds.cookies
         initialSecrets = creds.secrets
+        browserChoiceID = existing.config["mailOAuthService"] ?? ""
     }
 
     private var resolvedIdentifierForSave: String {
@@ -323,6 +391,34 @@ struct AddAccountSheet: View {
             get: { fieldValues[key] ?? defaultVal ?? "" },
             set: { fieldValues[key] = $0 }
         )
+    }
+
+    private func startBrowserSignIn(_ option: BrowserSignInOption) {
+        guard let provider = browserProvider, !browserIsSigningIn else { return }
+        let clientID = browserClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clientID.isEmpty else {
+            browserError = L("Enter the registered Multum OAuth Client ID in OAuth app registration.")
+            return
+        }
+        browserError = nil; browserIsSigningIn = true
+        let targetID = selectedProviderID
+        browserTask = Task { @MainActor in
+            defer { browserIsSigningIn = false }
+            do {
+                let result = try await browserCoordinator.signIn(option: option, clientID: clientID, clientSecret: "", provider: provider)
+                try Task.checkCancellation()
+                guard selectedProviderID == targetID, browserChoiceID == option.id else { return }
+                if let existing = editingAccount, result.identifier.lowercased() != existing.accountIdentifier.lowercased() {
+                    browserError = L("This is a different mailbox. Add it as a separate account.")
+                    return
+                }
+                browserResult = result
+                identifier = result.identifier
+                fieldValues["email"] = result.identifier
+            } catch is CancellationError { }
+            catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin { }
+            catch { browserError = error.localizedDescription }
+        }
     }
 
     private func saveAccount() {
@@ -351,6 +447,14 @@ struct AddAccountSheet: View {
             }
         }
 
+        if browserOption != nil {
+            config["mailOAuthService"] = browserChoiceID
+            config["email"] = effectiveIdentifier
+            if let browserResult {
+                config.merge(browserResult.config) { _, new in new }
+                secrets.merge(browserResult.secrets) { _, new in new }
+            }
+        }
         Task {
             if let existing = editingAccount {
                 if let capturedWebView {
