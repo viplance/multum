@@ -24,6 +24,7 @@ struct JoinContactsSheet: View {
             if let selectedProvider, conv.providerID != selectedProvider { return false }
             if let matcher {
                 if !matcher.matches(title: conv.title, preview: conv.lastMessagePreview)
+                    && !matcher.matches(conv.senderAddress ?? "")
                     && !matcher.matches(conv.subtitle ?? "") {
                     return false
                 }

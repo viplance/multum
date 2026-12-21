@@ -26,6 +26,7 @@ struct ForwardPickerSheet: View {
             }
             if let matcher {
                 if !matcher.matches(title: conv.title, preview: conv.lastMessagePreview) &&
+                   !matcher.matches(conv.senderAddress ?? "") &&
                    !matcher.matches(conv.subtitle ?? "") {
                     return false
                 }

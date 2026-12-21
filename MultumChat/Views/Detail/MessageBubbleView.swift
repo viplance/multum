@@ -418,6 +418,9 @@ struct MessageBubbleView: View {
                                     .symbolRenderingMode(.monochrome)
                                     .foregroundStyle(.white)
                             }
+                        if message.providerID == .email, EmailHTMLBodyView.looksLikeHTML(message.body) {
+                            EmailHTMLBodyView(html: message.body)
+                        } else {
                             Text(mentionedBody)
                                 .environment(\.openURL, OpenURLAction { url in
                                     guard url.scheme == "multum", url.host == "mention" else { return .systemAction }
@@ -434,10 +437,11 @@ struct MessageBubbleView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("chat-message-body")
                                 .accessibilityHint(isQuoteTargetHighlighted ? L("Original message") : "")
-                        }
                             .font(.body)
                             .foregroundStyle(message.isOutgoing ? .white : .primary)
                             .tint(message.isOutgoing ? .white : .accentColor)
+                        }
+                    }
                     }
 
                     HStack(spacing: 4) {

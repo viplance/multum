@@ -42,11 +42,11 @@ struct EmailOAuthAPI: Sendable {
     }
     func inbox(account: Account, credentials: AccountCredentials) async throws -> [ParsedEmailEnvelope] {
         if Self.service(account) == "microsoft" {
-            let data = try await request("mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime%20desc&$select=id,from,subject,receivedDateTime,internetMessageId,internetMessageHeaders,body", account: account, credentials: credentials)
+            let data = try await request("mailFolders/inbox/messages?$top=100&$orderby=receivedDateTime%20desc&$select=id,from,subject,receivedDateTime,internetMessageId,internetMessageHeaders,body", account: account, credentials: credentials)
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
             return (json["value"] as? [[String: Any]] ?? []).compactMap(Self.microsoftEnvelope)
         }
-        let list = try await request("messages?labelIds=INBOX&maxResults=25", account: account, credentials: credentials)
+        let list = try await request("messages?labelIds=INBOX&maxResults=100", account: account, credentials: credentials)
         let json = try JSONSerialization.jsonObject(with: list) as? [String: Any] ?? [:]
         let ids = (json["messages"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         return try await withThrowingTaskGroup(of: ParsedEmailEnvelope?.self) { group in

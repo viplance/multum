@@ -16,7 +16,59 @@ struct ChatRowPreviewContent: View {
 
     @State private var media: ChatRowMedia?
 
-    private var preview: String { conversation.lastMessagePreview }
+    private var preview: String {
+        let raw = conversation.lastMessagePreview
+        if conversation.providerID == .email {
+            let cleaned = Self.stripHTMLPreview(raw)
+            if let addr = conversation.senderAddress?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
+                return cleaned.isEmpty ? addr : "\(addr): \(cleaned)"
+            }
+            return cleaned
+        }
+        return raw
+    }
+
+    private static func stripHTMLPreview(_ raw: String) -> String {
+        let lower = raw.prefix(1000).lowercased()
+        let looksHTML = lower.contains("<!doctype") || lower.contains("<html") || lower.contains("<head")
+            || lower.contains("<style") || lower.contains("<body") || lower.contains("<table")
+            || lower.contains("<div") || lower.contains("<p>") || lower.contains("<br")
+        guard looksHTML else { return raw.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        var text = raw
+        // Drop comments, style, script, and head blocks.
+        let blocks = [
+            "<!--[\\s\\S]*?-->",
+            "<head\\b[^>]*>[\\s\\S]*?</head>",
+            "<style\\b[^>]*>[\\s\\S]*?</style>",
+            "<script\\b[^>]*>[\\s\\S]*?</script>",
+            "<!DOCTYPE[^>]*>",
+            "<[^>]+>"
+        ]
+        for pattern in blocks {
+            text = text.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
+        }
+        // Handle previews truncated in SQLite before the closing '>' or '</style>'.
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedLower = trimmed.lowercased()
+        if trimmedLower.hasPrefix("<!doctype") || trimmedLower.hasPrefix("<html")
+            || trimmedLower.hasPrefix("<head") || trimmedLower.hasPrefix("<style")
+            || trimmedLower.hasPrefix("body{") || trimmedLower.hasPrefix("body {")
+            || trimmed.contains("font-family:") {
+            return ""
+        }
+        let entities: [(String, String)] = [
+            ("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
+            ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'")
+        ]
+        for (entity, replacement) in entities {
+            text = text.replacingOccurrences(of: entity, with: replacement)
+        }
+        return text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
 
     private var mediaRefreshID: String {
         let attachments = appState.selectedConversationID == conversation.id

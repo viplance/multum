@@ -483,6 +483,9 @@ public final class AppState {
             }
             if let matcher,
                !matcher.matches(title: conversation.title, preview: conversation.lastMessagePreview),
+               !matcher.matches(conversation.senderAddress ?? ""),
+               !matcher.matches(conversation.subtitle ?? ""),
+               !matcher.matches(account(for: conversation.accountID)?.displayName ?? ""),
                !(ftsMatchIDs?.contains(conversation.id) ?? false) { continue }
             filtered.append(conversation)
             if conversation.parentRemoteID == nil {

@@ -1,5 +1,11 @@
 import SwiftUI
+import WebKit
 import MultumCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Renders grouped email messages from a single sender, organized into
 /// reply-linked chains (`Message-ID` / `In-Reply-To` / `References`).
@@ -64,9 +70,13 @@ struct EmailThreadView: View {
                                         }
                                     }
 
-                                    Text(node.message.body)
-                                        .font(.body)
-                                        .textSelection(.enabled)
+                                    if EmailHTMLBodyView.looksLikeHTML(node.message.body) {
+                                        EmailHTMLBodyView(html: node.message.body)
+                                    } else {
+                                        Text(node.message.body)
+                                            .font(.body)
+                                            .textSelection(.enabled)
+                                    }
 
                                     HStack {
                                         if let mid = node.message.emailMessageID {
@@ -104,5 +114,151 @@ struct EmailThreadView: View {
             .padding(16)
         }
         .defaultScrollAnchor(.bottom)
+    }
+}
+
+/// Renders HTML email bodies safely inside a JS-disabled `WKWebView` that auto-sizes
+/// to its content height and opens tapped links in the system browser.
+struct EmailHTMLBodyView: View {
+    let html: String
+    @State private var contentHeight: CGFloat = 220
+
+    static func looksLikeHTML(_ raw: String) -> Bool {
+        let lower = raw.prefix(1500).lowercased()
+        return lower.contains("<!doctype html")
+            || lower.contains("<html")
+            || lower.contains("<body")
+            || lower.contains("<table")
+            || (lower.contains("<div") && lower.contains("</div>"))
+            || (lower.contains("<p") && lower.contains("</p>"))
+            || lower.contains("<head")
+    }
+
+    var body: some View {
+        EmailHTMLWebView(html: html, contentHeight: $contentHeight)
+            .frame(maxWidth: .infinity)
+            .frame(height: min(max(contentHeight, 80), 4000))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+#if os(macOS)
+private struct EmailHTMLWebView: NSViewRepresentable {
+    let html: String
+    @Binding var contentHeight: CGFloat
+
+    func makeCoordinator() -> Coordinator { Coordinator(contentHeight: $contentHeight) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.setValue(false, forKey: "drawsBackground")
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.lastHTML != html {
+            context.coordinator.lastHTML = html
+            webView.loadHTMLString(EmailHTMLWebViewHelper.wrappedHTML(html), baseURL: nil)
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var lastHTML: String = ""
+        @Binding var contentHeight: CGFloat
+
+        init(contentHeight: Binding<CGFloat>) {
+            _contentHeight = contentHeight
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            webView.evaluateJavaScript("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)") { [weak self] result, _ in
+                if let height = result as? CGFloat, height > 0 {
+                    DispatchQueue.main.async { self?.contentHeight = height + 16 }
+                } else if let num = result as? NSNumber, num.doubleValue > 0 {
+                    DispatchQueue.main.async { self?.contentHeight = CGFloat(num.doubleValue) + 16 }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+}
+#else
+private struct EmailHTMLWebView: UIViewRepresentable {
+    let html: String
+    @Binding var contentHeight: CGFloat
+
+    func makeCoordinator() -> Coordinator { Coordinator(contentHeight: $contentHeight) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.lastHTML != html {
+            context.coordinator.lastHTML = html
+            webView.loadHTMLString(EmailHTMLWebViewHelper.wrappedHTML(html), baseURL: nil)
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var lastHTML: String = ""
+        @Binding var contentHeight: CGFloat
+
+        init(contentHeight: Binding<CGFloat>) {
+            _contentHeight = contentHeight
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            webView.evaluateJavaScript("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)") { [weak self] result, _ in
+                if let num = result as? NSNumber, num.doubleValue > 0 {
+                    DispatchQueue.main.async { self?.contentHeight = CGFloat(num.doubleValue) + 16 }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
+                UIApplication.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+}
+#endif
+
+private enum EmailHTMLWebViewHelper {
+    static func wrappedHTML(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        let style = """
+        <style>
+          :root { color-scheme: light dark; }
+          body { margin: 8px; font-family: -apple-system, BlinkMacSystemFont, sans-serif; word-wrap: break-word; }
+          img { max-width: 100%; height: auto; }
+        </style>
+        """
+        if lower.contains("<head") {
+            return raw.replacingOccurrences(of: "</head>", with: "\(style)</head>", options: .caseInsensitive)
+        }
+        return "<!doctype html><html><head><meta charset=\"utf-8\">\(style)</head><body>\(raw)</body></html>"
     }
 }
