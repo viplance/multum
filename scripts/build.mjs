@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { root, app, identity, capture, run, ensureProjectGenerated } from './common.mjs';
 
 await ensureProjectGenerated();
@@ -48,14 +49,15 @@ if (existsSync(ntgDylibSrc)) {
   // break an Automatic provisioning profile signature with a different cert.
   let activeSigning = signing;
   if (signing !== '-') {
-    try {
-      const info = capture('codesign', ['-dvv', app]);
-      const match = info.match(/^Authority=(.+)$/m);
-      if (match && match[1]) activeSigning = match[1].trim();
-    } catch {
-      // fall back to configured identity
+    // codesign writes inspection output to stderr, not stdout.
+    const inspection = spawnSync('codesign', ['-dvv', app], { encoding: 'utf8' });
+    const match = inspection.stderr?.match(/^Authority=(.+)$/m);
+    if (inspection.status !== 0 || !match?.[1]) {
+      throw new Error('Cannot determine the certificate Xcode used to sign the app.');
     }
+    activeSigning = match[1].trim();
   }
+  console.log(`Embedded library and app signing identity: ${activeSigning}`);
 
   const dylibSignArgs = ['--force', '--sign', activeSigning];
   if (activeSigning !== '-') {
@@ -65,10 +67,18 @@ if (existsSync(ntgDylibSrc)) {
   dylibSignArgs.push(ntgDylibDest);
   await run('codesign', dylibSignArgs);
 
-  const appSignArgs = ['--force', '--preserve-metadata=entitlements,flags', '--generate-entitlement-der', '--sign', activeSigning];
-  if (activeSigning !== '-' && !activeSigning.startsWith('Apple Development')) {
-    appSignArgs.push('--timestamp');
+  // Reuse Xcode's resolved entitlement input. Reconstructing entitlements from
+  // an existing signature can produce DER data rejected by the provisioning
+  // profile even when codesign --verify reports a valid signature on disk.
+  const entitlementsPath = join(root, 'build', 'DerivedData', 'Build', 'Intermediates.noindex',
+    'MultumChat.build', 'Release', 'MultumChat-macOS.build', 'MultumChat.app.xcent');
+  if (!existsSync(entitlementsPath)) {
+    throw new Error('Xcode signing entitlements are missing: ' + entitlementsPath);
   }
+  const appSignArgs = ['--force', '--options', 'runtime', '--entitlements', entitlementsPath,
+    '--generate-entitlement-der', '--sign', activeSigning];
+  appSignArgs.push(activeSigning !== '-' && !activeSigning.startsWith('Apple Development')
+    ? '--timestamp' : '--timestamp=none');
   appSignArgs.push(app);
   await run('codesign', appSignArgs);
   console.log(`Embedded and signed libntgcalls.dylib in ${frameworksDir}`);

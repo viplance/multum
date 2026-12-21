@@ -99,3 +99,16 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: MultumChat-macOS
+
+schemes:
+  MultumChat-macOS:
+    build:
+      targets:
+        MultumChat-macOS: all
+    test:
+      targets:
+        - MultumChat-macOS-UITests
+  MultumChat-iOS:
+    build:
+      targets:
+        MultumChat-iOS: all

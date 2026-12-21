@@ -12,7 +12,6 @@ final class BrowserSignInCoordinator: NSObject, ASWebAuthenticationPresentationC
     private var session: ASWebAuthenticationSession?
     private var callbackContinuation: CheckedContinuation<URL, Error>?
     private var timeout: Task<Void, Never>?
-    private var activeRequest: BrowserSignInRequest?
     private var attemptID = UUID()
 
     func signIn(option: BrowserSignInOption, clientID: String, clientSecret: String, provider: any BrowserAccountAuthenticating) async throws -> BrowserSignInResult {
@@ -22,7 +21,6 @@ final class BrowserSignInCoordinator: NSObject, ASWebAuthenticationPresentationC
         defer { if attemptID == attempt { cancel() } }
         let redirect = try option.customRedirectURI(clientID: clientID)
         let request = try option.request(clientID: clientID, redirectURI: redirect)
-        activeRequest = request
         let callback = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
                 callbackContinuation = continuation
@@ -53,7 +51,6 @@ final class BrowserSignInCoordinator: NSObject, ASWebAuthenticationPresentationC
         finish(.failure(CancellationError()))
         session?.cancel(); session = nil
         timeout?.cancel(); timeout = nil
-        activeRequest = nil
     }
     private func finish(_ result: Result<URL, Error>) {
         let pending = callbackContinuation; callbackContinuation = nil

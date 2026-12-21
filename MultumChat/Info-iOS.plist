@@ -56,10 +56,13 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>multum-mail</string>
+				<string>com.googleusercontent.apps.452039510919-iqbvld5itljd2ukl3sj0p4o4n3q75dnk</string>
 			</array>
 		</dict>
 	</array>
 	<key>MultumMicrosoftMailClientID</key>
 	<string>c61a989d-8fbd-4898-bf72-e6f76c9c8c20</string>
+	<key>MultumGoogleMailClientID</key>
+	<string>452039510919-iqbvld5itljd2ukl3sj0p4o4n3q75dnk.apps.googleusercontent.com</string>
 </dict>
 </plist>

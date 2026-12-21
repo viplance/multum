@@ -12,3 +12,15 @@ MultumChat.xcodeproj/xcuserdata/
 node_modules/
 
 Packages/MultumKit/Binaries/.staging/
+
+# Secrets & local databases
+.env
+.env.*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.p12
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
