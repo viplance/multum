@@ -29,6 +29,7 @@ struct ChatDetailView: View {
     @State private var loadedStreamConversationID: UUID?
     @State private var isMessageStreamScrolling = false
     @State private var visibleReactionMessageIDs: Set<UUID> = []
+    @State private var reactionRevealRequest: (messageID: UUID, token: UUID)?
     @State private var quoteNavigationTask: Task<Void, Never>?
     @State private var isNavigatingQuote = false
     @State private var highlightedQuoteTargetID: UUID?
@@ -188,6 +189,7 @@ struct ChatDetailView: View {
         }
         .onChange(of: conversation.id) { _, _ in
             visibleReactionMessageIDs.removeAll()
+            reactionRevealRequest = nil
             clearSelection()
             consumeStagedDraftIfNeeded()
             focusComposer()
@@ -200,6 +202,7 @@ struct ChatDetailView: View {
         }
         .onDisappear {
             quoteNavigationTask?.cancel()
+            reactionRevealRequest = nil
         }
         .task(id: "\(conversation.id)-\(scenePhase == .active)") {
             guard scenePhase == .active, supportsReactions else { return }
@@ -549,8 +552,21 @@ struct ChatDetailView: View {
                                 },
                                 isQuoteTargetHighlighted: highlightedQuoteTargetID.map { groupMessageIDs.contains($0) } ?? false,
                                 onReact: supportsReactions ? { emoji in
+                                    let ownEmoji = appState.messages.first(where: { $0.id == msg.id })?
+                                        .reactions.first(where: \.isFromMe)?.emoji
+                                    reactionRevealRequest = ownEmoji == emoji ? nil : (msg.id, UUID())
                                     Task { await appState.toggleReaction(emoji: emoji, on: msg) }
                                 } : nil,
+                                reactionRevealToken: reactionRevealRequest?.messageID == msg.id ? reactionRevealRequest?.token : nil,
+                                onRevealReactions: {
+                                    guard reactionRevealRequest?.messageID == msg.id else { return }
+                                    reactionRevealRequest = nil
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        // A nil anchor moves only as far as needed to
+                                        // reveal the reaction row, including on tall messages.
+                                        proxy.scrollTo(MessageBubbleView.reactionScrollAnchor(for: msg.id))
+                                    }
+                                },
                                 onDelete: {
                                     Task {
                                         for m in group.messages {

@@ -24,6 +24,8 @@ struct MessageBubbleView: View {
     var onQuoteTap: (() -> Void)? = nil
     var isQuoteTargetHighlighted = false
     var onReact: ((String) -> Void)? = nil
+    var reactionRevealToken: UUID? = nil
+    var onRevealReactions: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
     var onEdit: (() -> Void)? = nil
     var onRetry: (() -> Void)? = nil
@@ -128,6 +130,10 @@ struct MessageBubbleView: View {
     }
 
     @MainActor
+    static func reactionScrollAnchor(for messageID: UUID) -> String {
+        "message-reactions-\(messageID)"
+    }
+
     private static var reactionImageCache: [String: Image] = [:]
 
     @MainActor
@@ -538,6 +544,15 @@ struct MessageBubbleView: View {
                             reactionsRow
                         }
                         .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .id(Self.reactionScrollAnchor(for: message.id))
+                    .task(id: reactionRevealToken) {
+                        guard reactionRevealToken != nil else { return }
+                        // The row must exist in the updated layout before the
+                        // reader can reveal it. Do not wait for the provider RPC.
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        onRevealReactions?()
                     }
                 }
             }
