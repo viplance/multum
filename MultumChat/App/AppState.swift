@@ -608,7 +608,7 @@ public final class AppState {
         let generation = conversationSelectionGeneration
         let snapshot = storedMessages
         let limit = max(snapshot.count, initialMessagePageSize)
-        guard let loaded = try? await store.fetchMessages(conversationID: conversationID, limit: limit),
+        guard let loaded = try? await fetchMergedMessages(for: conversationID, limit: limit, using: store),
               selectedConversationID == conversationID,
               conversationSelectionGeneration == generation else { return }
         // Another update or history page won the race. The regular reload will
@@ -630,7 +630,7 @@ public final class AppState {
             if let selID = selectedConversationID {
                 let generation = conversationSelectionGeneration
                 let fetchLimit = max(messages.count, initialMessagePageSize)
-                let loaded = try await store.fetchMessages(conversationID: selID, limit: fetchLimit)
+                let loaded = try await fetchMergedMessages(for: selID, limit: fetchLimit, using: store)
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
                 if messages != loaded {
                     messages = loaded
@@ -2269,7 +2269,7 @@ public final class AppState {
             self.isLoadingOlderMessages = false
             self.activeOlderLoadToken = nil
             let fetchLimit = max(self.messages.count, self.initialMessagePageSize)
-            let updated = (try? await store.fetchMessages(conversationID: selID, limit: fetchLimit)) ?? self.messages
+            let updated = (try? await fetchMergedMessages(for: selID, limit: fetchLimit, using: store)) ?? self.messages
             if self.messages != updated {
                 self.messages = updated
             }
@@ -3320,7 +3320,7 @@ public final class AppState {
                 // Refresh only local data; overlays keep newer queued clicks visible throughout these reads.
                 if selectedConversationID == conv.id {
                     let generation = conversationSelectionGeneration
-                    if let loaded = try? await store.fetchMessages(conversationID: conv.id, limit: max(storedMessages.count, messageLoadLimit)),
+                    if let loaded = try? await fetchMergedMessages(for: conv.id, limit: max(storedMessages.count, messageLoadLimit), using: store),
                        selectedConversationID == conv.id, conversationSelectionGeneration == generation {
                         storedMessages = loaded
                         cacheMessages(loaded, for: conv.id)
