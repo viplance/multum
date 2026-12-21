@@ -30,9 +30,10 @@ public struct NativeMessageAttachmentPayload: Decodable, Sendable {
     public let localPath: String
     public let thumbnailPath: String
     public let remotePayload: String
+    public let isRoundVideo: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case filename, mimeType, byteSize, localPath, thumbnailPath, remotePayload
+        case filename, mimeType, byteSize, localPath, thumbnailPath, remotePayload, isRoundVideo
     }
 
     public init(from decoder: Decoder) throws {
@@ -43,6 +44,7 @@ public struct NativeMessageAttachmentPayload: Decodable, Sendable {
         self.localPath = try c.decodeIfPresent(String.self, forKey: .localPath) ?? ""
         self.thumbnailPath = try c.decodeIfPresent(String.self, forKey: .thumbnailPath) ?? ""
         self.remotePayload = try c.decodeIfPresent(String.self, forKey: .remotePayload) ?? ""
+        self.isRoundVideo = try c.decodeIfPresent(Bool.self, forKey: .isRoundVideo) ?? false
     }
 }
 
@@ -263,7 +265,8 @@ enum NativePayloadDecoder {
                     byteSize: att.byteSize,
                     localPath: att.localPath.isEmpty ? nil : att.localPath,
                     thumbnailPath: att.thumbnailPath.isEmpty ? nil : att.thumbnailPath,
-                    remotePayload: att.remotePayload.isEmpty ? nil : att.remotePayload
+                    remotePayload: att.remotePayload.isEmpty ? nil : att.remotePayload,
+                    isRoundVideo: att.isRoundVideo
                 )
             }
             let reactions = dto.reactions

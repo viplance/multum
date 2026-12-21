@@ -312,6 +312,8 @@ struct AttachmentPreviewSheet: View {
     @State private var panOffset: CGSize = .zero
     @State private var lastPanOffset: CGSize = .zero
     @State private var videoPlayer: AVPlayer?
+    @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
+    @AppStorage("multum.playVideosWithSound") private var playVideosWithSound = true
 
     init(item: AttachmentPreviewItem, onClose: (() -> Void)? = nil) {
         self.init(items: [item], initialIndex: 0, onClose: onClose)
@@ -427,6 +429,13 @@ struct AttachmentPreviewSheet: View {
             syncVideoPlayer()
             onTitleChange?(item.attachment.filename)
         }
+        .onChange(of: playVideosWithSound) { _, enabled in
+            videoPlayer?.isMuted = !enabled
+            if let videoPlayer, videoPlayer.rate > 0 { VideoPlaybackFocus.claim(videoPlayer) }
+        }
+        .onChange(of: autoPlayVideosEnabled) { _, enabled in
+            if enabled, let videoPlayer { VideoPlaybackFocus.claim(videoPlayer); videoPlayer.play() }
+        }
     }
 
     private func goPrevious() {
@@ -446,7 +455,11 @@ struct AttachmentPreviewSheet: View {
     private func syncVideoPlayer() {
         videoPlayer?.pause()
         if isVideo {
-            videoPlayer = AVPlayer(url: item.fileURL)
+            VideoPlaybackFocus.pauseActive()
+            let player = AVPlayer(url: item.fileURL)
+            player.isMuted = !playVideosWithSound
+            videoPlayer = player
+            if autoPlayVideosEnabled { VideoPlaybackFocus.claim(player); player.play() }
         } else {
             videoPlayer = nil
         }
@@ -659,6 +672,7 @@ struct AttachmentPreviewSheet: View {
                 if let videoPlayer {
                     VideoPlayer(player: videoPlayer)
                         .id(item.id)
+                        .onAppear { if autoPlayVideosEnabled { videoPlayer.play() } }
                 } else {
                     ProgressView()
                 }

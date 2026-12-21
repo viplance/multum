@@ -120,6 +120,7 @@ type attachmentDTO struct {
 	LocalPath     string `json:"localPath"`
 	ThumbnailPath string `json:"thumbnailPath"`
 	RemotePayload string `json:"remotePayload"`
+	IsRoundVideo  bool   `json:"isRoundVideo,omitempty"`
 }
 
 type tgMediaDescriptor struct {
@@ -2288,6 +2289,7 @@ func (t *TelegramClient) extractAttachments(ctx context.Context, conversationRem
 					MimeType:      mimeType,
 					ByteSize:      doc.GetSize(),
 					RemotePayload: remotePayload,
+					IsRoundVideo:  isRoundVideoDocument(m.GetRound(), doc),
 				}
 				// Download image documents and small attachments <= 4 MB directly to local cache.
 				isImageDoc := strings.HasPrefix(mimeType, "image/")
@@ -2300,6 +2302,21 @@ func (t *TelegramClient) extractAttachments(ctx context.Context, conversationRem
 	}
 
 	return attachments
+}
+
+func isRoundVideoDocument(round bool, doc *tg.Document) bool {
+	if round {
+		return true
+	}
+	if doc == nil {
+		return false
+	}
+	for _, attribute := range doc.Attributes {
+		if video, ok := attribute.(*tg.DocumentAttributeVideo); ok && video.GetRoundMessage() {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *TelegramClient) downloadIfNeeded(ctx context.Context, rawName string, loc tg.InputFileLocationClass) string {

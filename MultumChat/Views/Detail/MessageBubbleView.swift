@@ -281,6 +281,10 @@ struct MessageBubbleView: View {
             && message.replyToMessageID == nil
     }
 
+    private var usesFloatingMediaStyle: Bool {
+        isStickerOnlyMessage || (message.attachments.count == 1 && message.attachments[0].isRoundVideo && !shouldRenderBodyText)
+    }
+
     private var resolvedGalleryItems: [MediaGalleryItem]? {
         if let galleryItems, galleryItems.count >= 2 {
             return galleryItems
@@ -336,7 +340,7 @@ struct MessageBubbleView: View {
                     .accessibilityIdentifier("chat-sender-name")
                 }
 
-                VStack(alignment: (isVoiceOnlyMessage || isStickerOnlyMessage) ? .trailing : .leading, spacing: (isVoiceOnlyMessage || isStickerOnlyMessage) ? 2 : 6) {
+                VStack(alignment: (isVoiceOnlyMessage || usesFloatingMediaStyle) ? .trailing : .leading, spacing: (isVoiceOnlyMessage || usesFloatingMediaStyle) ? 2 : 6) {
                     if message.replyToMessageID != nil {
                         Button {
                             onQuoteTap?()
@@ -438,11 +442,11 @@ struct MessageBubbleView: View {
                         if message.isPinned {
                             Image(systemName: "pin.fill")
                                 .font(.system(size: 9))
-                                .foregroundStyle((message.isOutgoing || isStickerOnlyMessage) ? .white.opacity(0.85) : .orange)
+                                .foregroundStyle((message.isOutgoing || usesFloatingMediaStyle) ? .white.opacity(0.85) : .orange)
                         }
                         Text(MessageTimestampFormatter.format(message.timestamp))
                             .font(.caption2)
-                            .foregroundStyle((message.isOutgoing || isStickerOnlyMessage) ? .white.opacity(isStickerOnlyMessage ? 0.92 : 0.75) : .secondary)
+                            .foregroundStyle((message.isOutgoing || usesFloatingMediaStyle) ? .white.opacity(usesFloatingMediaStyle ? 0.92 : 0.75) : .secondary)
                         if message.isOutgoing {
                             DeliveryStatusBadge(
                                 status: message.deliveryStatus,
@@ -451,29 +455,29 @@ struct MessageBubbleView: View {
                         }
                     }
                     .padding(.trailing, message.isEdited ? 20 : 0)
-                    .padding(.horizontal, isStickerOnlyMessage ? 7 : 0)
-                    .padding(.vertical, isStickerOnlyMessage ? 2 : 0)
+                    .padding(.horizontal, usesFloatingMediaStyle ? 7 : 0)
+                    .padding(.vertical, usesFloatingMediaStyle ? 2 : 0)
                     .background(
                         Group {
-                            if isStickerOnlyMessage {
+                            if usesFloatingMediaStyle {
                                 Capsule().fill(Color.black.opacity(0.35))
                             }
                         }
                     )
                 }
-                .padding(.horizontal, isStickerOnlyMessage ? 4 : 12)
-                .padding(.vertical, isStickerOnlyMessage ? 4 : 8)
+                .padding(.horizontal, usesFloatingMediaStyle ? 4 : 12)
+                .padding(.vertical, usesFloatingMediaStyle ? 4 : 8)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(isStickerOnlyMessage ? Color.clear : (message.isOutgoing ? Color(hex: brandHex) : Color.secondary.opacity(0.14)))
+                        .fill(usesFloatingMediaStyle ? Color.clear : (message.isOutgoing ? Color(hex: brandHex) : Color.secondary.opacity(0.14)))
                 )
                 .overlay(alignment: .bottomTrailing) {
                     if message.isEdited {
                         Image(systemName: "pencil.circle.fill")
                             .font(.system(size: 13))
-                            .foregroundStyle((message.isOutgoing || isStickerOnlyMessage) ? .white.opacity(0.95) : .secondary)
-                            .padding(.trailing, isStickerOnlyMessage ? 4 : 8)
-                            .padding(.bottom, isStickerOnlyMessage ? 4 : 7)
+                            .foregroundStyle((message.isOutgoing || usesFloatingMediaStyle) ? .white.opacity(0.95) : .secondary)
+                            .padding(.trailing, usesFloatingMediaStyle ? 4 : 8)
+                            .padding(.bottom, usesFloatingMediaStyle ? 4 : 7)
                             .accessibilityLabel(L("Edited"))
                             .help(L("Edited"))
                     }
@@ -953,6 +957,16 @@ struct AttachmentBubbleCard: View {
                 )
             } else if isImage {
                 imageAttachmentView
+            } else if attachment.isRoundVideo {
+                RoundVideoAttachmentView(
+                    attachment: attachment, localURL: localURL, thumbnailURL: thumbnailURL,
+                    hasRemotePayload: hasRemotePayload, isDownloading: isDownloading,
+                    size: 240, onDownload: onDownload, onPreview: onPreview, onSave: onSave,
+                    isSelected: isSelected, onToggleSelect: onToggleSelect, onForward: onForward,
+                    onReact: onReact, onReactionUsed: onReactionUsed,
+                    reactionContextMenu: reactionContextMenu, messageContextMenu: messageContextMenu,
+                    messageActionSpecs: messageActionSpecs
+                )
             } else if isVideo {
                 VideoMessageAttachmentView(
                     attachment: attachment,
@@ -1538,6 +1552,7 @@ private struct VideoMessageAttachmentView: View {
     var messageActionSpecs: (() -> [ContextMenuItemSpec])? = nil
 
     @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
+    @AppStorage("multum.playVideosWithSound") private var playVideosWithSound = true
     @State private var player: AVPlayer?
     @State private var posterImage: Image?
     @State private var remotePosterImage: Image?
@@ -1640,10 +1655,15 @@ private struct VideoMessageAttachmentView: View {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             guard !Task.isCancelled else { return }
             if let player {
+                VideoPlaybackFocus.claim(player)
                 player.play()
             } else {
-                startPlayback(url: url, muted: !playbackRequested)
+                startPlayback(url: url, muted: !playVideosWithSound && !playbackRequested)
             }
+        }
+        .onChange(of: playVideosWithSound) { _, enabled in
+            player?.isMuted = !enabled && !playbackRequested
+            if let player, player.rate > 0 { VideoPlaybackFocus.claim(player) }
         }
         .onDisappear {
             isVisible = false
@@ -1655,6 +1675,7 @@ private struct VideoMessageAttachmentView: View {
     private func startPlayback(url: URL, muted: Bool = false) {
         let avPlayer = AVPlayer(url: url)
         avPlayer.isMuted = muted
+        VideoPlaybackFocus.claim(avPlayer)
         player = avPlayer
         avPlayer.play()
     }

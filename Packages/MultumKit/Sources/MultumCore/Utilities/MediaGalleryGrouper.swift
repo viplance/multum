@@ -116,6 +116,7 @@ public enum MediaGalleryGrouper {
     ]
 
     public static func isPhotoOrVideo(_ attachment: MessageAttachment) -> Bool {
+        guard !attachment.isRoundVideo else { return false }
         let mime = attachment.mimeType.lowercased()
         let ext = (attachment.filename as NSString).pathExtension.lowercased()
         if mime == "application/x-tgsticker" || ext == "tgs" {

@@ -137,3 +137,7 @@
 "Open in Apple Maps" = "Открыть в Apple Maps";
 
 "Map preview unavailable" = "Превью карты недоступно";
+
+"Play immediately with sound" = "Проигрывать сразу со звуком";
+"Automatically start playing downloaded videos inline and in the viewer." = "Автоматически воспроизводить загруженные видео в чате и в отдельном проигрывателе.";
+"When disabled, automatic playback starts muted." = "Если выключено, автоматическое воспроизведение начинается без звука.";

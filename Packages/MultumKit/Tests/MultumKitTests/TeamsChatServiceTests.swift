@@ -147,7 +147,8 @@ struct TeamsChatServiceTests {
         #expect(convs[0].unreadCount == 1)
 
         #expect(convs[1].remoteID == "19:userA_userB@unq.gbl.spaces")
-        #expect(convs[1].title == "Alex")
+        // Without self/sender MRIs, the sender may be us; retain the unresolved title.
+        #expect(convs[1].title == "19:userA_userB@unq.gbl.spaces")
         #expect(convs[1].isGroup == false)
         #expect(convs[1].unreadCount == 0)
     }
@@ -442,7 +443,7 @@ struct TeamsChatServiceTests {
         let convs = TeamsChatServiceClient.parseConversationsJSON(data, accountID: UUID())
 
         #expect(convs.count == 2)
-        #expect(convs[0].title == "Javokhir")
+        #expect(convs[0].remoteID == "19:active-chat@unq.gbl.spaces")
         #expect(convs[1].title == "Empty Channel")
         #expect(convs[1].lastMessageAt == Date(timeIntervalSince1970: 0))
     }

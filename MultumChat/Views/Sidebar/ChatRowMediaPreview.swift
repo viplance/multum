@@ -18,6 +18,12 @@ struct ChatRowPreviewContent: View {
 
     private var preview: String { conversation.lastMessagePreview }
 
+    private var mediaRefreshID: String {
+        let attachments = appState.selectedConversationID == conversation.id
+            ? appState.messages.last?.attachments : nil
+        return "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)|\(preview)|\(attachments?.hashValue ?? 0)"
+    }
+
     /// Sender prefix ("Name: ") and whether the remainder is an attachment label.
     private var split: (prefix: String, isAttachment: Bool) {
         var prefix = ""
@@ -60,9 +66,9 @@ struct ChatRowPreviewContent: View {
                     .lineLimit(2)
             }
         }
-        .task(id: "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)|\(preview)") {
+        .task(id: mediaRefreshID) {
             guard split.isAttachment else { media = nil; return }
-            let key = "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)" as NSString
+            let key = mediaRefreshID as NSString
             if let cached = ChatRowMediaCache.shared.object(forKey: key) {
                 media = cached.value
             }
@@ -84,6 +90,7 @@ struct ChatRowMediaItem: Identifiable, Hashable {
     let path: String?
     let thumbnailPath: String?
     let isAnimatedSticker: Bool
+    let isRoundVideo: Bool
 }
 
 struct ChatRowMedia {
@@ -107,7 +114,8 @@ struct ChatRowMedia {
             else if AttachmentBubbleCard.isVideoFile(a) { kind = .video }
             else { continue }
             let item = ChatRowMediaItem(id: a.id, kind: kind, path: a.localPath,
-                                        thumbnailPath: a.thumbnailPath, isAnimatedSticker: sticker)
+                                        thumbnailPath: a.thumbnailPath, isAnimatedSticker: sticker,
+                                        isRoundVideo: a.isRoundVideo)
             if kind == .video { vids.append(item) } else { imgs.append(item) }
         }
         imageTotal = imgs.count
@@ -166,7 +174,7 @@ struct ChatRowThumbnailView: View {
             }
         }
         .frame(width: Self.side, height: Self.side)
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: item.isRoundVideo ? Self.side / 2 : 5, style: .continuous))
         .task(id: item.id) {
             if let cached = ChatRowThumbnailLoader.cached(item) { image = cached; return }
             let loaded = await ChatRowThumbnailLoader.load(item)

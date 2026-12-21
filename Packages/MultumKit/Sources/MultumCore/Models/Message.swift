@@ -8,9 +8,10 @@ public struct MessageAttachment: Identifiable, Hashable, Codable, Sendable {
     public let localPath: String?
     public let thumbnailPath: String?
     public let remotePayload: String?
+    public let isRoundVideo: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case id, filename, mimeType, byteSize, localPath, thumbnailPath, remotePayload
+        case id, filename, mimeType, byteSize, localPath, thumbnailPath, remotePayload, isRoundVideo
     }
 
     public init(
@@ -20,7 +21,8 @@ public struct MessageAttachment: Identifiable, Hashable, Codable, Sendable {
         byteSize: Int64 = 0,
         localPath: String? = nil,
         thumbnailPath: String? = nil,
-        remotePayload: String? = nil
+        remotePayload: String? = nil,
+        isRoundVideo: Bool = false
     ) {
         self.id = id
         self.filename = filename
@@ -29,6 +31,7 @@ public struct MessageAttachment: Identifiable, Hashable, Codable, Sendable {
         self.localPath = localPath
         self.thumbnailPath = thumbnailPath
         self.remotePayload = remotePayload
+        self.isRoundVideo = isRoundVideo
     }
 
     public init(from decoder: Decoder) throws {
@@ -40,6 +43,7 @@ public struct MessageAttachment: Identifiable, Hashable, Codable, Sendable {
         self.localPath = try container.decodeIfPresent(String.self, forKey: .localPath)
         self.thumbnailPath = try container.decodeIfPresent(String.self, forKey: .thumbnailPath)
         self.remotePayload = try container.decodeIfPresent(String.self, forKey: .remotePayload)
+        self.isRoundVideo = try container.decodeIfPresent(Bool.self, forKey: .isRoundVideo) ?? false
     }
 
     /// Returns a copy with an updated local file path (and optional thumbnail), preserving identity and remote payload.
@@ -51,7 +55,8 @@ public struct MessageAttachment: Identifiable, Hashable, Codable, Sendable {
             byteSize: byteSize,
             localPath: newLocalPath,
             thumbnailPath: newThumb ?? thumbnailPath,
-            remotePayload: remotePayload
+            remotePayload: remotePayload,
+            isRoundVideo: isRoundVideo
         )
     }
 }

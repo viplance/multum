@@ -24,6 +24,7 @@ struct SettingsView: View {
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     @AppStorage("multum.videoPrefetchMaxMB") private var videoPrefetchMaxMB = 50
     @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
+    @AppStorage("multum.playVideosWithSound") private var playVideosWithSound = true
 
     var body: some View {
         NavigationStack {
@@ -302,7 +303,11 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
 
                 Toggle(L("Auto-play videos"), isOn: $autoPlayVideosEnabled)
-                Text(L("Automatically start playing downloaded videos inline (muted)."))
+                Text(L("Automatically start playing downloaded videos inline and in the viewer."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle(L("Play immediately with sound"), isOn: $playVideosWithSound)
+                Text(L("When disabled, automatic playback starts muted."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

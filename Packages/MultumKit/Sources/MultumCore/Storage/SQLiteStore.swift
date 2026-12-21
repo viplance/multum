@@ -968,7 +968,8 @@ public actor SQLiteStore {
                     return MessageAttachment(id: old.id, filename: incoming.filename, mimeType: incoming.mimeType,
                                              byteSize: incoming.byteSize, localPath: cached(old.localPath) ?? cached(incoming.localPath),
                                              thumbnailPath: cached(old.thumbnailPath) ?? cached(incoming.thumbnailPath),
-                                             remotePayload: incoming.remotePayload)
+                                             remotePayload: incoming.remotePayload,
+                                             isRoundVideo: incoming.isRoundVideo || old.isRoundVideo)
                 }
                 sqlite3_reset(msgStmt)
                 sqlite3_clear_bindings(msgStmt)
