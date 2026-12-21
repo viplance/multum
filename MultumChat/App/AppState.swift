@@ -338,6 +338,14 @@ public final class AppState {
         guard !didBootstrap else { return }
         didBootstrap = true
         ProviderBootstrap.registerAll(into: registry, keychain: keychain)
+        joinedContacts.onChange = { [weak self] in
+            guard let self else { return }
+            self.joinedContactsRevision += 1
+            self.rebuildSidebarConversations()
+            if let selID = self.selectedConversationID {
+                Task { await self.refreshSelectedMessages(conversationID: selID) }
+            }
+        }
 
         do {
             let dbPath = Self.databasePath(fileName: storageProfile.databaseFileName)
@@ -442,7 +450,9 @@ public final class AppState {
     }
 
     public private(set) var filteredConversations: [Conversation] = []
-    public private(set) var activeConversations: [Conversation] = []
+    public let joinedContacts = JoinedContactStore.shared
+    public private(set) var joinedContactsRevision: Int = 0
+    public var activeConversations: [Conversation] = []
     public private(set) var archivedConversations: [Conversation] = []
 
     // Build once when the data or filters change, never for each List row update.
@@ -452,9 +462,25 @@ public final class AppState {
         var filtered: [Conversation] = []
         var active: [Conversation] = []
         var archived: [Conversation] = []
+        var hiddenByJoin = Set<UUID>()
+        for group in joinedContacts.groups {
+            let groupConvs = conversations.filter { group.contains($0) }
+            guard groupConvs.count >= 2 else { continue }
+            let primary = groupConvs.max(by: { $0.lastMessageAt < $1.lastMessageAt }) ?? groupConvs[0]
+            for conv in groupConvs where conv.id != primary.id {
+                hiddenByJoin.insert(conv.id)
+            }
+        }
         for conversation in conversations {
-            if let filter = selectedProviderFilter, conversation.providerID != filter { continue }
-            if showOnlyUnread && conversation.unreadCount == 0 { continue }
+            if hiddenByJoin.contains(conversation.id) { continue }
+            if let filter = selectedProviderFilter {
+                let members = joinedConversations(for: conversation)
+                if !members.contains(where: { $0.providerID == filter }) { continue }
+            }
+            if showOnlyUnread {
+                let unreadTotal = joinedConversations(for: conversation).reduce(0) { $0 + $1.unreadCount }
+                if unreadTotal == 0 { continue }
+            }
             if let matcher,
                !matcher.matches(title: conversation.title, preview: conversation.lastMessagePreview),
                !(ftsMatchIDs?.contains(conversation.id) ?? false) { continue }
@@ -486,6 +512,70 @@ public final class AppState {
 
     public var archivedUnreadCount: Int {
         archivedConversations.reduce(0) { $0 + $1.unreadCount }
+    }
+
+    public func joinedConversations(for conversation: Conversation) -> [Conversation] {
+        guard let group = joinedContacts.group(containing: conversation) else {
+            return [conversation]
+        }
+        let members = conversations.filter { group.contains($0) }
+        return members.isEmpty ? [conversation] : members
+    }
+
+    public func isJoinedConversation(_ conversation: Conversation) -> Bool {
+        joinedConversations(for: conversation).count >= 2
+    }
+
+    public func joinedPresence(for conversation: Conversation) -> UserPresence {
+        PresenceAggregator.combined(joinedConversations(for: conversation).map(\.presence))
+    }
+
+    public func defaultSendConversation(for conversation: Conversation, messages: [Message]) -> Conversation {
+        let members = joinedConversations(for: conversation)
+        guard members.count >= 2 else { return conversation }
+        if let lastMsg = messages.max(by: { $0.timestamp < $1.timestamp }),
+           let match = members.first(where: { $0.id == lastMsg.conversationID }) {
+            return match
+        }
+        return members.max(by: { $0.lastMessageAt < $1.lastMessageAt }) ?? conversation
+    }
+
+    public func joinConversations(_ primary: Conversation, with others: [Conversation]) async {
+        joinedContacts.join(primary, with: others)
+        if let selID = selectedConversationID {
+            await refreshSelectedMessages(conversationID: selID)
+        }
+    }
+
+    public func unjoinConversation(_ conversation: Conversation) async {
+        joinedContacts.unjoin(conversation)
+        if let selID = selectedConversationID {
+            await refreshSelectedMessages(conversationID: selID)
+        }
+    }
+
+    public func separateJoinedGroup(containing conversation: Conversation) async {
+        joinedContacts.separateGroup(containing: conversation)
+        if let selID = selectedConversationID {
+            await refreshSelectedMessages(conversationID: selID)
+        }
+    }
+
+    private func fetchMergedMessages(for conversationID: UUID, limit: Int, using reader: SQLiteStore) async throws -> [Message] {
+        guard let primary = conversations.first(where: { $0.id == conversationID }) else {
+            return try await reader.fetchMessages(conversationID: conversationID, limit: limit)
+        }
+        let members = joinedConversations(for: primary)
+        guard members.count >= 2 else {
+            return try await reader.fetchMessages(conversationID: conversationID, limit: limit)
+        }
+        var combined: [Message] = []
+        for member in members {
+            let msgs = try await reader.fetchMessages(conversationID: member.id, limit: limit)
+            combined.append(contentsOf: msgs)
+        }
+        combined.sort { $0.timestamp < $1.timestamp }
+        return combined
     }
 
     public var selectedConversation: Conversation? {
@@ -587,7 +677,7 @@ public final class AppState {
         }
         do {
             let reader = messageReader ?? store
-            let loaded = try await reader.fetchMessages(conversationID: id, limit: initialMessagePageSize)
+            let loaded = try await fetchMergedMessages(for: id, limit: initialMessagePageSize, using: reader)
             guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
             isLoadingMessages = false
             hasMoreLocalMessagesByConversation[id] = loaded.count >= initialMessagePageSize

@@ -44,6 +44,8 @@ struct MessageBubbleView: View {
     var dragPayload: String? = nil
     var attachmentDragPayloads: [UUID: String] = [:]
     @Environment(\.supportedReactions) private var supportedReactions
+    var showProviderBadge: Bool = false
+    var providerDescriptor: ProviderDescriptor? = nil
     @State private var reactionUsageVersion = 0
 
     @MainActor
@@ -451,6 +453,13 @@ struct MessageBubbleView: View {
                             DeliveryStatusBadge(
                                 status: message.deliveryStatus,
                                 isOnBrandBackground: true
+                            )
+                        }
+                        if showProviderBadge {
+                            MessengerBadgeView(
+                                descriptor: providerDescriptor,
+                                fallbackID: message.providerID,
+                                size: 12
                             )
                         }
                     }

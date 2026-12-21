@@ -15,7 +15,8 @@ struct ChatSidebarView: View {
     @State private var recoveryTarget: RecoveryTarget?
     @Environment(AppState.self) private var appState
     @State private var showingArchivedChats = false
-    @State private var activeParentConversation: Conversation? = nil
+    @State private var activeParentConversation: Conversation?
+    @State private var joinTargetConversation: Conversation? = nil
     @State private var isSearchExpanded = false
     @State private var showingCalendar = false
     @State private var dropTargetedConversationID: UUID? = nil
@@ -109,6 +110,9 @@ struct ChatSidebarView: View {
                     showingArchivedChats = false
                 }
             }
+        .sheet(item: $joinTargetConversation) { target in
+            JoinContactsSheet(primaryConversation: target)
+        }
         .sheet(item: $recoveryTarget) { target in
             if let provider = appState.registry.provider(for: target.account.providerID) as? any WebAccountRecoveryProviding,
                let descriptor = appState.registry.descriptor(for: target.account.providerID) {
@@ -427,13 +431,24 @@ struct ChatSidebarView: View {
 
     @ViewBuilder
     private func chatRow(for conv: Conversation) -> some View {
+        let joinedMembers = appState.joinedConversations(for: conv)
+        let badges = joinedMembers.map { member in
+            JoinedMessengerBadgesView.Entry(
+                id: member.id,
+                descriptor: appState.registry.descriptor(for: member.providerID),
+                providerID: member.providerID,
+                isDisconnected: appState.isAccountDisconnected(member.accountID)
+            )
+        }
         let rowContent = ChatRowView(
             conversation: conv,
             descriptor: appState.registry.descriptor(for: conv.providerID),
             accountLabel: appState.hasMultipleAccounts(for: conv.providerID)
                 ? appState.account(for: conv.accountID)?.displayName
                 : nil,
-            isDisconnected: appState.isAccountDisconnected(conv.accountID)
+            isDisconnected: appState.isAccountDisconnected(conv.accountID),
+            joinedBadges: badges,
+            combinedPresence: appState.joinedPresence(for: conv)
         )
 
         // Give List a constant row count without inspecting every row body.
@@ -466,6 +481,22 @@ struct ChatSidebarView: View {
             }
 
             Button {
+                joinTargetConversation = conv
+            } label: {
+                Label(L("Join..."), systemImage: "person.2.badge.plus")
+            }
+
+            if appState.isJoinedConversation(conv) {
+                Button(role: .destructive) {
+                    Task { await appState.separateJoinedGroup(containing: conv) }
+                } label: {
+                    Label(L("Separate Chats"), systemImage: "link.badge.plus")
+                }
+            }
+
+            Divider()
+
+            Button {
                 Task { await appState.setConversationArchived(conv, archived: !conv.isArchived) }
             } label: {
                 Label(
@@ -475,6 +506,22 @@ struct ChatSidebarView: View {
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button {
+                joinTargetConversation = conv
+            } label: {
+                Label(L("Join..."), systemImage: "person.2.badge.plus")
+            }
+
+            if appState.isJoinedConversation(conv) {
+                Button(role: .destructive) {
+                    Task { await appState.separateJoinedGroup(containing: conv) }
+                } label: {
+                    Label(L("Separate Chats"), systemImage: "link.badge.plus")
+                }
+            }
+
+            Divider()
+
             Button {
                 Task { await appState.setConversationArchived(conv, archived: !conv.isArchived) }
             } label: {

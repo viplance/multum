@@ -41,6 +41,8 @@ struct ChatDetailView: View {
     @State private var summaryContentHeight: CGFloat = 80
     @FocusState private var isComposerFocused: Bool
     @State private var composerFocusTick = 0
+    @State private var overrideSendConversationID: UUID?
+    @State private var isSendProviderMenuPresented = false
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
     @State private var pasteKeyMonitor: Any?
@@ -289,13 +291,53 @@ struct ChatDetailView: View {
     }
 
     private var headerIdentityLabel: some View {
-        HStack(spacing: 12) {
-            MessengerBadgeView(
-                descriptor: descriptor,
-                fallbackID: conversation.providerID,
-                size: 32,
-                isDimmed: appState.isAccountDisconnected(conversation.accountID)
+        let joinedMembers = appState.joinedConversations(for: conversation)
+        let presence = appState.joinedPresence(for: conversation)
+        let presenceColor: Color? = {
+            guard !conversation.isGroup else { return nil }
+            switch presence {
+            case .busy: return Color(.sRGB, red: 1, green: 0, blue: 0, opacity: 1)
+            case .online: return .green
+            case .away: return .yellow
+            case .offline, .unknown: return nil
+            }
+        }()
+        let entries = joinedMembers.map { member in
+            JoinedMessengerBadgesView.Entry(
+                id: member.id,
+                descriptor: appState.registry.descriptor(for: member.providerID),
+                providerID: member.providerID,
+                isDisconnected: appState.isAccountDisconnected(member.accountID)
             )
+        }
+        return HStack(spacing: 12) {
+            Group {
+                if joinedMembers.count > 1 {
+                    JoinedMessengerBadgesView(entries: entries, size: 28)
+                } else {
+                    MessengerBadgeView(
+                        descriptor: descriptor,
+                        fallbackID: conversation.providerID,
+                        size: 32,
+                        isDimmed: appState.isAccountDisconnected(conversation.accountID)
+                    )
+                }
+            }
+            .overlay {
+                if let presenceColor, joinedMembers.count <= 1 {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(presenceColor, lineWidth: 2)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let presenceColor, joinedMembers.count > 1 {
+                    Circle()
+                        .fill(presenceColor)
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(.background, lineWidth: 1.5))
+                        .offset(x: 3, y: 3)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(conversation.title)
@@ -541,186 +583,7 @@ struct ChatDetailView: View {
                         let quoteMap = messagesByRemoteID
                         let displayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
                         ForEach(displayGroups) { group in
-                            let msg = group.primaryMessage
-                            let attachmentSourceByID = Dictionary(
-                                group.galleryItems.map { ($0.attachment.id, $0.message) },
-                                uniquingKeysWith: { first, _ in first }
-                            )
-                            let groupMessageIDs = Set(group.messages.map(\.id))
-                            MessageBubbleView(
-                                message: msg,
-                                brandHex: descriptor?.brandColorHex ?? "#3B82F6",
-                                showSenderName: conversation.isGroup && !msg.isOutgoing,
-                                quotedMessage: msg.replyToMessageID.flatMap { quoteMap[$0] },
-                                downloadingAttachmentIDs: appState.downloadingAttachmentIDs,
-                                attachmentErrors: appState.attachmentErrorByID,
-                                galleryItems: group.isGallery ? group.galleryItems : nil,
-                                chatAreaWidth: chatAreaWidth,
-                                onReply: {
-                                    appState.editingTarget = nil
-                                    appState.replyTarget = msg
-                                },
-                                onSenderTap: conversation.isGroup && !msg.isOutgoing ? {
-                                    Task { await appState.selectConversation(withParticipant: msg) }
-                                } : nil,
-                                onMentionTap: { mention in
-                                    if mention.kind == .everyone {
-                                        isConversationInformationPresented = true
-                                    } else {
-                                        Task { await appState.selectConversation(with: mention, in: msg) }
-                                    }
-                                },
-                                onQuoteTap: msg.replyToMessageID.map { remoteID in
-                                    { navigateToQuote(remoteID: remoteID, proxy: proxy) }
-                                },
-                                isQuoteTargetHighlighted: highlightedQuoteTargetID.map { groupMessageIDs.contains($0) } ?? false,
-                                onReact: supportsReactions ? { emoji in
-                                    let ownEmoji = appState.messages.first(where: { $0.id == msg.id })?
-                                        .reactions.first(where: \.isFromMe)?.emoji
-                                    reactionRevealRequest = ownEmoji == emoji ? nil : (msg.id, UUID())
-                                    Task { await appState.toggleReaction(emoji: emoji, on: msg) }
-                                } : nil,
-                                reactionRevealToken: reactionRevealRequest?.messageID == msg.id ? reactionRevealRequest?.token : nil,
-                                onRevealReactions: {
-                                    guard reactionRevealRequest?.messageID == msg.id else { return }
-                                    reactionRevealRequest = nil
-                                    withAnimation(.easeOut(duration: 0.2)) {
-                                        // A nil anchor moves only as far as needed to
-                                        // reveal the reaction row, including on tall messages.
-                                        proxy.scrollTo(MessageBubbleView.reactionScrollAnchor(for: msg.id))
-                                    }
-                                },
-                                onDelete: {
-                                    Task {
-                                        for m in group.messages {
-                                            await appState.deleteMessage(m)
-                                        }
-                                    }
-                                },
-                                onEdit: group.messages.count == 1 ? {
-                                    appState.replyTarget = nil
-                                    appState.editingTarget = msg
-                                    draftText = msg.body
-                                    focusComposer()
-                                } : nil,
-                                onRetry: {
-                                    Task {
-                                        for m in group.messages where m.deliveryStatus == .failed {
-                                            await appState.retryMessage(m)
-                                        }
-                                    }
-                                },
-                                onDownloadAttachment: { att in
-                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
-                                    Task {
-                                        if let path = await appState.downloadAttachment(message: sourceMsg, attachment: att),
-                                           !AttachmentBubbleCard.isAudioFile(att),
-                                           !AttachmentBubbleCard.isVideoFile(att),
-                                           !AttachmentBubbleCard.isAnimatedSticker(att)
-                                        {
-                                            openAttachmentPreview(AttachmentPreviewItem(
-                                                id: att.id,
-                                                attachment: att.updatingLocalPath(path),
-                                                fileURL: URL(fileURLWithPath: path),
-                                                timestamp: sourceMsg.timestamp
-                                            ))
-                                        }
-                                    }
-                                },
-                                onPreviewAttachment: { att, url in
-                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
-                                    openAttachmentPreview(AttachmentPreviewItem(
-                                        id: att.id,
-                                        attachment: att,
-                                        fileURL: url,
-                                        timestamp: sourceMsg.timestamp
-                                    ))
-                                },
-                                onSaveAttachment: { att, url in
-                                    #if os(macOS)
-                                    saveAttachmentToDisk(attachment: att, sourceURL: url)
-                                    #endif
-                                },
-                                isSelectionMode: isSelectionMode,
-                                isMessageSelected: !groupMessageIDs.isDisjoint(with: selectedMessageIDs),
-                                selectedAttachmentIDs: Set(
-                                    selectedAttachments
-                                        .filter { groupMessageIDs.contains($0.messageID) }
-                                        .map(\.attachmentID)
-                                ),
-                                onToggleSelectMessage: {
-                                    if !groupMessageIDs.isDisjoint(with: selectedMessageIDs) {
-                                        selectedMessageIDs.subtract(groupMessageIDs)
-                                    } else {
-                                        selectedMessageIDs.formUnion(groupMessageIDs)
-                                    }
-                                },
-                                onForwardMessage: {
-                                    if isSelectionMode && !groupMessageIDs.isDisjoint(with: selectedMessageIDs) {
-                                        pendingForwardPayload = currentSelectionPayload()
-                                    } else {
-                                        pendingForwardPayload = ForwardDragPayload(messageIDs: group.messages.map(\.id), attachments: [])
-                                    }
-                                },
-                                onTogglePin: {
-                                    Task { await appState.togglePinMessage(msg) }
-                                },
-                                onToggleSelectAttachment: { att in
-                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
-                                    let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
-                                    if selectedAttachments.contains(ref) {
-                                        selectedAttachments.remove(ref)
-                                    } else {
-                                        selectedAttachments.insert(ref)
-                                    }
-                                },
-                                onForwardAttachment: { att in
-                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
-                                    let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
-                                    if isSelectionMode && selectedAttachments.contains(ref) {
-                                        pendingForwardPayload = currentSelectionPayload()
-                                    } else {
-                                        pendingForwardPayload = ForwardDragPayload(messageIDs: [], attachments: [ref])
-                                    }
-                                },
-                                dragPayload: {
-                                    if isSelectionMode && (
-                                        !groupMessageIDs.isDisjoint(with: selectedMessageIDs)
-                                        || msg.attachments.contains(where: { att in
-                                            let sourceMsg = attachmentSourceByID[att.id] ?? msg
-                                            return selectedAttachments.contains(ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id))
-                                        })
-                                    ) {
-                                        return currentSelectionPayload().encodedString()
-                                    }
-                                    return ForwardDragPayload(messageIDs: group.messages.map(\.id), attachments: []).encodedString()
-                                }(),
-                                attachmentDragPayloads: Dictionary(uniqueKeysWithValues: msg.attachments.map { att in
-                                    let sourceMsg = attachmentSourceByID[att.id] ?? msg
-                                    let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
-                                    let payload: String
-                                    if isSelectionMode && (selectedAttachments.contains(ref) || selectedMessageIDs.contains(sourceMsg.id)) {
-                                        payload = currentSelectionPayload().encodedString()
-                                    } else {
-                                        payload = ForwardDragPayload(messageIDs: [], attachments: [ref]).encodedString()
-                                    }
-                                    return (att.id, payload)
-                                })
-                            )
-                            .id(group.id)
-                            .onScrollVisibilityChange(threshold: 0.01) { visible in
-                                let ids = Set(group.messages.map(\.id))
-                                if visible {
-                                    visibleReactionMessageIDs.formUnion(ids)
-                                } else {
-                                    visibleReactionMessageIDs.subtract(ids)
-                                }
-                            }
-                            .task(id: group.id) {
-                                for m in group.messages {
-                                    await appState.prefetchVisibleMedia(in: m)
-                                }
-                            }
+                            messageGroupRow(group: group, quoteMap: quoteMap, proxy: proxy)
                         }
                         Color.clear
                             .frame(height: 1)
@@ -1069,8 +932,29 @@ struct ChatDetailView: View {
 
                 composerField
 
+                let joinedSendTargets = appState.joinedConversations(for: conversation)
+                let activeSendTarget = overrideSendConversationID.flatMap { id in
+                    joinedSendTargets.first(where: { $0.id == id })
+                } ?? appState.defaultSendConversation(for: conversation, messages: appState.messages)
+                let isSendDisabled = draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && pendingAttachments.isEmpty
+
                 Button {
-                    sendCurrentDraft()
+                    if joinedSendTargets.count > 1, activeSendTarget.id != conversation.id {
+                        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let attachments = pendingAttachments
+                        draftText = ""
+                        pendingAttachments = []
+                        Task {
+                            await appState.sendMessage(
+                                text: text,
+                                explicitReplyTo: appState.replyTarget,
+                                targetConversation: activeSendTarget
+                            )
+                        }
+                    } else {
+                        sendCurrentDraft()
+                    }
                 } label: {
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: 13, weight: .semibold))
@@ -1078,19 +962,53 @@ struct ChatDetailView: View {
                         .frame(width: 32, height: 32)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(
-                                    (draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingAttachments.isEmpty)
-                                    ? Color.accentColor.opacity(0.4)
-                                    : Color.accentColor
-                                )
+                                .fill(isSendDisabled ? Color.accentColor.opacity(0.4) : Color.accentColor)
                         )
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("composerSendButton")
-                .disabled(
-                    draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    && pendingAttachments.isEmpty
+                .disabled(isSendDisabled)
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                        if joinedSendTargets.count > 1 {
+                            isSendProviderMenuPresented = true
+                        }
+                    }
                 )
+                .popover(isPresented: $isSendProviderMenuPresented, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("Send via"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 4)
+                        ForEach(joinedSendTargets) { target in
+                            let targetDesc = appState.registry.descriptor(for: target.providerID)
+                            Button {
+                                overrideSendConversationID = target.id
+                                isSendProviderMenuPresented = false
+                            } label: {
+                                HStack(spacing: 8) {
+                                    MessengerBadgeView(descriptor: targetDesc, fallbackID: target.providerID, size: 16)
+                                    Text(targetDesc?.displayName ?? target.providerID.rawValue)
+                                        .font(.subheadline)
+                                    Spacer()
+                                    if target.id == activeSendTarget.id {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(6)
+                    .frame(minWidth: 190)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -1214,6 +1132,214 @@ struct ChatDetailView: View {
         #else
         previewItem = item
         #endif
+    }
+
+    @ViewBuilder
+    private func messageGroupRow(group: MessageDisplayGroup, quoteMap: [String: Message], proxy: ScrollViewProxy) -> some View {
+        let msg = group.primaryMessage
+        let attachmentSourceByID = Dictionary(
+            group.galleryItems.map { ($0.attachment.id, $0.message) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let groupMessageIDs = Set(group.messages.map(\.id))
+        let isJoined = appState.isJoinedConversation(conversation)
+        let msgDesc = appState.registry.descriptor(for: msg.providerID)
+        MessageBubbleView(
+            message: msg,
+            brandHex: (isJoined ? msgDesc?.brandColorHex : descriptor?.brandColorHex) ?? "#3B82F6",
+            showSenderName: conversation.isGroup && !msg.isOutgoing,
+            quotedMessage: msg.replyToMessageID.flatMap { quoteMap[$0] },
+            downloadingAttachmentIDs: appState.downloadingAttachmentIDs,
+            attachmentErrors: appState.attachmentErrorByID,
+            galleryItems: group.isGallery ? group.galleryItems : nil,
+            chatAreaWidth: chatAreaWidth,
+            onReply: {
+                appState.editingTarget = nil
+                appState.replyTarget = msg
+            },
+            onSenderTap: makeSenderTap(for: msg),
+            onMentionTap: makeMentionTap(for: msg),
+            onQuoteTap: msg.replyToMessageID.map { remoteID in { navigateToQuote(remoteID: remoteID, proxy: proxy) } },
+            isQuoteTargetHighlighted: highlightedQuoteTargetID.map { groupMessageIDs.contains($0) } ?? false,
+            onReact: supportsReactions ? { emoji in handleReaction(emoji, on: msg) } : nil,
+            reactionRevealToken: reactionRevealRequest?.messageID == msg.id ? reactionRevealRequest?.token : nil,
+            onRevealReactions: {
+                guard reactionRevealRequest?.messageID == msg.id else { return }
+                reactionRevealRequest = nil
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(MessageBubbleView.reactionScrollAnchor(for: msg.id))
+                }
+            },
+            onDelete: {
+                Task { for m in group.messages { await appState.deleteMessage(m) } }
+            },
+            onEdit: group.messages.count == 1 ? {
+                appState.replyTarget = nil
+                appState.editingTarget = msg
+                draftText = msg.body
+                focusComposer()
+            } : nil,
+            onRetry: {
+                Task { for m in group.messages where m.deliveryStatus == .failed { await appState.retryMessage(m) } }
+            },
+            onDownloadAttachment: { att in handleDownloadAttachment(att, msg: msg, sourceByID: attachmentSourceByID) },
+            onPreviewAttachment: { att, url in handlePreviewAttachment(att, url: url, msg: msg, sourceByID: attachmentSourceByID) },
+            onSaveAttachment: { att, url in
+                #if os(macOS)
+                saveAttachmentToDisk(attachment: att, sourceURL: url)
+                #endif
+            },
+            isSelectionMode: isSelectionMode,
+            isMessageSelected: !groupMessageIDs.isDisjoint(with: selectedMessageIDs),
+            selectedAttachmentIDs: selectedAttachmentIDs(in: groupMessageIDs),
+            onToggleSelectMessage: { toggleSelectGroup(groupMessageIDs) },
+            onForwardMessage: { forwardGroup(group, groupMessageIDs: groupMessageIDs) },
+            onTogglePin: { Task { await appState.togglePinMessage(msg) } },
+            onToggleSelectAttachment: { att in
+                let sourceMsg = attachmentSourceByID[att.id] ?? msg
+                let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
+                if selectedAttachments.contains(ref) { selectedAttachments.remove(ref) }
+                else { selectedAttachments.insert(ref) }
+            },
+            onForwardAttachment: { att in handleForwardAttachment(att, msg: msg, sourceByID: attachmentSourceByID) },
+            dragPayload: buildMessageDragPayload(for: msg, group: group, groupMessageIDs: groupMessageIDs, sourceByID: attachmentSourceByID),
+            attachmentDragPayloads: buildAttachmentDragPayloads(for: msg, sourceByID: attachmentSourceByID),
+            showProviderBadge: isJoined,
+            providerDescriptor: msgDesc
+        )
+        .id(group.id)
+        .onScrollVisibilityChange(threshold: 0.01) { visible in
+            handleVisibilityChange(visible: visible, group: group)
+        }
+        .task(id: group.id) {
+            await prefetchGroupMedia(group.messages)
+        }
+    }
+
+    private func handleVisibilityChange(visible: Bool, group: MessageDisplayGroup) {
+        let ids = Set(group.messages.map(\.id))
+        if visible {
+            visibleReactionMessageIDs.formUnion(ids)
+        } else {
+            visibleReactionMessageIDs.subtract(ids)
+        }
+    }
+
+    private func handleDownloadAttachment(_ att: MessageAttachment, msg: Message, sourceByID: [UUID: Message]) {
+        let sourceMsg = sourceByID[att.id] ?? msg
+        Task {
+            if let path = await appState.downloadAttachment(message: sourceMsg, attachment: att),
+               !AttachmentBubbleCard.isAudioFile(att),
+               !AttachmentBubbleCard.isVideoFile(att),
+               !AttachmentBubbleCard.isAnimatedSticker(att)
+            {
+                openAttachmentPreview(AttachmentPreviewItem(
+                    id: att.id,
+                    attachment: att.updatingLocalPath(path),
+                    fileURL: URL(fileURLWithPath: path),
+                    timestamp: sourceMsg.timestamp
+                ))
+            }
+        }
+    }
+
+    private func handlePreviewAttachment(_ att: MessageAttachment, url: URL, msg: Message, sourceByID: [UUID: Message]) {
+        let sourceMsg = sourceByID[att.id] ?? msg
+        openAttachmentPreview(AttachmentPreviewItem(
+            id: att.id,
+            attachment: att,
+            fileURL: url,
+            timestamp: sourceMsg.timestamp
+        ))
+    }
+
+    private func toggleSelectGroup(_ groupMessageIDs: Set<UUID>) {
+        if !groupMessageIDs.isDisjoint(with: selectedMessageIDs) {
+            selectedMessageIDs.subtract(groupMessageIDs)
+        } else {
+            selectedMessageIDs.formUnion(groupMessageIDs)
+        }
+    }
+
+    private func forwardGroup(_ group: MessageDisplayGroup, groupMessageIDs: Set<UUID>) {
+        if isSelectionMode && !groupMessageIDs.isDisjoint(with: selectedMessageIDs) {
+            pendingForwardPayload = currentSelectionPayload()
+        } else {
+            pendingForwardPayload = ForwardDragPayload(messageIDs: group.messages.map(\.id), attachments: [])
+        }
+    }
+
+    private func handleForwardAttachment(_ att: MessageAttachment, msg: Message, sourceByID: [UUID: Message]) {
+        let sourceMsg = sourceByID[att.id] ?? msg
+        let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
+        if isSelectionMode && selectedAttachments.contains(ref) {
+            pendingForwardPayload = currentSelectionPayload()
+        } else {
+            pendingForwardPayload = ForwardDragPayload(messageIDs: [], attachments: [ref])
+        }
+    }
+
+    private func makeSenderTap(for msg: Message) -> (() -> Void)? {
+        guard conversation.isGroup && !msg.isOutgoing else { return nil }
+        return { Task { await appState.selectConversation(withParticipant: msg) } }
+    }
+
+    private func makeMentionTap(for msg: Message) -> (MessageMention) -> Void {
+        return { mention in
+            if mention.kind == .everyone {
+                isConversationInformationPresented = true
+            } else {
+                Task { await appState.selectConversation(with: mention, in: msg) }
+            }
+        }
+    }
+
+    private func handleReaction(_ emoji: String, on msg: Message) {
+        let ownEmoji = appState.messages.first(where: { $0.id == msg.id })?
+            .reactions.first(where: \.isFromMe)?.emoji
+        reactionRevealRequest = ownEmoji == emoji ? nil : (msg.id, UUID())
+        Task { await appState.toggleReaction(emoji: emoji, on: msg) }
+    }
+
+    private func selectedAttachmentIDs(in groupMessageIDs: Set<UUID>) -> Set<UUID> {
+        Set(
+            selectedAttachments
+                .filter { groupMessageIDs.contains($0.messageID) }
+                .map(\.attachmentID)
+        )
+    }
+
+    private func buildMessageDragPayload(for msg: Message, group: MessageDisplayGroup, groupMessageIDs: Set<UUID>, sourceByID: [UUID: Message]) -> String {
+        if isSelectionMode && (
+            !groupMessageIDs.isDisjoint(with: selectedMessageIDs)
+            || msg.attachments.contains(where: { att in
+                let sourceMsg = sourceByID[att.id] ?? msg
+                return selectedAttachments.contains(ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id))
+            })
+        ) {
+            return currentSelectionPayload().encodedString()
+        }
+        return ForwardDragPayload(messageIDs: group.messages.map(\.id), attachments: []).encodedString()
+    }
+
+    private func buildAttachmentDragPayloads(for msg: Message, sourceByID: [UUID: Message]) -> [UUID: String] {
+        var result: [UUID: String] = [:]
+        for att in msg.attachments {
+            let sourceMsg = sourceByID[att.id] ?? msg
+            let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)
+            if isSelectionMode && (selectedAttachments.contains(ref) || selectedMessageIDs.contains(sourceMsg.id)) {
+                result[att.id] = currentSelectionPayload().encodedString()
+            } else {
+                result[att.id] = ForwardDragPayload(messageIDs: [], attachments: [ref]).encodedString()
+            }
+        }
+        return result
+    }
+
+    private func prefetchGroupMedia(_ messages: [Message]) async {
+        for m in messages {
+            await appState.prefetchVisibleMedia(in: m)
+        }
     }
 
     private func sendCurrentDraft() {

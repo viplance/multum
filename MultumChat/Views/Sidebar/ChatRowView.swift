@@ -11,6 +11,8 @@ struct ChatRowView: View {
     let descriptor: ProviderDescriptor?
     let accountLabel: String?
     var isDisconnected: Bool = false
+    var joinedBadges: [JoinedMessengerBadgesView.Entry] = []
+    var combinedPresence: UserPresence? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -35,17 +37,22 @@ struct ChatRowView: View {
                     }
                 }
 
-                MessengerBadgeView(
-                    descriptor: descriptor,
-                    fallbackID: conversation.providerID,
-                    size: 17,
-                    isDimmed: isDisconnected
-                )
+                if joinedBadges.count > 1 {
+                    JoinedMessengerBadgesView(entries: joinedBadges, size: 17)
+                        .offset(x: 6, y: 3)
+                } else {
+                    MessengerBadgeView(
+                        descriptor: descriptor,
+                        fallbackID: conversation.providerID,
+                        size: 17,
+                        isDimmed: isDisconnected
+                    )
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .stroke(.background, lineWidth: 1.5)
                     )
                     .offset(x: 3, y: 3)
+                }
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -97,7 +104,7 @@ struct ChatRowView: View {
 
     private var presenceRingColor: Color? {
         guard !isDisconnected, !conversation.isGroup else { return nil }
-        switch conversation.presence {
+        switch combinedPresence ?? conversation.presence {
         case .online:
             return .green
         case .away:

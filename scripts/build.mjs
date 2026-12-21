@@ -29,11 +29,12 @@ await run('xcodebuild', [
   '-scheme', 'MultumChat-macOS',
   '-configuration', 'Release',
   '-derivedDataPath', root + 'build/DerivedData',
+  '-allowProvisioningUpdates',
   'build',
   'SYMROOT=' + root + 'build',
-  'CODE_SIGN_STYLE=Manual',
-  'CODE_SIGN_IDENTITY=' + signing,
-  'CODE_SIGNING_REQUIRED=YES'
+  ...(signing === '-'
+    ? ['CODE_SIGN_STYLE=Manual', 'CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_REQUIRED=YES']
+    : ['CODE_SIGN_STYLE=Automatic'])
 ]);
 
 const ntgDylibSrc = join(root, 'Packages', 'MultumKit', 'Binaries', 'ntgcalls', 'lib', 'libntgcalls.dylib');
@@ -43,15 +44,28 @@ if (existsSync(ntgDylibSrc)) {
   mkdirSync(frameworksDir, { recursive: true });
   copyFileSync(ntgDylibSrc, ntgDylibDest);
 
-  const dylibSignArgs = ['--force', '--sign', signing];
+  // Re-sign using the exact identity xcodebuild signed the app with so we don't
+  // break an Automatic provisioning profile signature with a different cert.
+  let activeSigning = signing;
   if (signing !== '-') {
+    try {
+      const info = capture('codesign', ['-dvv', app]);
+      const match = info.match(/^Authority=(.+)$/m);
+      if (match && match[1]) activeSigning = match[1].trim();
+    } catch {
+      // fall back to configured identity
+    }
+  }
+
+  const dylibSignArgs = ['--force', '--sign', activeSigning];
+  if (activeSigning !== '-') {
     dylibSignArgs.push('--options', 'runtime', '--timestamp');
   }
   dylibSignArgs.push(ntgDylibDest);
   await run('codesign', dylibSignArgs);
 
-  const appSignArgs = ['--force', '--preserve-metadata=entitlements,flags', '--sign', signing];
-  if (signing !== '-') {
+  const appSignArgs = ['--force', '--preserve-metadata=entitlements,flags', '--generate-entitlement-der', '--sign', activeSigning];
+  if (activeSigning !== '-') {
     appSignArgs.push('--timestamp');
   }
   appSignArgs.push(app);
