@@ -215,6 +215,15 @@ struct SettingsView: View {
                 .buttonStyle(.borderless)
                 .hoverTooltip("Sign in or refresh \(descriptor?.displayName ?? "account") session")
                 .accessibilityIdentifier("accountWebSignIn.\(account.providerID.rawValue).\(account.id.uuidString)")
+            } else if account.providerID == .email {
+                Button {
+                    editingAccount = account
+                } label: {
+                    Image(systemName: "person.badge.key")
+                }
+                .buttonStyle(.borderless)
+                .hoverTooltip("Sign in again to \(account.displayName)")
+                .accessibilityIdentifier("accountEmailSignIn.\(account.id.uuidString)")
             }
 
             Button {

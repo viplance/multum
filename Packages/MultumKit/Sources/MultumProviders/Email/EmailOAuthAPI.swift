@@ -1,5 +1,8 @@
 import Foundation
+import OSLog
 import MultumCore
+
+private let emailOAuthLogger = Logger(subsystem: "enotix.MultumChat", category: "EmailOAuthAPI")
 
 struct EmailOAuthAPI: Sendable {
     let google: OAuthSession
@@ -30,13 +33,25 @@ struct EmailOAuthAPI: Sendable {
         if service == "microsoft" { request.setValue("outlook.body-content-type=\"text\", IdType=\"ImmutableId\"", forHTTPHeaderField: "Prefer") }
         let session = service == "google" ? google : microsoft
         let (data, response) = try await session.request(request, account: account, credentials: credentials)
-        try Self.check(response)
+        try Self.check(response, data: data, service: service, path: path)
         return data
     }
-    static func check(_ response: URLResponse) throws {
+    static func check(_ response: URLResponse, data: Data? = nil, service: String = "unknown", path: String = "") throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            if status == 401 || status == 403 { throw ProviderError.authenticationFailed("Mail access was rejected (HTTP \(status)). Sign in again or check your organization's permissions.") }
+            let detail: String = {
+                guard let data, !data.isEmpty,
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let err = json["error"] as? [String: Any] else { return "" }
+                let code = (err["code"] as? String) ?? (err["status"] as? String) ?? ""
+                let msg = (err["message"] as? String) ?? ""
+                return [code, msg].filter { !$0.isEmpty }.joined(separator: ": ")
+            }()
+            if status == 401 || status == 403 {
+                emailOAuthLogger.warning("Email OAuth auth failure (service=\(service, privacy: .public), status=\(status), path=\(path, privacy: .public), detail=\(detail, privacy: .public))")
+                throw ProviderError.authenticationFailed("Mail access was rejected (HTTP \(status)). Sign in again or check your organization's permissions.")
+            }
+            emailOAuthLogger.warning("Email OAuth request failure (service=\(service, privacy: .public), status=\(status), path=\(path, privacy: .public), detail=\(detail, privacy: .public))")
             throw ProviderError.networkFailure("Mail request failed (HTTP \(status)).")
         }
     }
