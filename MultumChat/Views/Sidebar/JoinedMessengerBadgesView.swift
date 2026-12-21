@@ -45,7 +45,7 @@ struct JoinedMessengerBadgesView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: max(4, size * 0.28), style: .continuous)
-                        .stroke(.background, lineWidth: entries.count > 1 ? 1.5 : 1)
+                        .stroke(Color.black.opacity(0.85), lineWidth: 0.75)
                 )
                 .overlay(alignment: .bottomTrailing) {
                     if entries.count > 1, !entry.isDisconnected, let color = Self.dotColor(for: entry.presence) {

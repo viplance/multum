@@ -932,21 +932,7 @@ struct ChatDetailView: View {
                     && pendingAttachments.isEmpty
 
                 Button {
-                    if joinedSendTargets.count > 1, activeSendTarget.id != conversation.id {
-                        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let attachments = pendingAttachments
-                        draftText = ""
-                        pendingAttachments = []
-                        Task {
-                            await appState.sendMessage(
-                                text: text,
-                                explicitReplyTo: appState.replyTarget,
-                                targetConversation: activeSendTarget
-                            )
-                        }
-                    } else {
-                        sendCurrentDraft()
-                    }
+                    sendCurrentDraft(targetConversation: joinedSendTargets.count > 1 ? activeSendTarget : nil)
                 } label: {
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: 13, weight: .semibold))
@@ -979,6 +965,7 @@ struct ChatDetailView: View {
                             Button {
                                 overrideSendConversationID = target.id
                                 isSendProviderMenuPresented = false
+                                sendCurrentDraft(targetConversation: target)
                             } label: {
                                 HStack(spacing: 8) {
                                     MessengerBadgeView(descriptor: targetDesc, fallbackID: target.providerID, size: 16)
@@ -1334,7 +1321,14 @@ struct ChatDetailView: View {
         }
     }
 
-    private func sendCurrentDraft() {
+    private func sendCurrentDraft(targetConversation: Conversation? = nil) {
+        let resolvedTarget: Conversation? = targetConversation ?? {
+            let joinedSendTargets = appState.joinedConversations(for: conversation)
+            guard joinedSendTargets.count > 1 else { return nil }
+            return overrideSendConversationID.flatMap { id in
+                joinedSendTargets.first(where: { $0.id == id })
+            } ?? appState.defaultSendConversation(for: conversation, messages: appState.messages)
+        }()
         let text = draftText
         let subj = draftSubject
         let queued = pendingAttachments
@@ -1362,7 +1356,8 @@ struct ChatDetailView: View {
                 await appState.sendMessage(
                     text: text,
                     explicitReplyTo: appState.replyTarget,
-                    explicitSubject: subj.isEmpty ? nil : subj
+                    explicitSubject: subj.isEmpty ? nil : subj,
+                    targetConversation: resolvedTarget
                 )
             }
             draftSubject = ""

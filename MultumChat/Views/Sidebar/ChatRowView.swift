@@ -49,7 +49,7 @@ struct ChatRowView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(.background, lineWidth: 1.5)
+                            .stroke(Color.black.opacity(0.85), lineWidth: 0.75)
                     )
                     .offset(x: 3, y: 3)
                 }
