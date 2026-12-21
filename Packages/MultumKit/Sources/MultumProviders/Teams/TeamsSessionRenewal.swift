@@ -65,6 +65,19 @@ public final class TeamsSessionRenewal {
         failures.removeValue(forKey: accountID)
     }
 
+    private static func tokenTTLDescription(_ token: String?, now: Date = Date()) -> String {
+        guard let token, !token.isEmpty else { return "missing" }
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return "malformed" }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let data = Data(base64Encoded: payload),
+              let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let exp = claims["exp"] as? Double else { return "no-exp" }
+        let ttl = Int(exp - now.timeIntervalSince1970)
+        return "\(ttl)s"
+    }
+
     public func credentials(account: Account, supplied: AccountCredentials, force: Bool, keychain: KeychainStore) async throws -> AccountCredentials {
         guard !account.isDemo else { return supplied }
         let stored = keychain.load(for: account.id)
@@ -74,14 +87,17 @@ public final class TeamsSessionRenewal {
         if !Self.needsRenewal(token, renewalWindow: 0), !rejectedCurrentToken {
             // A five-minute refresh window is not an expiry. Keep working while renewal runs.
             if Self.needsRenewal(token), pending[account.id] == nil, !backoff {
+                logger.info("Teams token entered renewal window (ttl=\(Self.tokenTTLDescription(token), privacy: .public), account=\(account.id.uuidString, privacy: .public))")
                 _ = startRenewal(account: account, original: stored, keychain: keychain)
             }
             return stored
         }
         if let task = pending[account.id] { return try await task.value }
         if backoff {
+            logger.warning("Teams renewal blocked by 120s backoff (ttl=\(Self.tokenTTLDescription(token), privacy: .public), force=\(force), rejectedCurrent=\(rejectedCurrentToken), account=\(account.id.uuidString, privacy: .public))")
             throw ProviderError.authenticationFailed("Teams could not renew the saved session. Open Teams sign-in in Settings to continue.")
         }
+        logger.warning("Teams renewal triggered synchronously (ttl=\(Self.tokenTTLDescription(token), privacy: .public), force=\(force), rejectedCurrent=\(rejectedCurrentToken), account=\(account.id.uuidString, privacy: .public))")
         return try await startRenewal(account: account, original: stored, keychain: keychain).value
     }
 
@@ -115,7 +131,7 @@ public final class TeamsSessionRenewal {
     }
 
     private func renew(account: Account, original: AccountCredentials, keychain: KeychainStore) async throws -> AccountCredentials {
-        logger.info("Teams silent session renewal started")
+        logger.info("Teams silent session renewal started (storeID=\(WebAccountDataStore.identifier(accountID: account.id, cookies: original.cookies).uuidString, privacy: .public), originalTTL=\(Self.tokenTTLDescription(TeamsChatServiceClient.skypeToken(from: original)), privacy: .public))")
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WebAccountDataStore.saved(accountID: account.id, cookies: original.cookies)
         configuration.defaultWebpagePreferences.preferredContentMode = .desktop
@@ -162,7 +178,7 @@ public final class TeamsSessionRenewal {
             if !loggedDiagnostic && elapsed >= 8 {
                 loggedDiagnostic = true
                 let skypeFresh = tokens.skypeToken.map { !Self.needsRenewal($0) } ?? false
-                logger.info("Teams renewal probe (host=\(webView.url?.host ?? "nil", privacy: .public), hasSkype=\(tokens.skypeToken != nil), skypeFresh=\(skypeFresh), hasMT=\(tokens.mtToken != nil), hasGraph=\(tokens.graphToken != nil), chatsvc=\(tokens.chatsvcURL != nil))")
+                logger.info("Teams renewal probe (host=\(webView.url?.host ?? "nil", privacy: .public), hasSkype=\(tokens.skypeToken != nil), skypeTTL=\(Self.tokenTTLDescription(tokens.skypeToken), privacy: .public), skypeFresh=\(skypeFresh), hasMT=\(tokens.mtToken != nil), hasGraph=\(tokens.graphToken != nil), chatsvc=\(tokens.chatsvcURL != nil))")
             }
             guard let skype = tokens.skypeToken, !Self.needsRenewal(skype) else { continue }
             if !originalExpired, skype == originalSkype {
@@ -188,7 +204,9 @@ public final class TeamsSessionRenewal {
             return updated
         }
         let finalHost = webView.url?.host ?? "nil"
-        logger.warning("Teams silent session renewal timed out (host=\(finalHost, privacy: .public), loading=\(webView.isLoading)); interactive Microsoft sign-in may be required")
+        let finalPath = webView.url?.path ?? ""
+        let cookieCount = (await configuration.websiteDataStore.httpCookieStore.allCookies()).count
+        logger.warning("Teams silent session renewal timed out (host=\(finalHost, privacy: .public), path=\(finalPath, privacy: .public), loading=\(webView.isLoading), cookieCount=\(cookieCount), elapsed=\(elapsed)s); interactive Microsoft sign-in may be required")
         throw ProviderError.authenticationFailed("Teams could not renew the saved session automatically. Open Teams sign-in in Settings to continue.")
     }
 }
