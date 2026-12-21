@@ -33,6 +33,7 @@ enum GoogleChatProtoResponse {
         "uploadMetadata": [1:.text,3:.text,4:.text,9:.text],
         "receiptSet": [1:.integer,2:.repeated("receipt")], "receipt": [1:.message("userID"),2:.integer,3:.message("user")],
         "createdTopic": [1:.message("topic")], "createdMessage": [1:.message("message")],
+        "createdDM": [1:.message("groupDetails")], "groupDetails": [1:.message("group"),2:.text],
         "markedRead": [1:.message("readState")], "updatedReaction": [1:.message("revision")],
         "presences": [1:.repeated("presence")], "presence": [1:.message("userID"),2:.integer,3:.integer]
     ]
@@ -46,6 +47,7 @@ enum GoogleChatProtoResponse {
         case "list_topics": schema = "topics"
         case "list_messages": schema = "messages"
         case "create_topic": schema = "createdTopic"
+        case "create_dm": schema = "createdDM"
         case "create_message", "update_message": schema = "createdMessage"
         case "mark_group_readstate": schema = "markedRead"
         case "update_reaction": schema = "updatedReaction"

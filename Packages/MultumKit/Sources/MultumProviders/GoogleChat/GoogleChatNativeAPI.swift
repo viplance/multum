@@ -161,6 +161,21 @@ public actor GoogleChatNativeAPI {
         return id
     }
 
+    public func openDirectConversation(account: Account, participant: Message, cookies: [String: String]) async throws -> Conversation {
+        let userID = participant.senderID.replacingOccurrences(of: "users/", with: "")
+        guard !userID.isEmpty, userID.allSatisfy(\.isNumber) else {
+            throw ProviderError.protocolError("Google Chat participant has no user identity.")
+        }
+        let body = GoogleChatWire.bytes(100, GoogleChatWire.header)
+            + GoogleChatWire.bytes(1, GoogleChatWire.string(1, userID))
+            + GoogleChatWire.string(4, UUID().uuidString)
+        let root = try await rpc("create_dm", body: body, account: account, cookies: cookies, readOnly: false)
+        guard let id = Self.groupID(GoogleChatWire.array(GoogleChatWire.array(root,1),1)) else {
+            throw ProviderError.protocolError("Google Chat did not return the personal chat identifier.")
+        }
+        return try directConversation(account: account, participant: participant, remoteID: id)
+    }
+
     public func conversations(account: Account, cookies: [String: String]) async throws -> [Conversation] {
         let ownID = try await identity(account: account, cookies: cookies)
         let section = GoogleChatWire.number(1,50) + GoogleChatWire.number(5,50)

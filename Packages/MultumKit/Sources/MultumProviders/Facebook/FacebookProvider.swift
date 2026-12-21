@@ -29,6 +29,13 @@ public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading
 
     public init() {}
 
+    public func openDirectConversation(account: Account, participant: Message, credentials: AccountCredentials) async throws -> Conversation {
+        let id = account.isDemo ? "fb:\(participant.senderID)" : try await FacebookNativeService.shared.openDirectConversation(
+            account: account, participantID: participant.senderID, credentials: credentials
+        )
+        return try directConversation(account: account, participant: participant, remoteID: id)
+    }
+
     public func authenticate(account: Account, credentials: AccountCredentials) async throws -> AuthResult {
         AuthResult(
             isAuthenticated: true,

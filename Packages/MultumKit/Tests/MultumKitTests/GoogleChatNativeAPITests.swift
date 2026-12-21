@@ -11,6 +11,7 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
         var threadCount = 0
         var replyHistory = false
         var requestedReadReplies = false
+        var directChatCount = 0
         static func bodyData(_ request: URLRequest) -> Data {
             if let body = request.httpBody { return body }
             guard let stream = request.httpBodyStream else { return Data() }
@@ -35,7 +36,12 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
             #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-protobuf")
             #expect(request.value(forHTTPHeaderField: "x-framework-xsrf-token") != nil)
             var data = Data()
-            if path.hasSuffix("get_self_user_status") {
+            if path.hasSuffix("create_dm") {
+                directChatCount += 1
+                let body = Self.bodyData(request)
+                #expect(body.range(of: GoogleChatWire.bytes(1, GoogleChatWire.string(1, "123456"))) != nil)
+                data = GoogleChatWire.bytes(1, GoogleChatWire.bytes(1, try! GoogleChatWire.group("gchat:dm/confirmed-dm")))
+            } else if path.hasSuffix("get_self_user_status") {
                 data = GoogleChatWire.bytes(1,GoogleChatWire.bytes(1,GoogleChatWire.string(1,"self")))
             } else if path.hasSuffix("paginated_world") {
                 let message = Self.message()
@@ -121,6 +127,19 @@ struct GoogleChatNativeAPITests {
         configuration.protocolClasses = [GoogleAPIMock.self]
         let session = URLSession(configuration:configuration)
         return (GoogleChatNativeAPI(transport:session),session)
+    }
+
+    @Test("A group participant opens a real DM without sending a placeholder message")
+    func opensDirectChat() async throws {
+        let (api, transport) = client(); defer { transport.invalidateAndCancel() }
+        let participant = Message(conversationID: UUID(), accountID: account.id, providerID: .googleChat,
+            remoteID: "m", senderID: "123456", senderName: "Peer", body: "Group message")
+        let conversation = try await api.openDirectConversation(account: account, participant: participant, cookies: cookies)
+        #expect(conversation.remoteID == "gchat:dm/confirmed-dm")
+        #expect(conversation.title == "Peer")
+        #expect(!conversation.isGroup)
+        #expect(GoogleAPIMock.state.directChatCount == 1)
+        #expect(GoogleAPIMock.state.writeCount == 0)
     }
 
     @Test("Group roster counts span all pages, exclude invites, and are cached")

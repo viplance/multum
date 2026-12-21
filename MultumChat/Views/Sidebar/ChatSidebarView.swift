@@ -35,6 +35,18 @@ struct ChatSidebarView: View {
                 Task { await appState.selectConversation(newID) }
             }
         )) {
+                if let opening = appState.openingPersonalConversation {
+                    HStack(spacing: 10) {
+                        Text(opening.title).lineLimit(1)
+                        Spacer()
+                        if appState.personalConversationOpeningError == nil {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
+                        }
+                    }
+                    .tag(opening.id)
+                }
                 if let parent = activeParentConversation {
                     let topics = appState.subchats(for: parent)
                     if topics.isEmpty && appState.isLoadingSubchats {

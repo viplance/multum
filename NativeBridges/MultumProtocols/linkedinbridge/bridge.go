@@ -68,6 +68,8 @@ type clientAPI interface {
 	GetMessagesBefore(context.Context, li.URN, time.Time, int) (*li.CollectionResponse[li.MessageMetadata, li.Message], error)
 	GetMessagesWithPrevCursor(context.Context, li.URN, string, int) (*li.CollectionResponse[li.MessageMetadata, li.Message], error)
 	SendMessage(context.Context, li.URN, li.SendMessageBody, []li.SendRenderContent, string, li.ConversationState) (*li.MessageSentResponse, error)
+	GetConversationsByRecipient(context.Context, li.URN) ([]li.Conversation, error)
+	NewChat(context.Context, string, []li.URN, li.SendMessageBody, []li.SendRenderContent, string) (*li.MessageSentResponse, error)
 	UploadMedia(context.Context, li.MediaUploadType, string, string, int, io.Reader) (li.URN, error)
 	EditMessage(context.Context, li.URN, li.SendMessageBody) error
 	SendReaction(context.Context, li.URN, string) error
@@ -77,6 +79,7 @@ type clientAPI interface {
 }
 
 type Session struct {
+	directSendMu        sync.Mutex
 	stopped             bool
 	receiptHTTP         *http.Client
 	receiptCancel       context.CancelFunc
@@ -263,6 +266,52 @@ func (s *Session) threadURN(remoteID string) (li.URN, li.ConversationState, erro
 	}
 	return li.URN{}, "", errors.New("LinkedIn conversation is absent from the native inbox; sync the account first")
 }
+
+// OpenDirectConversation resolves a recipient without sending a placeholder
+// message. LinkedIn creates a previously nonexistent thread on the first send.
+func (s *Session) OpenDirectConversation(participantID string) (string, error) {
+	peer := li.NewURN(participantID).AsFsdProfile()
+	if peer.ID() == "" || strings.ContainsAny(peer.ID(), "(),/ ") {
+		return "", errors.New("invalid LinkedIn participant")
+	}
+	ctx, cancel := context.WithTimeout(s.context(), 30*time.Second)
+	defer cancel()
+	client, _, err := s.ensureStarted(ctx)
+	if err != nil {
+		return "", err
+	}
+	pending := "li-dm:" + peer.String()
+	s.mu.Lock()
+	cached, ok := s.conversations[pending]
+	s.mu.Unlock()
+	if ok && !cached.EntityURN.IsEmpty() {
+		return threadID(cached.EntityURN), nil
+	}
+	conversations, err := client.GetConversationsByRecipient(ctx, peer)
+	if err != nil {
+		return "", apiError(err)
+	}
+	for _, conversation := range conversations {
+		if conversation.GroupChat || conversation.EntityURN.IsEmpty() {
+			continue
+		}
+		id := threadID(conversation.EntityURN)
+		s.mu.Lock()
+		s.conversations[id] = conversation
+		s.conversations[pending] = conversation
+		s.mu.Unlock()
+		return id, nil
+	}
+	return pending, nil
+}
+
+func (s *Session) prepareDirectHistory(remoteID string) (bool, error) {
+	if !strings.HasPrefix(remoteID, "li-dm:") {
+		return true, nil
+	}
+	id, err := s.OpenDirectConversation(strings.TrimPrefix(remoteID, "li-dm:"))
+	return id != remoteID, err
+}
 func participant(p li.MessagingParticipant) (name, photo string) {
 	t := p.ParticipantType
 	switch {
@@ -393,6 +442,11 @@ func (s *Session) SyncConversationsJSON() (string, error) {
 	return string(data), err
 }
 func (s *Session) SyncLatestMessagesJSON(remoteID string) (string, error) {
+	if exists, err := s.prepareDirectHistory(remoteID); err != nil {
+		return "", err
+	} else if !exists {
+		return "[]", nil
+	}
 	ctx, cancel := context.WithTimeout(s.context(), historyTimeout)
 	defer cancel()
 	client, _, err := s.ensureStarted(ctx)
@@ -509,6 +563,11 @@ func (s *Session) encodeMessagesLocked(remoteID string, elements []li.Message) (
 	return string(data), err
 }
 func (s *Session) SyncMessagesJSON(remoteID string) (string, error) {
+	if exists, err := s.prepareDirectHistory(remoteID); err != nil {
+		return "", err
+	} else if !exists {
+		return "[]", nil
+	}
 	ctx, cancel := context.WithTimeout(s.context(), historyTimeout)
 	defer cancel()
 	client, _, err := s.ensureStarted(ctx)
@@ -661,6 +720,31 @@ func (s *Session) send(ctx context.Context, remoteID, body, replyID string, rend
 	if err != nil {
 		return "", err
 	}
+	if strings.HasPrefix(remoteID, "li-dm:") {
+		s.directSendMu.Lock()
+		defer s.directSendMu.Unlock()
+		resolved, err := s.OpenDirectConversation(strings.TrimPrefix(remoteID, "li-dm:"))
+		if err != nil {
+			return "", err
+		}
+		if resolved == remoteID {
+			peer := li.NewURN(strings.TrimPrefix(remoteID, "li-dm:")).AsFsdProfile()
+			response, err := client.NewChat(ctx, "", []li.URN{peer}, li.SendMessageBody{Text: body}, render, uuid.NewString())
+			if err != nil {
+				return "", apiError(err)
+			}
+			if response == nil || response.Data.EntityURN.IsEmpty() || response.Data.ConversationURN.IsEmpty() {
+				return "", errors.New("LinkedIn did not confirm the new conversation")
+			}
+			conversation := li.Conversation{EntityURN: response.Data.ConversationURN}
+			s.mu.Lock()
+			s.conversations[remoteID] = conversation
+			s.conversations[threadID(conversation.EntityURN)] = conversation
+			s.messages[response.Data.EntityURN.String()] = response.Data
+			s.mu.Unlock()
+			return response.Data.EntityURN.String(), nil
+		}
+	}
 	urn, state, err := s.threadURN(remoteID)
 	if err != nil {
 		return "", err
@@ -770,6 +854,9 @@ func (s *Session) React(messageID, emoji, previous string) error {
 	return apiError(client.SendReaction(ctx, urn, emoji))
 }
 func (s *Session) MarkRead(remoteID string) error {
+	if exists, err := s.prepareDirectHistory(remoteID); err != nil || !exists {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(s.context(), 30*time.Second)
 	defer cancel()
 	client, _, err := s.ensureStarted(ctx)

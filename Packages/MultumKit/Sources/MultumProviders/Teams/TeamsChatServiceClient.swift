@@ -11,6 +11,32 @@ public enum TeamsChatServiceClient: Sendable {
     private static let logger = Logger(subsystem: "enotix.MultumChat", category: "TeamsChatService")
     public static let defaultBaseURL = "https://teams.cloud.microsoft/api/chatsvc/amer/v1"
 
+    public static func openDirectConversation(account: Account, participant: Message, credentials: AccountCredentials) async throws -> Conversation {
+        guard let token = skypeToken(from: credentials), let own = selfMRI(from: credentials),
+              participant.senderID.hasPrefix("8:"), participant.senderID != own else {
+            throw ProviderError.protocolError("Teams personal chat requires two user identities.")
+        }
+        let payload: [String: Any] = [
+            "members": [["id": own, "role": "Admin"], ["id": participant.senderID, "role": "Admin"]],
+            "properties": ["threadType": "chat", "fixedRoster": true, "uniquerosterthread": true]
+        ]
+        let (data, response) = try await performRequestResponse(
+            url: URL(string: baseURL(from: credentials) + "/threads")!, method: "POST", token: token, jsonBody: payload
+        )
+        let remoteID = try createdThreadID(data: data, location: response?.value(forHTTPHeaderField: "Location"))
+        return try directConversation(account: account, participant: participant, remoteID: remoteID)
+    }
+
+    static func createdThreadID(data: Data, location: String?) throws -> String {
+        if let location, let range = location.range(of: "/threads/") {
+            let tail = String(location[range.upperBound...]).components(separatedBy: "?")[0]
+            if let id = tail.removingPercentEncoding, !id.isEmpty, !id.contains("/") { return id }
+        }
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let id = json["id"] as? String, !id.isEmpty { return id }
+        throw ProviderError.protocolError("Teams did not return the personal chat identifier.")
+    }
+
     public static func hasNativeToken(_ credentials: AccountCredentials) -> Bool {
         skypeToken(from: credentials) != nil
     }
@@ -1523,6 +1549,12 @@ public enum TeamsChatServiceClient: Sendable {
         token: String,
         jsonBody: [String: Any]? = nil
     ) async throws -> Data {
+        try await performRequestResponse(url: url, method: method, token: token, jsonBody: jsonBody).0
+    }
+
+    private static func performRequestResponse(
+        url: URL, method: String, token: String, jsonBody: [String: Any]? = nil
+    ) async throws -> (Data, HTTPURLResponse?) {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("skypetoken=\(token)", forHTTPHeaderField: "Authentication")
@@ -1544,7 +1576,7 @@ public enum TeamsChatServiceClient: Sendable {
         if status >= 400 {
             throw ProviderError.networkFailure("Teams chatsvc HTTP \(status)")
         }
-        return data
+        return (data, response as? HTTPURLResponse)
     }
 
     private static func normalizeConversationID(_ remoteID: String) -> String {

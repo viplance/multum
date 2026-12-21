@@ -92,6 +92,46 @@ public struct TeamsProvider: MessengerProvider, LiveMessageReceiving {
         )
     }
 
+    public func openDirectConversation(account: Account, participant: Message, credentials: AccountCredentials) async throws -> Conversation {
+        if account.isDemo {
+            return try directConversation(account: account, participant: participant, remoteID: "teams:dm:\(participant.senderID)")
+        }
+        return try await readWithRenewal(account: account, credentials: credentials) { current in
+            if TeamsChatServiceClient.hasNativeToken(current) {
+                return try await TeamsChatServiceClient.openDirectConversation(account: account, participant: participant, credentials: current)
+            }
+            guard let token = TeamsChatServiceClient.graphToken(from: current) else {
+                throw ProviderError.missingCredentials("Sign in to Teams to open a personal chat.")
+            }
+            func graph(_ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+                var request = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/" + path)!)
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                if let body {
+                    request.httpMethod = "POST"
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                }
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200..<300).contains(status) else { throw ProviderError.networkFailure("Teams personal chat HTTP \(status)") }
+                return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            }
+            guard let own = try await graph("me?$select=id")["id"] as? String else {
+                throw ProviderError.protocolError("Teams returned no current user identity.")
+            }
+            let other = participant.senderID.replacingOccurrences(of: "8:orgid:", with: "")
+            let members = [own, other].map { id in
+                ["@odata.type": "#microsoft.graph.aadUserConversationMember", "roles": ["owner"],
+                 "user@odata.bind": "https://graph.microsoft.com/v1.0/users('\(id)')"] as [String: Any]
+            }
+            let created = try await graph("chats", body: ["chatType": "oneOnOne", "members": members])
+            guard let id = created["id"] as? String, !id.isEmpty else {
+                throw ProviderError.protocolError("Teams did not return the personal chat identifier.")
+            }
+            return try directConversation(account: account, participant: participant, remoteID: id)
+        }
+    }
+
     public func syncConversations(account: Account, credentials: AccountCredentials) async throws -> [Conversation] {
         if TeamsChatServiceClient.hasNativeToken(credentials) {
             return try await readWithRenewal(account: account, credentials: credentials) { current in

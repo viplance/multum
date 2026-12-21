@@ -81,7 +81,10 @@ struct RootSplitView: View {
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
         } detail: {
             Group {
-                if let conversation = appState.selectedConversation {
+                if let opening = appState.openingPersonalConversation {
+                    OpeningPersonalChatView(conversation: opening)
+                        .id(opening.id)
+                } else if let conversation = appState.selectedConversation {
                     ChatDetailView(conversation: conversation)
                         .id(conversation.id)
                 } else if !appState.hasCompletedInitialLoad {
@@ -109,6 +112,48 @@ struct RootSplitView: View {
         }
     }
 
+}
+
+private struct OpeningPersonalChatView: View {
+    @Environment(AppState.self) private var appState
+    let conversation: Conversation
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                let descriptor = appState.registry.descriptor(for: conversation.providerID)
+                Image(systemName: descriptor?.sfSymbolName ?? "person.crop.circle")
+                    .font(.title2)
+                    .foregroundStyle(Color(hex: descriptor?.brandColorHex ?? "#3B82F6"))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(conversation.title).font(.headline)
+                    if let descriptor {
+                        Text(descriptor.displayName).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+            }
+            .padding()
+            .accessibilityIdentifier("opening-personal-chat-header")
+            Divider()
+            Group {
+                if let error = appState.personalConversationOpeningError {
+                    ContentUnavailableView {
+                        Label(L("Could not open chat"), systemImage: "exclamationmark.bubble")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button(L("Try again")) { Task { await appState.retryOpeningPersonalConversation() } }
+                        Button(L("Back")) { Task { await appState.cancelOpeningPersonalConversation() } }
+                    }
+                } else {
+                    ProgressView(L("Opening chat..."))
+                        .accessibilityIdentifier("opening-personal-chat-progress")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
 }
 
 #if os(macOS)

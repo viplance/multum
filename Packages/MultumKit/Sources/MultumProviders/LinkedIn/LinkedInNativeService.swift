@@ -131,6 +131,15 @@ public actor LinkedInNativeService {
         let json = try await perform(account: account, credentials: credentials) { try $0.conversations() }
         return try LinkedInNativeMapper.conversations(json: json, accountID: account.id)
     }
+    public func openDirectConversation(account: Account, participantID: String, credentials: AccountCredentials) async throws -> String {
+        try await perform(account: account, credentials: credentials) { session in
+            var error: NSError?
+            let id = session.client.openDirectConversation(participantID, error: &error)
+            if let error { throw error }
+            return id
+        }
+    }
+
     public func messages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {
         let key = MessageLoadKey(accountID: account.id, conversationID: conversation.id,
                                  sessionSignature: LinkedInNativeSession.signature(credentials))

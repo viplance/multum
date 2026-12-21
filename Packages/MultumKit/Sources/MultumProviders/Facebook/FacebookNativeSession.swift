@@ -121,6 +121,13 @@ private final class FacebookNativeSession: @unchecked Sendable {
         return json
     }
 
+    func openDirectConversation(participantID: String) throws -> String {
+        var error: NSError?
+        let id = client.openDirectConversation(participantID, error: &error)
+        if let error { throw error }
+        return id
+    }
+
     func messages(remoteID: String) throws -> String {
         var error: NSError?
         let json = client.syncMessagesJSON(remoteID, error: &error)
@@ -211,6 +218,11 @@ public actor FacebookNativeService {
         let session = try await session(account: account, credentials: credentials)
         let json = try await runFacebookNative { try session.conversations() }
         return try FacebookNativeMapper.conversations(json: json, accountID: account.id)
+    }
+
+    public func openDirectConversation(account: Account, participantID: String, credentials: AccountCredentials) async throws -> String {
+        let session = try await session(account: account, credentials: credentials)
+        return try await runFacebookNative { try session.openDirectConversation(participantID: participantID) }
     }
 
     public func messages(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> [Message] {

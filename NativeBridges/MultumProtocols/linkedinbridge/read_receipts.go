@@ -92,6 +92,11 @@ func (s *Session) applySeenReceiptLocked(remoteID string, receipt li.SeenReceipt
 // Return only explicit recipient acknowledgements. Conversation.Read/LastReadAt
 // describe our own inbox state and must never mark outgoing messages as read.
 func (s *Session) ReadReceiptsJSON(remoteID string) (string, error) {
+	if exists, err := s.prepareDirectHistory(remoteID); err != nil {
+		return "", err
+	} else if !exists {
+		return `{"readThrough":0,"messageIDs":[]}`, nil
+	}
 	ctx, cancel := context.WithTimeout(s.context(), 10*time.Second)
 	defer cancel()
 	_, _, err := s.ensureStarted(ctx)

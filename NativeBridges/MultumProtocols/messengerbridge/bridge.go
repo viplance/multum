@@ -25,6 +25,7 @@ import (
 	zerologlog "github.com/rs/zerolog/log"
 	"go.mau.fi/mautrix-meta/pkg/messagix"
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
+	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
 	"go.mau.fi/mautrix-meta/pkg/messagix/securehistory"
 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
@@ -766,6 +767,72 @@ func (s *Session) DownloadMedia(payload string) ([]byte, error) {
 		return nil, errors.New("Messenger media exceeds 100 MB")
 	}
 	return data, nil
+}
+
+// OpenDirectConversation opens an encrypted one-to-one thread without sending.
+func (s *Session) OpenDirectConversation(participantID string) (string, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	id, err := parseThread(participantID)
+	if err != nil {
+		return "", err
+	}
+	if err = s.start(); err != nil {
+		return "", err
+	}
+	s.mu.RLock()
+	existing := s.threads[id]
+	s.mu.RUnlock()
+	if existing != nil && existing.ThreadType.IsOneToOne() {
+		return threadID(id), nil
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	defer cancel()
+	response, err := s.client.ExecuteTasks(ctx, &socket.CreateThreadTask{ThreadFBID: id, SyncGroup: 1})
+	if err != nil {
+		return "", err
+	}
+	s.ingest(response)
+	response, err = s.client.ExecuteTasks(ctx, &socket.CreateWhatsAppThreadTask{
+		WAJID: id, OfflineThreadKey: methods.GenerateEpochID(), ThreadType: table.ENCRYPTED_OVER_WA_ONE_TO_ONE,
+		FolderType: table.INBOX, BumpTimestampMS: time.Now().UnixMilli(),
+	})
+	if err != nil {
+		return "", err
+	}
+	s.ingest(response)
+	if len(response.LSIssueNewError) > 0 {
+		return "", errors.New("Messenger rejected the personal chat")
+	}
+	if len(response.LSIssueNewTask) > 0 {
+		tasks := make([]socket.Task, len(response.LSIssueNewTask))
+		for i, task := range response.LSIssueNewTask {
+			if task.GetLabel() == socket.TaskLabels["CreateThreadTask"] {
+				var value struct {
+					ThreadFBID int64 `json:"thread_fbid"`
+				}
+				if json.Unmarshal([]byte(task.TaskValue), &value) == nil && value.ThreadFBID > 0 {
+					id = value.ThreadFBID
+				}
+			}
+			tasks[i] = task
+		}
+		response, err = s.client.ExecuteTasks(ctx, tasks...)
+		if err != nil {
+			return "", err
+		}
+		s.ingest(response)
+		if len(response.LSIssueNewError) > 0 {
+			return "", errors.New("Messenger rejected the personal chat")
+		}
+	}
+	s.mu.RLock()
+	thread := s.threads[id]
+	s.mu.RUnlock()
+	if thread == nil || !thread.ThreadType.IsOneToOne() {
+		return "", errors.New("Messenger did not confirm the personal chat")
+	}
+	return threadID(id), nil
 }
 
 func (s *Session) SendText(remoteID, body, replyID string) (string, error) {

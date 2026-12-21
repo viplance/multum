@@ -195,6 +195,23 @@ public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing,
         return try await GoogleChatNativeAPI.shared.messages(account: account, conversation: conversation, cookies: credentials.cookies)
     }
 
+    public func openDirectConversation(account: Account, participant: Message, credentials: AccountCredentials) async throws -> Conversation {
+        if account.isDemo {
+            return try directConversation(account: account, participant: participant, remoteID: "gchat:dm/\(participant.senderID)")
+        }
+        guard Self.trimmedToken(from: credentials) != nil else {
+            return try await GoogleChatNativeAPI.shared.openDirectConversation(account: account, participant: participant, cookies: credentials.cookies)
+        }
+        let user = participant.senderID.hasPrefix("users/") ? participant.senderID : "users/\(participant.senderID)"
+        let created = try await requestJSON(url: URL(string: "https://chat.googleapis.com/v1/spaces:setup")!, method: "POST",
+            account: account, credentials: credentials,
+            body: ["space": ["spaceType": "DIRECT_MESSAGE"], "memberships": [["member": ["name": user, "type": "HUMAN"]]]])
+        guard let id = created["name"] as? String, id.hasPrefix("spaces/") else {
+            throw ProviderError.protocolError("Google Chat did not return the personal chat identifier.")
+        }
+        return try directConversation(account: account, participant: participant, remoteID: id)
+    }
+
     public func sendMessage(
         account: Account,
         conversation: Conversation,

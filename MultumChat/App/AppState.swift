@@ -129,7 +129,21 @@ public final class AppState {
         set { storedConversations = newValue; rebuildSidebarConversations() }
     }
     private var conversationSelectionGeneration = UUID()
-    public var selectedConversationID: UUID?
+    public var selectedConversationID: UUID? {
+        didSet {
+            if let openingPersonalConversation, selectedConversationID != openingPersonalConversation.id {
+                self.openingPersonalConversation = nil
+                personalConversationOpeningError = nil
+                openingPersonalParticipant = nil
+                openingPersonalSource = nil
+                participantNavigationGeneration = UUID()
+            }
+        }
+    }
+    public private(set) var openingPersonalConversation: Conversation?
+    public private(set) var personalConversationOpeningError: String?
+    private var openingPersonalParticipant: Message?
+    private var openingPersonalSource: Conversation?
     private var participantNavigationGeneration = UUID()
     private var storedMessages: [Message] = []
     private var optimisticReactions: [UUID: MessageReaction] = [:]
@@ -561,6 +575,9 @@ public final class AppState {
         isLoadingMessages = id != nil && messages.isEmpty
         isLoadingOlderMessages = false
         isGeneratingSmartReplies = false
+        // The temporary selection has no provider address or persisted history.
+        // Resolution below will replace it with a real, sendable conversation.
+        if let id, openingPersonalConversation?.id == id { return }
         guard let id, let store else {
             messages = []
             smartReplies = []
@@ -733,32 +750,82 @@ public final class AppState {
         await selectConversation(id)
     }
 
-    /// Resolve an existing personal chat, then use the ordinary selection path.
+    /// Reuse a personal chat, or ask the provider to open one without sending.
     public func selectConversation(withParticipant message: Message) async {
-        guard let reader = messageReader ?? store, let source = selectedConversation,
+        guard let source = selectedConversation,
               source.isGroup, source.id == message.conversationID,
               source.accountID == message.accountID, source.providerID == message.providerID,
               !message.isOutgoing else { return }
+        await openPersonalConversation(with: message, from: source)
+    }
+
+    public func retryOpeningPersonalConversation() async {
+        guard let participant = openingPersonalParticipant, let source = openingPersonalSource else { return }
+        await openPersonalConversation(with: participant, from: source)
+    }
+
+    public func cancelOpeningPersonalConversation() async {
+        guard let source = openingPersonalSource else { return }
+        await selectConversation(source.id)
+    }
+
+    private func openPersonalConversation(with message: Message, from source: Conversation) async {
+        guard let store, let reader = messageReader ?? self.store else { return }
         let senderID = message.senderID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !senderID.isEmpty else { return }
-        let selection = conversationSelectionGeneration
         let navigation = UUID()
         participantNavigationGeneration = navigation
+        let name = message.senderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pending = Conversation(accountID: source.accountID, providerID: source.providerID,
+                                   remoteID: "", title: name.isEmpty ? senderID : name)
+        openingPersonalConversation = pending
+        openingPersonalParticipant = message
+        openingPersonalSource = source
+        personalConversationOpeningError = nil
+        lastSyncBanner = nil
+        // Select synchronously before the first database, Keychain or network wait.
+        // This record is only a UI selection, never a transport destination.
+        await selectConversation(pending.id)
+        let selection = conversationSelectionGeneration
         do {
-            let destination = try await reader.fetchConversations(accountID: source.accountID,
+            var destination = try await reader.fetchConversations(accountID: source.accountID,
                 providerID: source.providerID, directParticipantID: senderID).first
-            guard !Task.isCancelled, selectedConversationID == source.id,
+            guard !Task.isCancelled, selectedConversationID == pending.id,
                   conversationSelectionGeneration == selection, participantNavigationGeneration == navigation else { return }
-            guard let destination else {
-                lastSyncBanner = L("A personal chat with this participant is not available in local history.")
-                return
+            if destination == nil {
+                guard let account = account(for: source.accountID),
+                      let provider = registry.provider(for: source.providerID) as? any DirectConversationOpening else {
+                    throw ProviderError.unsupportedCapability("This provider cannot open personal chats.")
+                }
+                let credentialStore = keychain
+                let credentials = await Task.detached(priority: .userInitiated) {
+                    credentialStore.load(for: account.id)
+                }.value
+                guard !Task.isCancelled, selectedConversationID == pending.id,
+                      conversationSelectionGeneration == selection, participantNavigationGeneration == navigation else { return }
+                let opened = try await provider.openDirectConversation(account: account, participant: message, credentials: credentials)
+                guard !Task.isCancelled, selectedConversationID == pending.id,
+                      conversationSelectionGeneration == selection, participantNavigationGeneration == navigation else { return }
+                // Another sync or click may have already saved this remote thread.
+                destination = try await store.fetchConversations(accountID: source.accountID,
+                    providerID: source.providerID, remoteID: opened.remoteID).first
+                if destination == nil {
+                    try await store.upsertConversation(opened)
+                    destination = try await store.fetchConversations(accountID: source.accountID,
+                        providerID: source.providerID, remoteID: opened.remoteID).first
+                }
             }
+            guard let destination else { throw ProviderError.protocolError("Could not open the personal chat.") }
+            guard !Task.isCancelled, selectedConversationID == pending.id,
+                  conversationSelectionGeneration == selection, participantNavigationGeneration == navigation else { return }
+            lastSyncBanner = nil
             if !conversations.contains(where: { $0.id == destination.id }) { conversations.append(destination) }
             await selectConversation(destination.id)
         } catch {
-            guard !Task.isCancelled, selectedConversationID == source.id,
+            guard !Task.isCancelled, selectedConversationID == pending.id,
                   conversationSelectionGeneration == selection, participantNavigationGeneration == navigation else { return }
-            lastSyncBanner = error.localizedDescription
+            personalConversationOpeningError = error.localizedDescription
+            isLoadingMessages = false
         }
     }
 
@@ -1526,6 +1593,17 @@ public final class AppState {
             return
         }
         if let index = messages.firstIndex(where: { $0.id == updated.id }) { messages[index] = updated }
+        if let account = account(for: conv.accountID),
+           let canonicalizer = registry.provider(for: conv.providerID) as? any DirectConversationCanonicalizing,
+           let canonicalID = try? await canonicalizer.canonicalDirectConversationRemoteID(
+                account: account, conversation: conv, credentials: keychain.load(for: account.id)
+           ), canonicalID != conv.remoteID,
+           let destinationID = try? await store.mergeConversationAliases(
+                accountID: account.id, canonicalRemoteID: canonicalID, aliases: [conv.remoteID]
+           ), selectedConversationID == conv.id, destinationID != conv.id {
+            await reloadAll()
+            await selectConversation(destinationID)
+        }
         if selectedConversationID == conv.id {
             await refreshSelectedMessages(conversationID: conv.id)
         }
