@@ -158,18 +158,22 @@ struct JoinContactsSheet: View {
             HStack {
                 if appState.isJoinedConversation(primaryConversation) {
                     Button(L("Separate All"), role: .destructive) {
+                        dismiss()
                         Task {
                             await appState.separateJoinedGroup(containing: primaryConversation)
-                            dismiss()
                         }
                     }
                 }
                 Spacer()
                 Button(selectedIDs.isEmpty ? L("Join") : L("Join (\(selectedIDs.count))")) {
                     let chosen = appState.conversations.filter { selectedIDs.contains($0.id) }
+                    guard !chosen.isEmpty else {
+                        dismiss()
+                        return
+                    }
+                    dismiss()
                     Task {
                         await appState.joinConversations(primaryConversation, with: chosen)
-                        dismiss()
                     }
                 }
                 .buttonStyle(.borderedProminent)

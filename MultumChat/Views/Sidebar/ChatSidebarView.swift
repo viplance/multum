@@ -437,7 +437,8 @@ struct ChatSidebarView: View {
                 id: member.id,
                 descriptor: appState.registry.descriptor(for: member.providerID),
                 providerID: member.providerID,
-                isDisconnected: appState.isAccountDisconnected(member.accountID)
+                isDisconnected: appState.isAccountDisconnected(member.accountID),
+                presence: .unknown
             )
         }
         let rowContent = ChatRowView(
@@ -483,7 +484,7 @@ struct ChatSidebarView: View {
             Button {
                 joinTargetConversation = conv
             } label: {
-                Label(L("Join..."), systemImage: "person.2.badge.plus")
+                Label(L("Join"), systemImage: "person.2.badge.plus")
             }
 
             if appState.isJoinedConversation(conv) {
@@ -509,7 +510,7 @@ struct ChatSidebarView: View {
             Button {
                 joinTargetConversation = conv
             } label: {
-                Label(L("Join..."), systemImage: "person.2.badge.plus")
+                Label(L("Join"), systemImage: "person.2.badge.plus")
             }
 
             if appState.isJoinedConversation(conv) {

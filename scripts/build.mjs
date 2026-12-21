@@ -59,13 +59,14 @@ if (existsSync(ntgDylibSrc)) {
 
   const dylibSignArgs = ['--force', '--sign', activeSigning];
   if (activeSigning !== '-') {
-    dylibSignArgs.push('--options', 'runtime', '--timestamp');
+    dylibSignArgs.push('--options', 'runtime');
+    if (!activeSigning.startsWith('Apple Development')) dylibSignArgs.push('--timestamp');
   }
   dylibSignArgs.push(ntgDylibDest);
   await run('codesign', dylibSignArgs);
 
   const appSignArgs = ['--force', '--preserve-metadata=entitlements,flags', '--generate-entitlement-der', '--sign', activeSigning];
-  if (activeSigning !== '-') {
+  if (activeSigning !== '-' && !activeSigning.startsWith('Apple Development')) {
     appSignArgs.push('--timestamp');
   }
   appSignArgs.push(app);

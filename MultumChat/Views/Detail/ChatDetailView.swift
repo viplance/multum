@@ -307,7 +307,8 @@ struct ChatDetailView: View {
                 id: member.id,
                 descriptor: appState.registry.descriptor(for: member.providerID),
                 providerID: member.providerID,
-                isDisconnected: appState.isAccountDisconnected(member.accountID)
+                isDisconnected: appState.isAccountDisconnected(member.accountID),
+                presence: conversation.isGroup ? .unknown : member.presence
             )
         }
         return HStack(spacing: 12) {
@@ -327,15 +328,6 @@ struct ChatDetailView: View {
                 if let presenceColor, joinedMembers.count <= 1 {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(presenceColor, lineWidth: 2)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if let presenceColor, joinedMembers.count > 1 {
-                    Circle()
-                        .fill(presenceColor)
-                        .frame(width: 10, height: 10)
-                        .overlay(Circle().stroke(.background, lineWidth: 1.5))
-                        .offset(x: 3, y: 3)
                 }
             }
 

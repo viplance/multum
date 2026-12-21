@@ -541,7 +541,10 @@ public final class AppState {
     }
 
     public func joinConversations(_ primary: Conversation, with others: [Conversation]) async {
-        joinedContacts.join(primary, with: others)
+        guard joinedContacts.join(primary, with: others) != nil else {
+            lastSyncBanner = L("Could not join the selected chats.")
+            return
+        }
         if let selID = selectedConversationID {
             await refreshSelectedMessages(conversationID: selID)
         }
