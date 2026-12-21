@@ -125,7 +125,7 @@ public actor SQLiteStore {
             SELECT id, conversation_id, account_id, provider_id, remote_id,
                    sender_id, sender_name, sender_address, body, subject,
                    timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-                   email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited
+                   email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json
             FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;
             """)
         defer { sqlite3_finalize(stmt) }
@@ -282,6 +282,7 @@ public actor SQLiteStore {
             reactions_json TEXT NOT NULL DEFAULT '[]',
             is_pinned INTEGER NOT NULL DEFAULT 0,
             is_edited INTEGER NOT NULL DEFAULT 0,
+            mentions_json TEXT,
             UNIQUE(account_id, remote_id)
         );
 
@@ -324,6 +325,9 @@ public actor SQLiteStore {
         }
         if !columns.contains("reply_to_preview") {
             try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN reply_to_preview TEXT;")
+        }
+        if !columns.contains("mentions_json") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN mentions_json TEXT;")
         }
         if !columns.contains("reactions_json") {
             try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN reactions_json TEXT NOT NULL DEFAULT '[]';")
@@ -879,8 +883,8 @@ public actor SQLiteStore {
             id, conversation_id, account_id, provider_id, remote_id,
             sender_id, sender_name, sender_address, body, subject,
             timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             body = excluded.body,
             subject = excluded.subject,
@@ -897,7 +901,8 @@ public actor SQLiteStore {
             attachments_json = excluded.attachments_json,
             reactions_json = CASE WHEN ? THEN excluded.reactions_json ELSE messages.reactions_json END,
             is_pinned = CASE WHEN excluded.provider_id = 'telegram' THEN excluded.is_pinned ELSE MAX(messages.is_pinned, excluded.is_pinned) END,
-            is_edited = MAX(messages.is_edited, excluded.is_edited);
+            is_edited = MAX(messages.is_edited, excluded.is_edited),
+            mentions_json = CASE WHEN excluded.mentions_json IS NOT NULL THEN excluded.mentions_json WHEN excluded.body != messages.body THEN NULL ELSE messages.mentions_json END;
         """
         let ftsDeleteSQL = "DELETE FROM messages_fts WHERE message_id = ?;"
         let ftsInsertSQL = "INSERT INTO messages_fts (message_id, conversation_id, sender_name, subject, body) VALUES (?, ?, ?, ?, ?);"
@@ -982,7 +987,8 @@ public actor SQLiteStore {
                 // Resolve optional-field authority at the same write that merges
                 // the message. A prior read/merge would race another writer.
                 let replaceReactions = m.reactionsAreAuthoritative ?? !reactions.isEmpty
-                sqlite3_bind_int(msgStmt, 25, replaceReactions ? 1 : 0)
+                bindOptionalText(msgStmt, 25, try m.mentions.map { String(decoding: try encoder.encode($0), as: UTF8.self) })
+                sqlite3_bind_int(msgStmt, 26, replaceReactions ? 1 : 0)
 
                 if sqlite3_step(msgStmt) != SQLITE_DONE {
                     throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -1090,7 +1096,7 @@ public actor SQLiteStore {
     }
 
     public func updateMessageBody(accountID: UUID, remoteID: String, body: String, isEdited: Bool = true) throws {
-        let sql = "UPDATE messages SET body = ?, is_edited = ? WHERE account_id = ? AND remote_id = ?;"
+        let sql = "UPDATE messages SET body = ?, is_edited = ?, mentions_json = NULL WHERE account_id = ? AND remote_id = ?;"
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, body, -1, SQLITE_TRANSIENT)
@@ -1457,7 +1463,7 @@ public actor SQLiteStore {
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
                timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json
         FROM messages
         \(whereClause)
         ORDER BY timestamp DESC
@@ -1572,6 +1578,7 @@ public actor SQLiteStore {
             let reactions = (try? decoder.decode([MessageReaction].self, from: Data(reactJSON.utf8))) ?? []
             let isPinned = sqlite3_column_int(stmt, 22) != 0
             let isEdited = sqlite3_column_int(stmt, 23) != 0
+            let mentions = colText(stmt, 24).flatMap { try? decoder.decode([MessageMention].self, from: Data($0.utf8)) }
 
             results.append(Message(
                 id: id,
@@ -1597,7 +1604,8 @@ public actor SQLiteStore {
                 attachments: attachments,
                 reactions: reactions,
                 isPinned: isPinned,
-                isEdited: isEdited
+                isEdited: isEdited,
+                mentions: mentions
             ))
         }
         return results

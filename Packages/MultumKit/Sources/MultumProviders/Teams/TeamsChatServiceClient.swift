@@ -870,6 +870,7 @@ public enum TeamsChatServiceClient: Sendable {
             let replyToID: String?
             let replySenderName: String?
             let replyPreview: String?
+            var mentions: [MessageMention] = []
 
             if isCallEvent(msgType: msgType, content: rawContent) {
                 body = parseCallEventSummary(rawContent)
@@ -878,7 +879,9 @@ public enum TeamsChatServiceClient: Sendable {
                 replyPreview = nil
             } else {
                 let quote = extractReplyQuote(from: rawContent)
-                body = stripHTML(quote.remainingHTML)
+                let parsedBody = bodyWithMentions(quote.remainingHTML, properties: props)
+                body = parsedBody.body
+                mentions = parsedBody.mentions
                 replyToID = quote.replyToID ?? (props?["quoteMessageId"] as? String)
                 replySenderName = quote.senderName
                 replyPreview = quote.preview
@@ -939,7 +942,8 @@ public enum TeamsChatServiceClient: Sendable {
                 attachments: attachments,
                 reactions: reactions,
                 reactionsAreAuthoritative: reactionSnapshot(from: props) != nil,
-                isPinned: isPinned
+                isPinned: isPinned,
+                mentions: mentions
             ))
         }
 
@@ -1163,7 +1167,7 @@ public enum TeamsChatServiceClient: Sendable {
         return remoteID
     }
 
-    private static func inferPeerMRI(
+    static func inferPeerMRI(
         conversationID: String,
         lastMessage: [String: Any]?,
         members: [[String: Any]] = [],
@@ -1297,7 +1301,7 @@ public enum TeamsChatServiceClient: Sendable {
         return nil
     }
 
-    private static func fetchAndCacheAvatar(
+    static func fetchAndCacheAvatar(
         accountID: UUID,
         conversationID: String,
         selfMRI: String?,
@@ -1543,7 +1547,7 @@ public enum TeamsChatServiceClient: Sendable {
 
     // MARK: - Helpers
 
-    private static func performRequest(
+    static func performRequest(
         url: URL,
         method: String,
         token: String,
@@ -1579,14 +1583,14 @@ public enum TeamsChatServiceClient: Sendable {
         return (data, response as? HTTPURLResponse)
     }
 
-    private static func normalizeConversationID(_ remoteID: String) -> String {
+    static func normalizeConversationID(_ remoteID: String) -> String {
         if remoteID.hasPrefix("teams:") {
             return String(remoteID.dropFirst(6))
         }
         return remoteID
     }
 
-    private static func encodePathSegment(_ value: String) -> String {
+    static func encodePathSegment(_ value: String) -> String {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: ":@/")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value

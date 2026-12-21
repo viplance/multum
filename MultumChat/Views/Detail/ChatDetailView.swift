@@ -30,6 +30,7 @@ struct ChatDetailView: View {
     @State private var isMessageStreamScrolling = false
     @State private var visibleReactionMessageIDs: Set<UUID> = []
     @State private var reactionRevealRequest: (messageID: UUID, token: UUID)?
+    @State private var isConversationInformationPresented = false
     @State private var quoteNavigationTask: Task<Void, Never>?
     @State private var isNavigatingQuote = false
     @State private var highlightedQuoteTargetID: UUID?
@@ -187,6 +188,10 @@ struct ChatDetailView: View {
             installPasteMonitorIfNeeded()
             #endif
         }
+        .sheet(isPresented: $isConversationInformationPresented) {
+            ConversationInformationView(conversation: conversation)
+                .environment(appState)
+        }
         .onChange(of: conversation.id) { _, _ in
             visibleReactionMessageIDs.removeAll()
             reactionRevealRequest = nil
@@ -273,6 +278,17 @@ struct ChatDetailView: View {
     }
 
     private var headerIdentity: some View {
+        Button {
+            isConversationInformationPresented = true
+        } label: {
+            headerIdentityLabel
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chat-header-info")
+        .help(L(conversation.isGroup ? "Group info" : "Contact info"))
+    }
+
+    private var headerIdentityLabel: some View {
         HStack(spacing: 12) {
             MessengerBadgeView(
                 descriptor: descriptor,
@@ -547,6 +563,13 @@ struct ChatDetailView: View {
                                 onSenderTap: conversation.isGroup && !msg.isOutgoing ? {
                                     Task { await appState.selectConversation(withParticipant: msg) }
                                 } : nil,
+                                onMentionTap: { mention in
+                                    if mention.kind == .everyone {
+                                        isConversationInformationPresented = true
+                                    } else {
+                                        Task { await appState.selectConversation(with: mention, in: msg) }
+                                    }
+                                },
                                 onQuoteTap: msg.replyToMessageID.map { remoteID in
                                     { navigateToQuote(remoteID: remoteID, proxy: proxy) }
                                 },

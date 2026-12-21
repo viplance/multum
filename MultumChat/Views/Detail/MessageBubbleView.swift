@@ -21,6 +21,7 @@ struct MessageBubbleView: View {
     var chatAreaWidth: CGFloat = 680
     let onReply: () -> Void
     var onSenderTap: (() -> Void)? = nil
+    var onMentionTap: ((MessageMention) -> Void)? = nil
     var onQuoteTap: (() -> Void)? = nil
     var isQuoteTargetHighlighted = false
     var onReact: ((String) -> Void)? = nil
@@ -411,7 +412,16 @@ struct MessageBubbleView: View {
                                     .symbolRenderingMode(.monochrome)
                                     .foregroundStyle(.white)
                             }
-                            Text(Self.linkifiedBody(callEventPresentation?.text ?? message.body, isOutgoing: message.isOutgoing))
+                            Text(mentionedBody)
+                                .environment(\.openURL, OpenURLAction { url in
+                                    guard url.scheme == "multum", url.host == "mention" else { return .systemAction }
+                                    let parts = url.pathComponents.filter { $0 != "/" }
+                                    guard parts.count == 2, parts[0] == message.id.uuidString,
+                                          let index = Int(parts[1]), let mentions = message.mentions,
+                                          mentions.indices.contains(index), let onMentionTap else { return .discarded }
+                                    onMentionTap(mentions[index])
+                                    return .handled
+                                })
                                 .lineLimit(nil)
                                 // Lazy chat rows must measure the full wrapped body,
                                 // including replies whose quote also consumes height.
@@ -580,6 +590,32 @@ struct MessageBubbleView: View {
         .modifier(OptionalSelectionTapModifier(isEnabled: isSelectionMode) {
             onToggleSelectMessage?()
         })
+    }
+
+    private var mentionedBody: AttributedString {
+        let body = callEventPresentation?.text ?? message.body
+        guard let mentions = message.mentions, !mentions.isEmpty else {
+            return Self.linkifiedBody(body, isOutgoing: message.isOutgoing)
+        }
+        let text = body as NSString
+        var result = AttributedString()
+        var cursor = 0
+        for (index, mention) in mentions.enumerated().sorted(by: { $0.element.offset < $1.element.offset }) {
+            guard mention.isValid(in: body), mention.offset >= cursor else { continue }
+            if mention.offset > cursor {
+                result.append(Self.plainLinkifiedSegment(text.substring(with: NSRange(location: cursor, length: mention.offset - cursor)), isOutgoing: message.isOutgoing))
+            }
+            var part = AttributedString(text.substring(with: NSRange(location: mention.offset, length: mention.length)))
+            part.link = URL(string: "multum://mention/\(message.id.uuidString)/\(index)")
+            part.foregroundColor = message.isOutgoing ? .white : .accentColor
+            part.underlineStyle = .single
+            result.append(part)
+            cursor = mention.offset + mention.length
+        }
+        if cursor < text.length {
+            result.append(Self.plainLinkifiedSegment(text.substring(from: cursor), isOutgoing: message.isOutgoing))
+        }
+        return result
     }
 
     private var selectionCheckButton: some View {

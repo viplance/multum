@@ -759,6 +759,68 @@ public final class AppState {
         await openPersonalConversation(with: message, from: source)
     }
 
+    public func selectConversation(with contact: ContactInformation, from conversation: Conversation) async {
+        guard let source = selectedConversation, source.id == conversation.id,
+              source.accountID == conversation.accountID, source.providerID == conversation.providerID else { return }
+        let participant = Message(conversationID: source.id, accountID: source.accountID, providerID: source.providerID,
+                                  remoteID: "contact-\(UUID())", senderID: contact.id, senderName: contact.name, body: "")
+        await openPersonalConversation(with: participant, from: source)
+    }
+
+    public func selectConversation(with mention: MessageMention, in message: Message) async {
+        guard mention.kind == .person, let id = mention.participantID, let source = selectedConversation,
+              source.id == message.conversationID, source.accountID == message.accountID,
+              source.providerID == message.providerID else { return }
+        await selectConversation(with: ContactInformation(id: id, name: mention.displayName), from: source)
+    }
+
+    public func localConversationInformation(_ conversation: Conversation) -> ConversationInformation {
+        let loaded = selectedConversationID == conversation.id ? messages : []
+        var seen: Set<String> = []
+        let contacts = loaded.filter { !$0.isOutgoing && !$0.senderID.isEmpty && seen.insert($0.senderID).inserted }.map {
+            ContactInformation(id: $0.senderID, name: $0.senderName,
+                avatarURL: conversation.isGroup ? nil : conversation.avatarURL,
+                fields: $0.senderAddress.map { [InformationField("Email", $0)] } ?? [])
+        }
+        var fields: [InformationField] = []
+        if let subtitle = conversation.displaySubtitle { fields.append(InformationField("Account", subtitle)) }
+        if let count = conversation.participantCount { fields.append(InformationField("Participants", String(count))) }
+        if let address = conversation.senderAddress { fields.append(InformationField("Email", address)) }
+        if conversation.presence != .unknown { fields.append(InformationField("Status", conversation.presence.rawValue.capitalized)) }
+        return ConversationInformation(title: conversation.title, avatarURL: conversation.avatarURL,
+                                       fields: fields, participants: contacts)
+    }
+
+    public func loadConversationInformation(_ conversation: Conversation) async throws -> ConversationInformation {
+        let local = localConversationInformation(conversation)
+        guard let account = account(for: conversation.accountID), !account.isDemo,
+              let provider = registry.provider(for: conversation.providerID) as? any ConversationInformationProviding else { return local }
+        let vault = keychain
+        let credentials = await Task.detached { vault.load(for: account.id) }.value
+        var information = try await provider.conversationInformation(account: account, conversation: conversation, credentials: credentials)
+        let names = Dictionary(local.participants.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        for index in information.participants.indices where information.participants[index].name == information.participants[index].id {
+            if let name = names[information.participants[index].id] { information.participants[index].name = name }
+        }
+        return information
+    }
+
+    public func loadContactInformation(_ contact: ContactInformation, in conversation: Conversation) async throws -> ContactInformation {
+        guard let account = account(for: conversation.accountID), !account.isDemo,
+              let provider = registry.provider(for: conversation.providerID) as? any ConversationInformationProviding else { return contact }
+        let vault = keychain
+        let credentials = await Task.detached { vault.load(for: account.id) }.value
+        return try await provider.contactInformation(account: account, contact: contact, credentials: credentials)
+    }
+
+    public func loadContactAvatar(_ contact: ContactInformation, in conversation: Conversation) async -> String? {
+        guard let account = account(for: conversation.accountID), !account.isDemo,
+              let provider = registry.provider(for: conversation.providerID) as? any ConversationInformationProviding else { return contact.avatarURL }
+        let vault = keychain
+        let credentials = await Task.detached { vault.load(for: account.id) }.value
+        return await provider.contactAvatar(account: account, contact: contact, credentials: credentials)
+    }
+
     public func retryOpeningPersonalConversation() async {
         guard let participant = openingPersonalParticipant, let source = openingPersonalSource else { return }
         await openPersonalConversation(with: participant, from: source)
@@ -1657,7 +1719,8 @@ public final class AppState {
             referencesHeader: message.referencesHeader,
             threadID: message.threadID,
             attachments: message.attachments,
-            reactions: message.reactions
+            reactions: message.reactions,
+            mentions: message.mentions
         )
     }
 

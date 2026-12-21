@@ -127,6 +127,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
     public let reactionsAreAuthoritative: Bool?
     public let isPinned: Bool
     public let isEdited: Bool
+    public let mentions: [MessageMention]?
 
     public init(
         id: UUID = UUID(),
@@ -153,7 +154,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         reactions: [MessageReaction] = [],
         reactionsAreAuthoritative: Bool? = nil,
         isPinned: Bool = false,
-        isEdited: Bool = false
+        isEdited: Bool = false,
+        mentions: [MessageMention]? = nil
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -180,6 +182,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         self.reactionsAreAuthoritative = reactionsAreAuthoritative
         self.isPinned = isPinned
         self.isEdited = isEdited
+        self.mentions = mentions
     }
 
     /// Returns a copy with updated reactions while keeping all other fields unchanged.
@@ -209,7 +212,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             reactions: newReactions,
             reactionsAreAuthoritative: true,
             isPinned: isPinned,
-            isEdited: isEdited
+            isEdited: isEdited,
+            mentions: mentions
         )
     }
 
@@ -240,7 +244,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             reactions: reactions,
             reactionsAreAuthoritative: reactionsAreAuthoritative,
             isPinned: isPinned,
-            isEdited: isEdited
+            isEdited: isEdited,
+            mentions: mentions
         )
     }
 
@@ -271,7 +276,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             reactions: reactions,
             reactionsAreAuthoritative: reactionsAreAuthoritative,
             isPinned: isPinned,
-            isEdited: isEdited
+            isEdited: isEdited,
+            mentions: mentions
         )
     }
 
@@ -302,7 +308,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             reactions: reactions,
             reactionsAreAuthoritative: reactionsAreAuthoritative,
             isPinned: newPinned,
-            isEdited: isEdited
+            isEdited: isEdited,
+            mentions: mentions
         )
     }
 
@@ -333,7 +340,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
             reactions: reactions,
             reactionsAreAuthoritative: reactionsAreAuthoritative,
             isPinned: isPinned,
-            isEdited: isEdited
+            isEdited: isEdited,
+            mentions: newBody == body ? mentions : []
         )
     }
 }
