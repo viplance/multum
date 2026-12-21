@@ -1162,7 +1162,9 @@ public enum TeamsChatServiceClient: Sendable {
         // A group's last sender is not its name. Neither is our own outgoing name.
         if !isGroup, let name = validName(lastSender) {
             let senderMRI = lastSenderMRI.map { extractMRI(from: $0).lowercased() }
-            if ownMRI == nil || (senderMRI != nil && senderMRI != ownMRI) { return name }
+            // Without a known own MRI (or sender MRI) the last sender may be us; leave the title
+            // as a placeholder so it is resolved from incoming messages instead.
+            if let ownMRI, let senderMRI, senderMRI != ownMRI { return name }
         }
         return remoteID
     }

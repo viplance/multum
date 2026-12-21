@@ -370,6 +370,24 @@ public actor SQLiteStore {
                 try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN presence TEXT NOT NULL DEFAULT 'unknown';")
             }
         }
+        // Repair 1:1 Teams chats that were titled with the account owner's own name.
+        try executeRaw(db: db, sql: """
+        UPDATE conversations
+        SET title = (
+            SELECT TRIM(m.sender_name) FROM messages m
+            WHERE m.conversation_id = conversations.id AND m.is_outgoing = 0
+              AND TRIM(m.sender_name) != ''
+              AND LOWER(TRIM(m.sender_name)) NOT IN ('you', 'me', 'microsoft teams', 'teams chat')
+            ORDER BY m.timestamp DESC LIMIT 1
+        )
+        WHERE provider_id = 'teams' AND is_group = 0
+          AND EXISTS (SELECT 1 FROM messages o WHERE o.conversation_id = conversations.id AND o.is_outgoing = 1)
+          AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id AND m.is_outgoing = 0
+                      AND TRIM(m.sender_name) != ''
+                      AND LOWER(TRIM(m.sender_name)) NOT IN ('you', 'me', 'microsoft teams', 'teams chat'))
+          AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id AND m.is_outgoing = 0
+                          AND TRIM(m.sender_name) = TRIM(conversations.title));
+        """)
         try executeRaw(db: db, sql: """
         UPDATE conversations
         SET title = (
