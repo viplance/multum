@@ -47,6 +47,12 @@ struct EmailOAuthAPI: Sendable {
                 let msg = (err["message"] as? String) ?? ""
                 return [code, msg].filter { !$0.isEmpty }.joined(separator: ": ")
             }()
+            if status == 403, detail.localizedCaseInsensitiveContains("Quota exceeded")
+                || detail.localizedCaseInsensitiveContains("rateLimitExceeded")
+                || detail.localizedCaseInsensitiveContains("userRateLimitExceeded") {
+                emailOAuthLogger.warning("Email OAuth rate limit (service=\(service, privacy: .public), status=\(status), path=\(path, privacy: .public), detail=\(detail, privacy: .public))")
+                throw ProviderError.networkFailure("Mail rate limit reached (HTTP 403). Will retry automatically.")
+            }
             if status == 401 || status == 403 {
                 emailOAuthLogger.warning("Email OAuth auth failure (service=\(service, privacy: .public), status=\(status), path=\(path, privacy: .public), detail=\(detail, privacy: .public))")
                 throw ProviderError.authenticationFailed("Mail access was rejected (HTTP \(status)). Sign in again or check your organization's permissions.")
@@ -61,7 +67,7 @@ struct EmailOAuthAPI: Sendable {
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
             return (json["value"] as? [[String: Any]] ?? []).compactMap(Self.microsoftEnvelope)
         }
-        let list = try await request("messages?labelIds=INBOX&maxResults=100", account: account, credentials: credentials)
+        let list = try await request("messages?labelIds=INBOX&maxResults=30", account: account, credentials: credentials)
         let json = try JSONSerialization.jsonObject(with: list) as? [String: Any] ?? [:]
         let ids = (json["messages"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         return try await withThrowingTaskGroup(of: ParsedEmailEnvelope?.self) { group in
@@ -101,8 +107,22 @@ struct EmailOAuthAPI: Sendable {
             guard let name = header["name"] as? String, let value = header["value"] as? String else { return nil }
             return "\(name): \(value)"
         }.joined(separator: "\r\n")
-        return RFC5322Parser.parse(uid: "gmail-" + id, rawHeaders: rawHeaders,
+        let parsed = RFC5322Parser.parse(uid: "gmail-" + id, rawHeaders: rawHeaders,
             rawBody: text(payload, mime: "text/plain") ?? text(payload, mime: "text/html") ?? (item["snippet"] as? String ?? ""))
+        if let internalDateStr = item["internalDate"] as? String,
+           let ms = Double(internalDateStr), ms > 0 {
+            let internalDate = Date(timeIntervalSince1970: ms / 1000.0)
+            // Guard against RFC5322Parser falling back to Date() (now) when Date: header is missing or unparseable.
+            if abs(parsed.date.timeIntervalSinceNow) < 10 && abs(internalDate.timeIntervalSinceNow) > 60 {
+                return ParsedEmailEnvelope(
+                    uid: parsed.uid, fromRaw: parsed.fromRaw, senderAddress: parsed.senderAddress,
+                    senderName: parsed.senderName, subject: parsed.subject, date: internalDate,
+                    messageID: parsed.messageID, inReplyTo: parsed.inReplyTo,
+                    references: parsed.references, bodyText: parsed.bodyText
+                )
+            }
+        }
+        return parsed
     }
     static func microsoftEnvelope(_ item: [String: Any]) -> ParsedEmailEnvelope? {
         guard let id = item["id"] as? String else { return nil }

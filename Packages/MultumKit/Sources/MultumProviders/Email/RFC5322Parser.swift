@@ -71,20 +71,30 @@ public enum RFC5322Parser {
 
     private static func parseDate(_ raw: String?) -> Date? {
         guard let raw else { return nil }
+        // Strip trailing RFC 5322 comments like "(UTC)" and collapse repeated whitespace.
+        let cleaned = raw
+            .replacingOccurrences(of: "\\s*\\([^)]*\\)\\s*$", with: "", options: .regularExpression)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !cleaned.isEmpty else { return nil }
         let formats = [
             "EEE, d MMM yyyy HH:mm:ss Z",
-            "d MMM yyyy HH:mm:ss Z",
             "EEE, d MMM yyyy HH:mm:ss z",
+            "EEE, d MMM yyyy HH:mm Z",
+            "d MMM yyyy HH:mm:ss Z",
+            "d MMM yyyy HH:mm:ss z",
+            "EEE, dd MMM yyyy HH:mm:ss Z",
             "yyyy-MM-dd'T'HH:mm:ssZ"
         ]
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         for fmt in formats {
             formatter.dateFormat = fmt
-            if let d = formatter.date(from: raw) {
+            if let d = formatter.date(from: cleaned) {
                 return d
             }
         }
-        return nil
+        return ISO8601DateFormatter().date(from: cleaned)
     }
 }
