@@ -338,6 +338,9 @@ public final class AppState {
         guard !didBootstrap else { return }
         didBootstrap = true
         ProviderBootstrap.registerAll(into: registry, keychain: keychain)
+        CalendarReminderPresenter.shared.startMonitoring { [weak self] in
+            self?.calendarAgenda.events ?? []
+        }
         joinedContacts.onChange = { [weak self] in
             guard let self else { return }
             self.joinedContactsRevision += 1

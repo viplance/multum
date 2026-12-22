@@ -7,6 +7,7 @@ struct CalendarAgendaView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedEvent: CalendarEvent?
+    @AppStorage(CalendarReminderPresenter.enabledDefaultsKey) private var showReminders = true
 
     private var days: [Date] {
         Array(groupedEvents.keys).sorted()
@@ -43,6 +44,13 @@ struct CalendarAgendaView: View {
                     .buttonStyle(.borderless)
                     .disabled(appState.calendarAgenda.isLoading)
                     .accessibilityLabel(L("Refresh"))
+                    Toggle(L("Show reminders"), isOn: $showReminders)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(.caption)
+                        .onChange(of: showReminders) { _, newValue in
+                            if !newValue { CalendarReminderPresenter.shared.dismiss() }
+                        }
                     .accessibilityIdentifier("calendarRefreshButton")
                 }
                 .padding()
