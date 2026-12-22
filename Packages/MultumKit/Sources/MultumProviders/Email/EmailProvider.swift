@@ -84,7 +84,7 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
                 senderAddress: senderAddress,
                 isGroup: false,
                 participantNames: [displayName, account.accountIdentifier],
-                unreadCount: 0,
+                unreadCount: items.filter(\.isUnread).count,
                 lastMessageAt: latest?.date ?? Date(),
                 lastMessagePreview: latest?.bodyText.prefix(100).description ?? "",
                 avatarURL: Self.gravatarURL(for: senderAddress)

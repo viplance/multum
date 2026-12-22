@@ -63,7 +63,7 @@ struct EmailOAuthAPI: Sendable {
     }
     func inbox(account: Account, credentials: AccountCredentials) async throws -> [ParsedEmailEnvelope] {
         if Self.service(account) == "microsoft" {
-            let data = try await request("mailFolders/inbox/messages?$top=100&$orderby=receivedDateTime%20desc&$select=id,from,subject,receivedDateTime,internetMessageId,internetMessageHeaders,body", account: account, credentials: credentials)
+            let data = try await request("mailFolders/inbox/messages?$top=100&$orderby=receivedDateTime%20desc&$select=id,from,subject,receivedDateTime,internetMessageId,internetMessageHeaders,body,isRead", account: account, credentials: credentials)
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
             return (json["value"] as? [[String: Any]] ?? []).compactMap(Self.microsoftEnvelope)
         }
@@ -107,8 +107,10 @@ struct EmailOAuthAPI: Sendable {
             guard let name = header["name"] as? String, let value = header["value"] as? String else { return nil }
             return "\(name): \(value)"
         }.joined(separator: "\r\n")
-        let parsed = RFC5322Parser.parse(uid: "gmail-" + id, rawHeaders: rawHeaders,
+        var parsed = RFC5322Parser.parse(uid: "gmail-" + id, rawHeaders: rawHeaders,
             rawBody: text(payload, mime: "text/plain") ?? text(payload, mime: "text/html") ?? (item["snippet"] as? String ?? ""))
+        let isUnread = (item["labelIds"] as? [String])?.contains("UNREAD") == true
+        parsed.isUnread = isUnread
         if let internalDateStr = item["internalDate"] as? String,
            let ms = Double(internalDateStr), ms > 0 {
             let internalDate = Date(timeIntervalSince1970: ms / 1000.0)
@@ -118,7 +120,8 @@ struct EmailOAuthAPI: Sendable {
                     uid: parsed.uid, fromRaw: parsed.fromRaw, senderAddress: parsed.senderAddress,
                     senderName: parsed.senderName, subject: parsed.subject, date: internalDate,
                     messageID: parsed.messageID, inReplyTo: parsed.inReplyTo,
-                    references: parsed.references, bodyText: parsed.bodyText
+                    references: parsed.references, bodyText: parsed.bodyText,
+                    isUnread: isUnread
                 )
             }
         }
@@ -135,7 +138,8 @@ struct EmailOAuthAPI: Sendable {
             subject: item["subject"] as? String ?? "", date: CalendarEvent.parseDate(item["receivedDateTime"] as? String) ?? .distantPast,
             messageID: item["internetMessageId"] as? String, inReplyTo: header("in-reply-to"),
             references: header("references")?.split(whereSeparator: \.isWhitespace).map(String.init) ?? [],
-            bodyText: (item["body"] as? [String: Any])?["content"] as? String ?? "")
+            bodyText: (item["body"] as? [String: Any])?["content"] as? String ?? "",
+            isUnread: (item["isRead"] as? Bool) == false)
     }
     func send(account: Account, credentials: AccountCredentials, to: String, subject: String, body: String, messageID: String,
               inReplyTo: String?, references: [String], attachments: [(filename: String, mimeType: String, data: Data)] = []) async throws {

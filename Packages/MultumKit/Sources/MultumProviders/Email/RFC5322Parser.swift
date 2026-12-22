@@ -12,6 +12,7 @@ public struct ParsedEmailEnvelope: Sendable, Equatable {
     public let inReplyTo: String?
     public let references: [String]
     public let bodyText: String
+    public var isUnread: Bool = false
 }
 
 /// Lightweight RFC 5322 email header & plaintext body parser.
