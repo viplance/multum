@@ -73,7 +73,7 @@ struct ChatRowPreviewContent: View {
     private var mediaRefreshID: String {
         let attachments = appState.selectedConversationID == conversation.id
             ? appState.messages.last?.attachments : nil
-        return "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)|\(preview)|\(attachments?.hashValue ?? 0)"
+        return "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)|\(preview)|\(attachments?.hashValue ?? 0)|\(appState.mediaDownloadRevision)"
     }
 
     /// Sender prefix ("Name: ") and whether the remainder is an attachment label.
@@ -111,6 +111,8 @@ struct ChatRowPreviewContent: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            } else if split.isAttachment {
+                EmptyView()
             } else {
                 Text(TGSStickerDecoder.humanReadablePreview(preview))
                     .font(.caption)
@@ -201,7 +203,7 @@ private enum ChatRowMediaCache {
 
 struct ChatRowThumbnailView: View {
     let item: ChatRowMediaItem
-    private static let side: CGFloat = 28
+    private static let side: CGFloat = 22
 
     @State private var image: CGImage?
     @State private var failed = false

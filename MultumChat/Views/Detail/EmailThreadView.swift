@@ -13,6 +13,21 @@ struct EmailThreadView: View {
     let messages: [Message]
     let onReplyToMessage: (Message) -> Void
 
+    @State private var expandedMessages: Set<UUID> = []
+    @State private var expandableMessages: Set<UUID> = []
+
+    private func expanded(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { expandedMessages.contains(id) }, set: { value in
+            if value { expandedMessages.insert(id) } else { expandedMessages.remove(id) }
+        })
+    }
+
+    private func expandable(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { expandableMessages.contains(id) }, set: { value in
+            if value { expandableMessages.insert(id) } else { expandableMessages.remove(id) }
+        })
+    }
+
     private var threads: [EmailThread] {
         EmailThreadingEngine.buildThreads(from: messages)
     }
@@ -62,6 +77,9 @@ struct EmailThreadView: View {
                                         Text(node.message.timestamp, style: .time)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+                                        if expandableMessages.contains(node.message.id) {
+                                            EmailExpansionButton(isExpanded: expanded(node.message.id))
+                                        }
                                         if node.message.isOutgoing {
                                             DeliveryStatusBadge(
                                                 status: node.message.deliveryStatus,
@@ -71,11 +89,9 @@ struct EmailThreadView: View {
                                     }
 
                                     if EmailHTMLBodyView.looksLikeHTML(node.message.body) {
-                                        EmailHTMLBodyView(html: node.message.body)
+                                        EmailHTMLBodyView(html: node.message.body, isExpanded: expanded(node.message.id), canExpand: expandable(node.message.id))
                                     } else {
-                                        Text(node.message.body)
-                                            .font(.body)
-                                            .textSelection(.enabled)
+                                        EmailPlainTextBodyView(text: node.message.body, isExpanded: expanded(node.message.id), canExpand: expandable(node.message.id))
                                     }
 
                                     HStack {
@@ -117,11 +133,69 @@ struct EmailThreadView: View {
     }
 }
 
+struct EmailExpansionButton: View {
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+        } label: {
+            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isExpanded ? L("Collapse") : L("Expand"))
+        .accessibilityLabel(isExpanded ? L("Collapse") : L("Expand"))
+    }
+}
+
+/// Renders plain-text email bodies, collapsing messages longer than 500 characters.
+struct EmailPlainTextBodyView: View {
+    let text: String
+    private static let collapseThreshold = 500
+    private static let collapsedHeight: CGFloat = 200
+    @Binding var isExpanded: Bool
+    @Binding var canExpand: Bool
+
+    private var canToggle: Bool {
+        text.count > Self.collapseThreshold
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Text(text)
+                .font(.body)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxHeight: (canToggle && !isExpanded) ? Self.collapsedHeight : nil, alignment: .top)
+                .clipped()
+
+            if canToggle && !isExpanded {
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(0.28)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 44)
+                .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: canToggle, initial: true) { _, value in
+            canExpand = value
+        }
+    }
+}
+
 /// Renders HTML email bodies safely inside a JS-disabled `WKWebView` that auto-sizes
 /// to its content height and opens tapped links in the system browser.
 struct EmailHTMLBodyView: View {
     let html: String
-    @State private var contentHeight: CGFloat = 220
+    private static let collapsedHeight: CGFloat = 200
+    @State private var contentHeight: CGFloat = 200
+    @Binding var isExpanded: Bool
+    @Binding var canExpand: Bool
 
     static func looksLikeHTML(_ raw: String) -> Bool {
         let lower = raw.prefix(1500).lowercased()
@@ -134,11 +208,38 @@ struct EmailHTMLBodyView: View {
             || lower.contains("<head")
     }
 
+    private var canToggle: Bool {
+        contentHeight > Self.collapsedHeight + 20
+    }
+
+    private var displayHeight: CGFloat {
+        if isExpanded || !canToggle {
+            return min(max(contentHeight, 80), 4000)
+        }
+        return Self.collapsedHeight
+    }
+
     var body: some View {
-        EmailHTMLWebView(html: html, contentHeight: $contentHeight)
-            .frame(maxWidth: .infinity)
-            .frame(height: min(max(contentHeight, 80), 4000))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        ZStack(alignment: .bottom) {
+            EmailHTMLWebView(html: html, contentHeight: $contentHeight)
+                .frame(maxWidth: .infinity)
+                .frame(height: displayHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            if canToggle && !isExpanded {
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(0.28)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: canToggle, initial: true) { _, value in
+            canExpand = value
+        }
     }
 }
 

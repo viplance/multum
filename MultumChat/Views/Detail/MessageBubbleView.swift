@@ -47,6 +47,8 @@ struct MessageBubbleView: View {
     var showProviderBadge: Bool = false
     var providerDescriptor: ProviderDescriptor? = nil
     @State private var reactionUsageVersion = 0
+    @State private var emailExpanded = false
+    @State private var emailCanExpand = false
 
     @MainActor
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
@@ -343,6 +345,26 @@ struct MessageBubbleView: View {
                 }
 
                 VStack(alignment: (isVoiceOnlyMessage || usesFloatingMediaStyle) ? .trailing : .leading, spacing: (isVoiceOnlyMessage || usesFloatingMediaStyle) ? 2 : 6) {
+                    if message.providerID == .email {
+                        HStack(spacing: 4) {
+                            Spacer(minLength: 0)
+                            Text(MessageTimestampFormatter.format(message.timestamp))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            if emailCanExpand {
+                                EmailExpansionButton(isExpanded: $emailExpanded)
+                            }
+                            if message.isOutgoing {
+                                DeliveryStatusBadge(status: message.deliveryStatus, isOnBrandBackground: true)
+                            }
+                            if message.isPinned {
+                                Image(systemName: "pin.fill").font(.system(size: 9))
+                            }
+                            if showProviderBadge {
+                                MessengerBadgeView(descriptor: providerDescriptor, fallbackID: message.providerID, size: 12)
+                            }
+                        }
+                    }
                     if message.replyToMessageID != nil {
                         Button {
                             onQuoteTap?()
@@ -419,7 +441,7 @@ struct MessageBubbleView: View {
                                     .foregroundStyle(.white)
                             }
                         if message.providerID == .email, EmailHTMLBodyView.looksLikeHTML(message.body) {
-                            EmailHTMLBodyView(html: message.body)
+                            EmailHTMLBodyView(html: message.body, isExpanded: $emailExpanded, canExpand: $emailCanExpand)
                         } else {
                             Text(mentionedBody)
                                 .environment(\.openURL, OpenURLAction { url in
@@ -444,6 +466,7 @@ struct MessageBubbleView: View {
                     }
                     }
 
+                    if message.providerID != .email {
                     HStack(spacing: 4) {
                         if message.isPinned {
                             Image(systemName: "pin.fill")
@@ -477,6 +500,7 @@ struct MessageBubbleView: View {
                             }
                         }
                     )
+                    }
                 }
                 .padding(.horizontal, usesFloatingMediaStyle ? 4 : 12)
                 .padding(.vertical, usesFloatingMediaStyle ? 4 : 8)

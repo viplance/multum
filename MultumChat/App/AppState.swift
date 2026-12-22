@@ -452,6 +452,7 @@ public final class AppState {
     public private(set) var filteredConversations: [Conversation] = []
     public let joinedContacts = JoinedContactStore.shared
     public private(set) var joinedContactsRevision: Int = 0
+    public private(set) var mediaDownloadRevision: Int = 0
     public var activeConversations: [Conversation] = []
     public private(set) var archivedConversations: [Conversation] = []
 
@@ -3099,6 +3100,7 @@ public final class AppState {
                 item.id == attachment.id ? item.updatingLocalPath(localPath) : item
             }
             try? await store.updateMessageAttachments(messageID: message.id, attachments: updatedAttachments)
+            mediaDownloadRevision &+= 1
             if let idx = messages.firstIndex(where: { $0.id == message.id }) {
                 messages[idx] = messages[idx].updatingAttachments(updatedAttachments)
             }

@@ -415,9 +415,11 @@ struct AddAccountSheet: View {
                 browserResult = result
                 identifier = result.identifier
                 fieldValues["email"] = result.identifier
-            } catch is CancellationError { }
-            catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin { }
-            catch { browserError = error.localizedDescription }
+            } catch is CancellationError {
+                browserError = L("Browser sign-in was cancelled.")
+            } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+                browserError = L("Browser sign-in was cancelled or closed.")
+            } catch { browserError = error.localizedDescription }
         }
     }
 

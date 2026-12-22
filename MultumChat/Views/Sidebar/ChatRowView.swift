@@ -71,7 +71,7 @@ struct ChatRowView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if let accountLabel {
+                if let accountLabel, conversation.providerID != .email {
                     Text(accountLabel)
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 6)
@@ -99,7 +99,8 @@ struct ChatRowView: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .frame(height: 50, alignment: .top)
+        .padding(.vertical, 2)
     }
 
     private var presenceRingColor: Color? {
