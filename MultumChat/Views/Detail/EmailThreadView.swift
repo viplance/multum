@@ -187,8 +187,9 @@ struct EmailPlainTextBodyView: View {
     @Binding var isExpanded: Bool
     @Binding var canExpand: Bool
 
+    @AppStorage("collapseLongMessages") private var collapseLongMessages = true
     private var canToggle: Bool {
-        text.count > Self.collapseThreshold
+        collapseLongMessages && text.count > Self.collapseThreshold
     }
 
     var body: some View {
@@ -236,8 +237,9 @@ struct EmailHTMLBodyView: View {
             || lower.contains("<head")
     }
 
+    @AppStorage("collapseLongMessages") private var collapseLongMessages = true
     private var canToggle: Bool {
-        contentHeight > Self.collapsedHeight + 20
+        collapseLongMessages && contentHeight > Self.collapsedHeight + 20
     }
 
     private var displayHeight: CGFloat {

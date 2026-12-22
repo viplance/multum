@@ -46,6 +46,7 @@ struct MessageBubbleView: View {
     @Environment(\.supportedReactions) private var supportedReactions
     var showProviderBadge: Bool = false
     var providerDescriptor: ProviderDescriptor? = nil
+    @AppStorage("collapseLongMessages") private var collapseLongMessages = true
     @State private var reactionUsageVersion = 0
     @State private var emailExpanded = false
     @State private var emailCanExpand = false
@@ -351,7 +352,10 @@ struct MessageBubbleView: View {
                             Text(MessageTimestampFormatter.format(message.timestamp))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            if emailCanExpand {
+                            if showProviderBadge {
+                                MessengerBadgeView(descriptor: providerDescriptor, fallbackID: message.providerID, size: 12)
+                            }
+                            if emailCanExpand && collapseLongMessages {
                                 EmailExpansionButton(isExpanded: $emailExpanded)
                             }
                             if message.isOutgoing {
@@ -359,9 +363,6 @@ struct MessageBubbleView: View {
                             }
                             if message.isPinned {
                                 Image(systemName: "pin.fill").font(.system(size: 9))
-                            }
-                            if showProviderBadge {
-                                MessengerBadgeView(descriptor: providerDescriptor, fallbackID: message.providerID, size: 12)
                             }
                         }
                     }
@@ -442,6 +443,9 @@ struct MessageBubbleView: View {
                             }
                         if message.providerID == .email, EmailHTMLBodyView.looksLikeHTML(message.body) {
                             EmailHTMLBodyView(html: message.body, isExpanded: $emailExpanded, canExpand: $emailCanExpand)
+                        } else if message.body.count > 500 {
+                            EmailPlainTextBodyView(text: message.body, isExpanded: $emailExpanded, canExpand: $emailCanExpand)
+                                .foregroundStyle(message.isOutgoing ? .white : .primary)
                         } else {
                             Text(mentionedBody)
                                 .environment(\.openURL, OpenURLAction { url in
@@ -476,18 +480,21 @@ struct MessageBubbleView: View {
                         Text(MessageTimestampFormatter.format(message.timestamp))
                             .font(.caption2)
                             .foregroundStyle((message.isOutgoing || usesFloatingMediaStyle) ? .white.opacity(usesFloatingMediaStyle ? 0.92 : 0.75) : .secondary)
-                        if message.isOutgoing {
-                            DeliveryStatusBadge(
-                                status: message.deliveryStatus,
-                                isOnBrandBackground: true
-                            )
-                        }
                         if showProviderBadge {
                             MessengerBadgeView(
                                 descriptor: providerDescriptor,
                                 fallbackID: message.providerID,
                                 size: 12
                             )
+                        }
+                        if message.isOutgoing {
+                            DeliveryStatusBadge(
+                                status: message.deliveryStatus,
+                                isOnBrandBackground: true
+                            )
+                        }
+                        if emailCanExpand && collapseLongMessages {
+                            EmailExpansionButton(isExpanded: $emailExpanded)
                         }
                     }
                     .padding(.trailing, message.isEdited ? 20 : 0)

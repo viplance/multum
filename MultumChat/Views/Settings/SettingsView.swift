@@ -23,6 +23,7 @@ struct SettingsView: View {
     @State private var nativeAuthAccount: Account?
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     @AppStorage("multum.videoPrefetchMaxMB") private var videoPrefetchMaxMB = 50
+    @AppStorage("collapseLongMessages") private var collapseLongMessages = true
     @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
     @AppStorage("multum.playVideosWithSound") private var playVideosWithSound = true
 
@@ -272,6 +273,13 @@ struct SettingsView: View {
                     }
                 }
                 Text(L("Choose the interface language or follow your macOS/iOS system language automatically."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(L("Messages")) {
+                Toggle(L("Collapse long messages"), isOn: $collapseLongMessages)
+                Text(L("Automatically collapse HTML emails and long messages to a compact preview."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

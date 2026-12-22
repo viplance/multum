@@ -139,7 +139,7 @@ struct ChatDetailView: View {
                 }
 
                 Group {
-                    if isEmailConversation {
+                    if isEmailConversation && !appState.isJoinedConversation(conversation) {
                         EmailThreadView(
                             messages: appState.messages,
                             onReplyToMessage: { message in

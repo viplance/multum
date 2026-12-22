@@ -72,6 +72,7 @@ type clientAPI interface {
 	NewChat(context.Context, string, []li.URN, li.SendMessageBody, []li.SendRenderContent, string) (*li.MessageSentResponse, error)
 	UploadMedia(context.Context, li.MediaUploadType, string, string, int, io.Reader) (li.URN, error)
 	EditMessage(context.Context, li.URN, li.SendMessageBody) error
+	RecallMessage(context.Context, li.URN) error
 	SendReaction(context.Context, li.URN, string) error
 	RemoveReaction(context.Context, li.URN, string) error
 	MarkConversationRead(context.Context, ...li.URN) (*li.MarkThreadReadResponse, error)
@@ -772,6 +773,32 @@ func (s *Session) send(ctx context.Context, remoteID, body, replyID string, rend
 }
 
 // EditText updates the existing message. A failed request must not change the local cache.
+func (s *Session) DeleteMessage(messageID string) error {
+	urn := li.NewURN(messageID)
+	if urn.IsEmpty() || !strings.HasPrefix(messageID, "urn:li:") {
+		return errors.New("LinkedIn message identifier is invalid")
+	}
+	ctx, cancel := context.WithTimeout(s.context(), 30*time.Second)
+	defer cancel()
+	client, self, err := s.ensureStarted(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	original, cached := s.messages[messageID]
+	s.mu.Unlock()
+	if cached && original.Sender.EntityURN.ID() != self.ID() {
+		return errors.New("Only your own LinkedIn messages can be deleted")
+	}
+	if err = client.RecallMessage(ctx, urn); err != nil {
+		return apiError(err)
+	}
+	s.mu.Lock()
+	delete(s.messages, messageID)
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *Session) EditText(messageID, body string) error {
 	body = strings.TrimSpace(body)
 	if body == "" {

@@ -56,6 +56,9 @@ private final class LinkedInNativeSession: @unchecked Sendable {
         if let error { throw error }
         return json
     }
+    func delete(_ messageID: String) throws {
+        try client.deleteMessage(messageID)
+    }
     func edit(_ messageID: String, body: String) throws {
         try client.editText(messageID, body: body)
     }
@@ -171,6 +174,11 @@ public actor LinkedInNativeService {
             try session.olderMessages(conversation.remoteID, beforeTimestamp: beforeTimestamp)
         }
         return try LinkedInNativeMapper.messages(json: json, account: account, conversation: conversation)
+    }
+    public func delete(account: Account, message: Message, credentials: AccountCredentials) async throws {
+        try await perform(account: account, credentials: credentials) { session in
+            try session.delete(message.remoteID)
+        }
     }
     public func edit(account: Account, message: Message, body: String, credentials: AccountCredentials) async throws {
         try await perform(account: account, credentials: credentials) { session in
