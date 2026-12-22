@@ -45,17 +45,11 @@ struct JoinedMessengerBadgesView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: max(4, size * 0.28), style: .continuous)
-                        .stroke(Color.black.opacity(0.85), lineWidth: 0.75)
+                        .stroke(
+                            (entries.count > 1 && !entry.isDisconnected ? Self.dotColor(for: entry.presence) : nil) ?? Color.black.opacity(0.85),
+                            lineWidth: (entries.count > 1 && !entry.isDisconnected && Self.dotColor(for: entry.presence) != nil) ? 2 : 0.75
+                        )
                 )
-                .overlay(alignment: .bottomTrailing) {
-                    if entries.count > 1, !entry.isDisconnected, let color = Self.dotColor(for: entry.presence) {
-                        Circle()
-                            .fill(color)
-                            .frame(width: dotSize, height: dotSize)
-                            .overlay(Circle().stroke(.background, lineWidth: 1.5))
-                            .offset(x: 2, y: 2)
-                    }
-                }
                 .offset(x: CGFloat(index) * step, y: yOffset)
                 .zIndex(Double(entries.count - index))
             }
