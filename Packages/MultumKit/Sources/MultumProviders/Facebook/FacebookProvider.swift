@@ -7,8 +7,9 @@ public struct FacebookProvider: LocalClientProvider, NativeAttachmentDownloading
         id: .facebook,
         displayName: "Facebook Messenger",
         shortName: "FB",
-        brandColorHex: "#0084FF",
+        brandColorHex: "#0866FF",
         sfSymbolName: "bubble.left.and.bubble.right.fill",
+        assetIconName: "MessengerIcon",
         authStrategy: .webSession,
         authFields: [
             AuthFieldDescriptor(key: "username", label: "Facebook Profile / Email", placeholder: "alex.rivera", isSecret: false, isRequired: false, isPrimaryIdentifier: true)
