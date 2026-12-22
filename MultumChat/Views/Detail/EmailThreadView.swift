@@ -12,6 +12,8 @@ import UIKit
 struct EmailThreadView: View {
     let messages: [Message]
     let onReplyToMessage: (Message) -> Void
+    var onDeleteMessage: ((Message) -> Void)? = nil
+    var onDeleteThread: (([Message]) -> Void)? = nil
 
     @State private var expandedMessages: Set<UUID> = []
     @State private var expandableMessages: Set<UUID> = []
@@ -49,6 +51,16 @@ struct EmailThreadView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.bottom, 4)
+                        .contextMenu {
+                            if let onDeleteThread {
+                                Button(role: .destructive) {
+                                    onDeleteThread(thread.nodes.map(\.message))
+                                } label: {
+                                    Label(L("Delete Email Thread"), systemImage: "trash")
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                        }
 
                         // Linked Reply Chain
                         ForEach(thread.nodes) { node in
@@ -117,6 +129,22 @@ struct EmailThreadView: View {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                                         .fill(node.message.isOutgoing ? Color.blue.opacity(0.10) : Color.secondary.opacity(0.08))
                                 )
+                                .contextMenu {
+                                    Button {
+                                        onReplyToMessage(node.message)
+                                    } label: {
+                                        Label(L("Reply"), systemImage: "arrowshape.turn.up.left")
+                                    }
+                                    if let onDeleteMessage {
+                                        Divider()
+                                        Button(role: .destructive) {
+                                            onDeleteMessage(node.message)
+                                        } label: {
+                                            Label(L("Delete Email"), systemImage: "trash")
+                                                .foregroundStyle(.red)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

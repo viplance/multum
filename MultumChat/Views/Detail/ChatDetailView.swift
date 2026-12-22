@@ -146,6 +146,16 @@ struct ChatDetailView: View {
                                 appState.replyTarget = message
                                 let baseSubj = EmailThreadingEngine.normalizedSubject(message.subject)
                                 draftSubject = baseSubj == "(no subject)" ? "" : "Re: \(baseSubj)"
+                            },
+                            onDeleteMessage: { msg in
+                                Task { await appState.deleteMessage(msg) }
+                            },
+                            onDeleteThread: { msgs in
+                                Task {
+                                    for msg in msgs {
+                                        await appState.deleteMessage(msg)
+                                    }
+                                }
                             }
                         )
                     } else {
