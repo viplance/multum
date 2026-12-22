@@ -220,8 +220,8 @@ private struct CalendarEventDetailView: View {
             }
             .accessibilityIdentifier("calendarEventDetails")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L("Done")) { dismiss() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L("Close")) { dismiss() }
                         .keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("calendarEventDoneButton")
                 }

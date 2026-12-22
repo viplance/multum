@@ -66,9 +66,6 @@ struct ConversationInformationView: View {
                         }
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
-                    if !activeConversation.isGroup, let peer = details.participants.first, !peer.isSelf {
-                        Button { message(peer) } label: { Label(L("Message"), systemImage: "bubble.left") }
-                    }
                 }
                 if !details.fields.isEmpty {
                     Section(L("Information")) { InformationFieldsView(fields: details.fields) }
@@ -109,12 +106,25 @@ struct ConversationInformationView: View {
                     Section { ProgressView() }
                 }
             }
+            #if os(macOS)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    Text(L(conversation.isGroup ? "Group info" : "Contact info"))
+                        .font(.headline)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.bar)
+            }
+            #else
             .navigationTitle(L(conversation.isGroup ? "Group info" : "Contact info"))
+            #endif
             .navigationDestination(for: ContactInformation.self) { contact in
                 ContactInformationView(contact: contact, conversation: conversation, onMessage: message)
             }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L("Close")) { dismiss() } }
             }
             .task(id: attempt) {
                 loading = true
@@ -132,7 +142,7 @@ struct ConversationInformationView: View {
         }
         .accessibilityIdentifier("conversation-information")
         #if os(macOS)
-        .frame(minWidth: 440, idealWidth: 500, minHeight: 480, idealHeight: 640)
+        .frame(minWidth: 440, idealWidth: 500, minHeight: activeConversation.isGroup ? 420 : 280, idealHeight: activeConversation.isGroup ? 540 : 340, maxHeight: 640)
         #endif
     }
 
@@ -197,9 +207,17 @@ private struct InformationFieldsView: View {
     let fields: [InformationField]
     var body: some View {
         ForEach(Array(Set(fields)).sorted { $0.label == $1.label ? $0.value < $1.value : $0.label < $1.label }) { field in
-            LabeledContent {
-                Text(field.value).textSelection(.enabled).multilineTextAlignment(.trailing)
-            } label: { Text(L(field.label)) }
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(L(field.label))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                Text(field.value)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
     }
 }

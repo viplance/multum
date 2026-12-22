@@ -608,6 +608,11 @@ struct ChatDetailView: View {
             // A nil size-change anchor preserves the viewport while reading history.
             // Switching to .top here moves the viewport when lazy rows resize.
             .defaultScrollAnchor(appState.isSelectedChatNearBottom ? .bottom : nil, for: .sizeChanges)
+            .task(id: conversation.id) {
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled, appState.isSelectedChatNearBottom else { return }
+                proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+            }
             .onGeometryChange(for: CGFloat.self) { geo in
                 geo.size.width
             } action: { _, newWidth in

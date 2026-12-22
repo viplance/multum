@@ -54,8 +54,8 @@ struct SettingsView: View {
             .navigationTitle(L("Multum Settings"))
             .toolbar {
                 if showsDoneButton {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(L("Done")) { dismiss() }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L("Close")) { dismiss() }
                             .accessibilityIdentifier("settingsDoneButton")
                     }
                 }
@@ -122,10 +122,11 @@ struct SettingsView: View {
                 Button {
                     showingAddAccount = true
                 } label: {
-                    Label(L("Add Messenger or Email Account"), systemImage: "plus.circle.fill")
+                    Label(L("Add account"), systemImage: "plus.circle.fill")
                         .font(.headline)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
                 .accessibilityIdentifier("settingsAddAccountButton")
                 Spacer()
             }
