@@ -6,31 +6,67 @@ struct ConversationInformationView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     let conversation: Conversation
+    @State private var activeConversationID: UUID?
     @State private var information: ConversationInformation?
     @State private var error: String?
     @State private var loading = true
     @State private var attempt = 0
 
-    private var details: ConversationInformation { information ?? appState.localConversationInformation(conversation) }
+    private var joinedMembers: [Conversation] { appState.joinedConversations(for: conversation) }
+    private var activeConversation: Conversation {
+        joinedMembers.first(where: { $0.id == activeConversationID }) ?? conversation
+    }
+    private var details: ConversationInformation { information ?? appState.localConversationInformation(activeConversation) }
 
     var body: some View {
         NavigationStack {
             List {
+                if joinedMembers.count > 1 {
+                    Section {
+                        HStack(spacing: 10) {
+                            Spacer(minLength: 0)
+                            ForEach(joinedMembers) { member in
+                                let desc = appState.registry.descriptor(for: member.providerID)
+                                let isSelected = member.id == activeConversation.id
+                                Button {
+                                    guard member.id != activeConversation.id else { return }
+                                    activeConversationID = member.id
+                                    information = nil
+                                    error = nil
+                                    loading = true
+                                    attempt += 1
+                                } label: {
+                                    MessengerBadgeView(descriptor: desc, fallbackID: member.providerID, size: 28)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                                        )
+                                        .opacity(isSelected ? 1.0 : 0.6)
+                                }
+                                .buttonStyle(.plain)
+                                .help(desc?.displayName ?? member.providerID.rawValue)
+                                .accessibilityLabel(desc?.displayName ?? member.providerID.rawValue)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
                 Section {
                     VStack(spacing: 12) {
-                        if !conversation.isGroup, let peer = details.participants.first {
-                            ContactInformationAvatar(contact: peer, conversation: conversation, size: 80)
+                        if !activeConversation.isGroup, let peer = details.participants.first {
+                            ContactInformationAvatar(contact: peer, conversation: activeConversation, size: 80)
                         } else {
-                            ConversationAvatarView(avatarURL: details.avatarURL, title: details.title, isGroup: conversation.isGroup,
-                                brandColorHex: appState.registry.descriptor(for: conversation.providerID)?.brandColorHex ?? "#3B82F6", size: 80)
+                            ConversationAvatarView(avatarURL: details.avatarURL, title: details.title, isGroup: activeConversation.isGroup,
+                                brandColorHex: appState.registry.descriptor(for: activeConversation.providerID)?.brandColorHex ?? "#3B82F6", size: 80)
                         }
                         Text(details.title).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-                        if let name = appState.registry.descriptor(for: conversation.providerID)?.displayName {
+                        if let name = appState.registry.descriptor(for: activeConversation.providerID)?.displayName {
                             Text(name).foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
-                    if !conversation.isGroup, let peer = details.participants.first, !peer.isSelf {
+                    if !activeConversation.isGroup, let peer = details.participants.first, !peer.isSelf {
                         Button { message(peer) } label: { Label(L("Message"), systemImage: "bubble.left") }
                     }
                 }

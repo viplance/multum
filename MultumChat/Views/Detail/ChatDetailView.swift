@@ -341,19 +341,14 @@ struct ChatDetailView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(conversation.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if let subtitle = conversation.displaySubtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
+            Text(
+                (conversation.isGroup && (conversation.participantCount ?? 0) > 0)
+                    ? "\(conversation.title) (\(conversation.participantCount!))"
+                    : conversation.title
+            )
+            .font(.headline)
+            .lineLimit(1)
+            .truncationMode(.tail)
         }
     }
 
