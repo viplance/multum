@@ -204,8 +204,12 @@ struct RoundVideoAttachmentView: View {
                         .shadow(color: .black.opacity(0.6), radius: 5)
                 }
                 if playback.duration > 0 {
-                    Circle().trim(from: 0, to: min(1, playback.position / playback.duration))
-                        .stroke(.white.opacity(0.85), lineWidth: 3).rotationEffect(.degrees(-90)).padding(2)
+                    let progress = min(1, playback.position / playback.duration)
+                    Circle().trim(from: 0, to: progress)
+                        .stroke(.white.opacity(0.85), lineWidth: 3)
+                        .rotationEffect(.degrees(-90))
+                        .padding(2)
+                        .animation(playback.isPlaying ? .linear(duration: 0.2) : nil, value: progress)
                 }
             }
             .frame(width: size, height: size).clipShape(Circle()).contentShape(Circle())

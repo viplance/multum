@@ -565,13 +565,8 @@ struct ChatDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 if appState.messages.isEmpty && appState.isLoadingMessages {
-                    VStack(spacing: 10) {
-                        ProgressView()
-                        Text(L("Loading messages..."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 240)
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 240)
                 } else {
                     LazyVStack(spacing: 10) {
                         if !appState.messages.isEmpty {

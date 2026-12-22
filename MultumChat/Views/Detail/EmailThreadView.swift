@@ -173,17 +173,18 @@ struct EmailExpansionButton: View {
     }
 }
 
-/// Renders plain-text email bodies, collapsing messages longer than 500 characters.
+/// Renders plain-text bodies, collapsing only when full height exceeds collapsed height by >30%.
 struct EmailPlainTextBodyView: View {
     let text: String
-    private static let collapseThreshold = 500
     private static let collapsedHeight: CGFloat = 200
+    private static let expandRatio: CGFloat = 1.3
+    @State private var fullHeight: CGFloat = 0
     @Binding var isExpanded: Bool
     @Binding var canExpand: Bool
 
     @AppStorage("collapseLongMessages") private var collapseLongMessages = true
     private var canToggle: Bool {
-        collapseLongMessages && text.count > Self.collapseThreshold
+        collapseLongMessages && fullHeight > Self.collapsedHeight * Self.expandRatio
     }
 
     var body: some View {
@@ -194,6 +195,20 @@ struct EmailPlainTextBodyView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(maxHeight: (canToggle && !isExpanded) ? Self.collapsedHeight : nil, alignment: .top)
                 .clipped()
+                .background(
+                    Text(text)
+                        .font(.body)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear
+                                    .onAppear { fullHeight = geo.size.height }
+                                    .onChange(of: geo.size.height) { _, h in fullHeight = h }
+                            }
+                        )
+                )
 
             if canToggle && !isExpanded {
                 LinearGradient(
@@ -233,7 +248,7 @@ struct EmailHTMLBodyView: View {
 
     @AppStorage("collapseLongMessages") private var collapseLongMessages = true
     private var canToggle: Bool {
-        collapseLongMessages && contentHeight > Self.collapsedHeight + 20
+        collapseLongMessages && contentHeight > Self.collapsedHeight * 1.3
     }
 
     private var displayHeight: CGFloat {

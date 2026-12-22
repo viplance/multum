@@ -286,8 +286,12 @@ struct MessageBubbleView: View {
             && message.replyToMessageID == nil
     }
 
+    private var isRoundVideoOnlyMessage: Bool {
+        message.attachments.count == 1 && message.attachments[0].isRoundVideo && !shouldRenderBodyText
+    }
+
     private var usesFloatingMediaStyle: Bool {
-        isStickerOnlyMessage || (message.attachments.count == 1 && message.attachments[0].isRoundVideo && !shouldRenderBodyText)
+        isStickerOnlyMessage || isRoundVideoOnlyMessage
     }
 
     private var resolvedGalleryItems: [MediaGalleryItem]? {
@@ -335,7 +339,7 @@ struct MessageBubbleView: View {
                     } label: {
                         Text(message.senderName)
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color(hex: brandHex))
+                            .foregroundStyle(Color(hex: message.providerID.rawValue == "slack" ? "#6A406F" : brandHex))
                             .padding(.horizontal, 4)
                     }
                     .buttonStyle(.plain)
@@ -443,7 +447,7 @@ struct MessageBubbleView: View {
                             }
                         if message.providerID == .email, EmailHTMLBodyView.looksLikeHTML(message.body) {
                             EmailHTMLBodyView(html: message.body, isExpanded: $emailExpanded, canExpand: $emailCanExpand)
-                        } else if message.body.count > 500 {
+                        } else if message.body.count > 200 || message.body.contains("\n") {
                             EmailPlainTextBodyView(text: message.body, isExpanded: $emailExpanded, canExpand: $emailCanExpand)
                                 .foregroundStyle(message.isOutgoing ? .white : .primary)
                         } else {
@@ -507,6 +511,7 @@ struct MessageBubbleView: View {
                             }
                         }
                     )
+                    .padding(.top, isRoundVideoOnlyMessage ? -18 : 0)
                     }
                 }
                 .padding(.horizontal, usesFloatingMediaStyle ? 4 : 12)
@@ -603,6 +608,7 @@ struct MessageBubbleView: View {
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(.top, isRoundVideoOnlyMessage ? -26 : 0)
                     .id(Self.reactionScrollAnchor(for: message.id))
                     .task(id: reactionRevealToken) {
                         guard reactionRevealToken != nil else { return }
