@@ -74,7 +74,7 @@ struct CalendarAgendaView: View {
                     .accessibilityIdentifier("calendarSourceIssues")
                 }
                 if appState.calendarAgenda.events.isEmpty && (!appState.calendarAgenda.hasLoaded || appState.calendarAgenda.isLoading) {
-                    ProgressView(L("Loading events…"))
+                    ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityIdentifier("calendarLoadingIndicator")
                 } else if appState.calendarAgenda.events.isEmpty {

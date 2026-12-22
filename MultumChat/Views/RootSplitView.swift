@@ -90,7 +90,7 @@ struct RootSplitView: View {
                     ChatDetailView(conversation: conversation)
                         .id(conversation.id)
                 } else if !appState.hasCompletedInitialLoad {
-                    ProgressView("Loading chats...")
+                    ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if appState.accounts.isEmpty {
                     ContentUnavailableView {
@@ -149,7 +149,7 @@ private struct OpeningPersonalChatView: View {
                         Button(L("Back")) { Task { await appState.cancelOpeningPersonalConversation() } }
                     }
                 } else {
-                    ProgressView(L("Opening chat..."))
+                    ProgressView()
                         .accessibilityIdentifier("opening-personal-chat-progress")
                 }
             }

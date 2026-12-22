@@ -10,7 +10,7 @@ import UIKit
 #endif
 
 private let desktopSafariUserAgent =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15"
 
 /// Each ordinary sign-in starts in a fresh ephemeral browser. Recovery uses the saved account session.
 struct WebAuthSheet: View {
@@ -85,7 +85,7 @@ struct WebAuthSheet: View {
                     Divider()
                 }
                 if isPreparingWebSession {
-                    ProgressView("Preparing sign-in…")
+                    ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     IsolatedWebView(url: recoverySession?.url ?? loginURL, dataStore: dataStore, holder: webViewHolder, recoverySession: recoverySession)
@@ -341,6 +341,33 @@ struct WebAuthSheet: View {
             }
             return candidates.contains { TeamsSessionRenewal.isTeamsHost($0.url?.host) } ? .loadingSession : .waiting
 
+        case .slack:
+            let url = webView.url?.absoluteString.lowercased() ?? ""
+            guard url.contains("app.slack.com/client") else { return .waiting }
+            let js = """
+            (() => {
+                try {
+                    const raw = localStorage.getItem('localConfig_v2');
+                    if (!raw) return 'loading';
+                    const cfg = JSON.parse(raw);
+                    if (cfg && cfg.teams) {
+                        for (const team of Object.values(cfg.teams)) {
+                            if (team && typeof team.token === 'string' && team.token.startsWith('xoxc-')) {
+                                return 'ready';
+                            }
+                        }
+                    }
+                    return 'loading';
+                } catch (e) {
+                    return 'waiting';
+                }
+            })();
+            """
+            let state = await evalString(js, in: webView)
+            if state == "ready" { return .authenticated }
+            if state == "loading" { return .loadingSession }
+            return .waiting
+
         case .zoom:
             guard !webViewHolder.uiDelegate.hasOpenPopups else { return .waiting }
             let js = """
@@ -466,6 +493,54 @@ struct WebAuthSheet: View {
             }
         } else {
             for cookie in cookies { map[cookie.name] = cookie.value }
+        }
+        if descriptor.id == .slack, let webView = webViewHolder.webView {
+            let tokenJS = """
+            (() => {
+                try {
+                    const raw = localStorage.getItem('localConfig_v2');
+                    if (raw) {
+                        const cfg = JSON.parse(raw);
+                        if (cfg && cfg.teams) {
+                            for (const team of Object.values(cfg.teams)) {
+                                if (team && typeof team.token === 'string' && team.token.startsWith('xoxc-')) {
+                                    return JSON.stringify({ token: team.token, teamId: team.id || '', teamName: team.name || '' });
+                                }
+                            }
+                        }
+                    }
+                    if (window.TS && window.TS.boot_data && typeof window.TS.boot_data.api_token === 'string' && window.TS.boot_data.api_token.startsWith('xoxc-')) {
+                        return JSON.stringify({ token: window.TS.boot_data.api_token, teamId: window.TS.boot_data.team_id || '', teamName: '' });
+                    }
+                    for (let i = 0; i < localStorage.length; i++) {
+                        const val = localStorage.getItem(localStorage.key(i) || '') || '';
+                        const m = val.match(/xoxc-[A-Za-z0-9-]+/);
+                        if (m) return JSON.stringify({ token: m[0], teamId: '', teamName: '' });
+                    }
+                    return null;
+                } catch (e) {
+                    return null;
+                }
+            })();
+            """
+            let rawToken = await evalString(tokenJS, in: webView)
+            Logger(subsystem: "enotix.MultumChat", category: "WebAuthSheet").notice("Slack token extraction: found=\((rawToken != nil), privacy: .public) url=\(webView.url?.host ?? "nil", privacy: .public)")
+            if let raw = rawToken,
+               let data = raw.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+               let token = obj["token"], !token.isEmpty {
+                map["token"] = token
+                if let dCookie = cookies.first(where: { $0.name == "d" && $0.domain.hasSuffix("slack.com") })?.value
+                    ?? cookies.first(where: { $0.name == "d" })?.value {
+                    map["cookie_d"] = dCookie
+                }
+                if let teamName = obj["teamName"], !teamName.isEmpty {
+                    map["team"] = teamName
+                }
+                if let teamId = obj["teamId"], !teamId.isEmpty {
+                    map["team_id"] = teamId
+                }
+            }
         }
         if descriptor.id == .googleChat {
             statusText = "Checking Google Chat API and message history…"
@@ -668,6 +743,30 @@ struct WebAuthSheet: View {
             let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
 
+        case .slack:
+            let script = """
+            (() => {
+                try {
+                    const raw = localStorage.getItem('localConfig_v2');
+                    if (!raw) return null;
+                    const cfg = JSON.parse(raw);
+                    if (cfg && cfg.teams) {
+                        for (const team of Object.values(cfg.teams)) {
+                            if (team && team.name) return team.name;
+                        }
+                    }
+                    return null;
+                } catch (e) {
+                    return null;
+                }
+            })();
+            """
+            guard let result = await evalString(script, in: webView) else {
+                return nil
+            }
+            let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+
         case .zoom:
             let script = """
             (() => {
@@ -746,6 +845,12 @@ private final class WebAuthUIDelegate: NSObject, WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard navigationAction.targetFrame == nil else { return nil }
+        if let targetURL = navigationAction.request.url,
+           let host = targetURL.host?.lowercased(),
+           host.hasSuffix("slack.com") {
+            webView.load(navigationAction.request)
+            return nil
+        }
         // Return a real child WebView so OAuth keeps window.opener and closes only the child.
         configuration.websiteDataStore = webView.configuration.websiteDataStore
         let popup = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 720), configuration: configuration)
@@ -900,7 +1005,7 @@ private final class WebAuthNavigationDelegate: NSObject, WKNavigationDelegate {
 private func makeConfiguredWebView(url: URL, dataStore: WKWebsiteDataStore, holder: WebViewHolder, recoverySession: (any WebAccountRecoverySession)?) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = dataStore
-    config.applicationNameForUserAgent = "Version/18.3 Safari/605.1.15"
+    config.applicationNameForUserAgent = "Version/26.2 Safari/605.1.15"
     config.defaultWebpagePreferences.preferredContentMode = .desktop
     recoverySession?.configure(config)
 
