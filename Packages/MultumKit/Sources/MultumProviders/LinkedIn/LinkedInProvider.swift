@@ -10,6 +10,7 @@ public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading
         shortName: "IN",
         brandColorHex: "#0A66C2",
         sfSymbolName: "briefcase.fill",
+        assetIconName: "LinkedInIcon",
         authStrategy: .webSession,
         authFields: [
             AuthFieldDescriptor(key: "profileSlug", label: "LinkedIn Handle / Email", placeholder: "alex-rivera-eng", isSecret: false, isRequired: false, isPrimaryIdentifier: true),
