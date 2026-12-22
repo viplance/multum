@@ -111,7 +111,7 @@ struct ChatRowPreviewContent: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            } else if split.isAttachment {
+            } else if split.isAttachment && media == nil && (preview.lowercased().hasSuffix("photo") || preview.lowercased().hasSuffix("фото")) {
                 EmptyView()
             } else {
                 Text(TGSStickerDecoder.humanReadablePreview(preview))

@@ -15,7 +15,7 @@ struct ChatRowView: View {
     var combinedPresence: UserPresence? = nil
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             ZStack(alignment: .bottomTrailing) {
                 ConversationAvatarView(
                     avatarURL: conversation.avatarURL,
@@ -99,7 +99,7 @@ struct ChatRowView: View {
                 }
             }
         }
-        .frame(height: 50, alignment: .top)
+        .frame(height: 50, alignment: .center)
         .padding(.vertical, 2)
     }
 
