@@ -1067,6 +1067,51 @@ public actor SQLiteStore {
     }
 
     /// Keeps the local row identity even when a server echo arrived before send completed.
+    /// Removes stuck outgoing `local-...` rows when a confirmed outgoing message
+    /// (non-local `remote_id`, status `sent`/`delivered`/`read`) with matching body,
+    /// attachment count/filenames, and nearby timestamp exists in the same conversation.
+    @discardableResult
+    public func removeConfirmedLocalDuplicates(conversationID: UUID, maxTimeSkew: TimeInterval = 120) throws -> Int {
+        let cutoff = Date().addingTimeInterval(-86_400)
+        let messages = try fetchMessages(conversationID: conversationID, limit: 100).filter { $0.timestamp >= cutoff }
+        let confirmed = messages.filter {
+            $0.isOutgoing
+                && !$0.remoteID.hasPrefix("local-")
+                && ($0.deliveryStatus == .sent || $0.deliveryStatus == .delivered || $0.deliveryStatus == .read)
+        }
+        guard !confirmed.isEmpty else { return 0 }
+        let locals = messages.filter {
+            $0.isOutgoing
+                && $0.remoteID.hasPrefix("local-")
+                && ($0.deliveryStatus == .sending || $0.deliveryStatus == .failed)
+        }
+        guard !locals.isEmpty else { return 0 }
+
+        func signature(_ m: Message) -> (body: String, attachments: [String]) {
+            let body = m.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            let files = m.attachments.map { "\($0.filename)|\($0.mimeType)" }.sorted()
+            return (body, files)
+        }
+
+        let confirmedSigs = confirmed.map { ($0.timestamp, signature($0)) }
+        var removed = 0
+        for local in locals {
+            let sig = signature(local)
+            // Never deduplicate completely empty messages with no attachments.
+            guard !sig.body.isEmpty || !sig.attachments.isEmpty else { continue }
+            let matched = confirmedSigs.contains { ts, cSig in
+                abs(ts.timeIntervalSince(local.timestamp)) <= maxTimeSkew
+                    && cSig.body == sig.body
+                    && cSig.attachments == sig.attachments
+            }
+            if matched {
+                try deleteMessage(id: local.id)
+                removed += 1
+            }
+        }
+        return removed
+    }
+
     public func confirmOutgoingMessage(_ message: Message, oldRemoteID: String) throws {
         try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
         do {

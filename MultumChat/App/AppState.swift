@@ -581,7 +581,7 @@ public final class AppState {
             combined.append(contentsOf: msgs)
         }
         combined.sort { $0.timestamp < $1.timestamp }
-        return combined
+        return combined.count > limit ? Array(combined.suffix(limit)) : combined
     }
 
     public var selectedConversation: Conversation? {
@@ -691,6 +691,23 @@ public final class AppState {
                 messages = loaded
             }
             cacheMessages(loaded, for: id)
+            // Clean up any stuck local-... duplicates off the critical path so the writer
+            // SQLite actor never blocks initial message rendering.
+            if let primary = conversations.first(where: { $0.id == id }) {
+                let memberIDs = joinedConversations(for: primary).map(\.id)
+                Task { @MainActor [weak self] in
+                    guard let self, let store = self.store else { return }
+                    var removedAny = false
+                    for memberID in memberIDs {
+                        if let removed = try? await store.removeConfirmedLocalDuplicates(conversationID: memberID), removed > 0 {
+                            removedAny = true
+                        }
+                    }
+                    if removedAny, self.selectedConversationID == id {
+                        await self.refreshSelectedMessages(conversationID: id)
+                    }
+                }
+            }
             // Publish the local page before any Keychain, native bridge, receipt,
             // media or AI work can occupy the main actor. This task is not on
             // the critical path of selecting a conversation.
