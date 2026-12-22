@@ -1702,6 +1702,97 @@ public actor SQLiteStore {
         return results
     }
 
+    /// Removes `localPath` entries from `messages.attachments_json` when they point under `directoryPrefix`
+    /// or no longer exist on disk, so UI views immediately know to re-download or show a placeholder.
+    public func clearLocalAttachmentPaths(under directoryPrefix: String? = nil) throws {
+        let selectStmt = try prepare("SELECT id, attachments_json FROM messages WHERE attachments_json LIKE '%localPath%';")
+        defer { sqlite3_finalize(selectStmt) }
+
+        var updates: [(id: String, json: String)] = []
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        let fm = FileManager.default
+
+        while sqlite3_step(selectStmt) == SQLITE_ROW {
+            guard let id = colText(selectStmt, 0),
+                  let attJSON = colText(selectStmt, 1),
+                  let attachments = try? decoder.decode([MessageAttachment].self, from: Data(attJSON.utf8)) else {
+                continue
+            }
+            var changed = false
+            let cleaned = attachments.map { att -> MessageAttachment in
+                guard let localPath = att.localPath, !localPath.isEmpty else { return att }
+                let shouldClear: Bool
+                if let prefix = directoryPrefix {
+                    shouldClear = localPath.hasPrefix(prefix) || !fm.fileExists(atPath: localPath)
+                } else {
+                    shouldClear = !fm.fileExists(atPath: localPath)
+                }
+                if shouldClear {
+                    changed = true
+                    return MessageAttachment(
+                        id: att.id,
+                        filename: att.filename,
+                        mimeType: att.mimeType,
+                        byteSize: att.byteSize,
+                        localPath: nil,
+                        thumbnailPath: att.thumbnailPath.flatMap { path in
+                            if let prefix = directoryPrefix, path.hasPrefix(prefix) { return nil }
+                            return fm.fileExists(atPath: path) ? path : nil
+                        },
+                        remotePayload: att.remotePayload,
+                        isRoundVideo: att.isRoundVideo
+                    )
+                }
+                return att
+            }
+            if changed, let data = try? encoder.encode(cleaned), let newJSON = String(data: data, encoding: .utf8) {
+                updates.append((id: id, json: newJSON))
+            }
+        }
+
+        guard !updates.isEmpty else { return }
+        let updateStmt = try prepare("UPDATE messages SET attachments_json = ? WHERE id = ?;")
+        defer { sqlite3_finalize(updateStmt) }
+        try Self.executeRaw(db: db, sql: "BEGIN TRANSACTION;")
+        do {
+            for item in updates {
+                sqlite3_reset(updateStmt)
+                sqlite3_clear_bindings(updateStmt)
+                sqlite3_bind_text(updateStmt, 1, item.json, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(updateStmt, 2, item.id, -1, SQLITE_TRANSIENT)
+                if sqlite3_step(updateStmt) != SQLITE_DONE {
+                    throw SQLiteStoreError.stepFailed(lastErrorMessage())
+                }
+            }
+            try Self.executeRaw(db: db, sql: "COMMIT;")
+        } catch {
+            try? Self.executeRaw(db: db, sql: "ROLLBACK;")
+            throw error
+        }
+    }
+
+    /// Clears all locally cached messages, FTS index, and conversations while preserving configured accounts.
+    public func clearMessageCache() throws {
+        try Self.executeRaw(db: db, sql: "BEGIN TRANSACTION;")
+        do {
+            try Self.executeRaw(db: db, sql: "DELETE FROM messages_fts;")
+            try Self.executeRaw(db: db, sql: "DELETE FROM messages;")
+            try Self.executeRaw(db: db, sql: "DELETE FROM conversations;")
+            try Self.executeRaw(db: db, sql: "COMMIT;")
+        } catch {
+            try? Self.executeRaw(db: db, sql: "ROLLBACK;")
+            throw error
+        }
+        try vacuum()
+    }
+
+    /// Reclaims unused space in the SQLite database file and truncates the WAL log.
+    public func vacuum() throws {
+        try? Self.executeRaw(db: db, sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+        try Self.executeRaw(db: db, sql: "VACUUM;")
+    }
+
     private func colText(_ stmt: OpaquePointer?, _ index: Int32) -> String? {
         guard sqlite3_column_type(stmt, index) != SQLITE_NULL,
               let cStr = sqlite3_column_text(stmt, index) else {

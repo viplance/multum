@@ -3489,6 +3489,108 @@ public final class AppState {
         return "\(sender): \(trimmedPreview)"
     }
 
+    // MARK: - Cache Management
+
+    private static var attachmentsDirectoryURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("MultumChat/Attachments", isDirectory: true)
+    }
+
+    public struct CacheUsage: Sendable, Equatable {
+        public let attachmentsBytes: Int64
+        public let sqliteBytes: Int64
+    }
+
+    public func computeCacheUsage() async -> CacheUsage {
+        let attURL = Self.attachmentsDirectoryURL
+        let dbPath = await store?.path
+        return await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            var attBytes: Int64 = 0
+            if let enumerator = fm.enumerator(
+                at: attURL,
+                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                for case let fileURL as URL in enumerator {
+                    guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                          values.isRegularFile == true,
+                          let size = values.fileSize else { continue }
+                    attBytes += Int64(size)
+                }
+            }
+
+            var dbBytes: Int64 = 0
+            if let dbPath {
+                for candidate in [dbPath, dbPath + "-wal", dbPath + "-shm"] {
+                    if let attrs = try? fm.attributesOfItem(atPath: candidate),
+                       let size = attrs[.size] as? NSNumber {
+                        dbBytes += size.int64Value
+                    }
+                }
+            }
+            return CacheUsage(attachmentsBytes: attBytes, sqliteBytes: dbBytes)
+        }.value
+    }
+
+    public func clearAttachmentsCache() async {
+        let attURL = Self.attachmentsDirectoryURL
+        let prefix = attURL.path
+        await Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            if let items = try? fm.contentsOfDirectory(at: attURL, includingPropertiesForKeys: nil) {
+                for item in items {
+                    try? fm.removeItem(at: item)
+                }
+            }
+            try? fm.createDirectory(at: attURL, withIntermediateDirectories: true)
+        }.value
+
+        try? await store?.clearLocalAttachmentPaths(under: prefix)
+
+        // Update in-memory messages so open chats immediately drop stale file paths
+        let fm = FileManager.default
+        for idx in messages.indices {
+            let msg = messages[idx]
+            guard !msg.attachments.isEmpty else { continue }
+            var changed = false
+            let cleaned = msg.attachments.map { att -> MessageAttachment in
+                guard let localPath = att.localPath,
+                      localPath.hasPrefix(prefix) || !fm.fileExists(atPath: localPath) else {
+                    return att
+                }
+                changed = true
+                return MessageAttachment(
+                    id: att.id,
+                    filename: att.filename,
+                    mimeType: att.mimeType,
+                    byteSize: att.byteSize,
+                    localPath: nil,
+                    thumbnailPath: att.thumbnailPath.flatMap { path in
+                        if path.hasPrefix(prefix) { return nil }
+                        return fm.fileExists(atPath: path) ? path : nil
+                    },
+                    remotePayload: att.remotePayload,
+                    isRoundVideo: att.isRoundVideo
+                )
+            }
+            if changed {
+                messages[idx] = msg.updatingAttachments(cleaned)
+            }
+        }
+        mediaDownloadRevision &+= 1
+    }
+
+    public func clearSQLiteCache() async {
+        try? await store?.clearMessageCache()
+        conversations = []
+        messages = []
+        selectedConversationID = nil
+        mediaDownloadRevision &+= 1
+        await syncNow()
+    }
+
     private static func databasePath(fileName: String) -> String {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory

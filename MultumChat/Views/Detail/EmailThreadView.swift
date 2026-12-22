@@ -53,11 +53,8 @@ struct EmailThreadView: View {
                         .padding(.bottom, 4)
                         .contextMenu {
                             if let onDeleteThread {
-                                Button(role: .destructive) {
+                                Button(L("Delete Email Thread"), systemImage: "trash", role: .destructive) {
                                     onDeleteThread(thread.nodes.map(\.message))
-                                } label: {
-                                    Label(L("Delete Email Thread"), systemImage: "trash")
-                                        .foregroundStyle(.red)
                                 }
                             }
                         }
@@ -137,11 +134,8 @@ struct EmailThreadView: View {
                                     }
                                     if let onDeleteMessage {
                                         Divider()
-                                        Button(role: .destructive) {
+                                        Button(L("Delete Email"), systemImage: "trash", role: .destructive) {
                                             onDeleteMessage(node.message)
-                                        } label: {
-                                            Label(L("Delete Email"), systemImage: "trash")
-                                                .foregroundStyle(.red)
                                         }
                                     }
                                 }

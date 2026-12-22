@@ -5,10 +5,17 @@ import MultumProviders
 private enum SettingsTab: String, CaseIterable, Identifiable {
     case accounts = "Accounts"
     case config = "Config"
+    case cache = "Cache"
     case system = "System"
 
     var id: String { rawValue }
     @MainActor var localizedTitle: String { L(rawValue) }
+}
+
+private enum CacheClearTarget: String, Identifiable {
+    case attachments
+    case sqlite
+    var id: String { rawValue }
 }
 
 struct SettingsView: View {
@@ -26,6 +33,10 @@ struct SettingsView: View {
     @AppStorage("collapseLongMessages") private var collapseLongMessages = true
     @AppStorage("multum.autoPlayVideosEnabled") private var autoPlayVideosEnabled = true
     @AppStorage("multum.playVideosWithSound") private var playVideosWithSound = true
+    @State private var cacheUsage: AppState.CacheUsage?
+    @State private var isLoadingCache = false
+    @State private var isClearingCache = false
+    @State private var pendingCacheClear: CacheClearTarget?
 
     var body: some View {
         NavigationStack {
@@ -47,6 +58,8 @@ struct SettingsView: View {
                     accountsTab
                 case .config:
                     configTab
+                case .cache:
+                    cacheTab
                 case .system:
                     intelligenceAndPerformanceTab
                 }
@@ -331,6 +344,96 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var cacheTab: some View {
+        Form {
+            Section(L("Local Cache")) {
+                cacheRow(
+                    title: L("Attachments"),
+                    subtitle: L("Downloaded images, videos, and files. Deleted items will re-download when needed."),
+                    bytes: cacheUsage?.attachmentsBytes,
+                    target: .attachments
+                )
+                cacheRow(
+                    title: L("SQLite Database"),
+                    subtitle: L("Locally cached messages, conversations, and search index. Accounts stay signed in and re-sync automatically."),
+                    bytes: cacheUsage?.sqliteBytes,
+                    target: .sqlite
+                )
+            }
+        }
+        .formStyle(.grouped)
+        .task {
+            await refreshCacheUsage()
+        }
+        .confirmationDialog(
+            pendingCacheClear == .attachments ? L("Clear Attachments Cache?") : L("Clear SQLite Database?"),
+            isPresented: Binding(
+                get: { pendingCacheClear != nil },
+                set: { if !$0 { pendingCacheClear = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = pendingCacheClear {
+                Button(L("Clear"), role: .destructive) {
+                    pendingCacheClear = nil
+                    Task {
+                        isClearingCache = true
+                        switch target {
+                        case .attachments:
+                            await appState.clearAttachmentsCache()
+                        case .sqlite:
+                            await appState.clearSQLiteCache()
+                        }
+                        await refreshCacheUsage()
+                        isClearingCache = false
+                    }
+                }
+            }
+            Button(L("Cancel"), role: .cancel) {
+                pendingCacheClear = nil
+            }
+        } message: {
+            if pendingCacheClear == .attachments {
+                Text(L("All downloaded media files will be removed from disk. Messages stay intact and media will re-download when opened."))
+            } else {
+                Text(L("All locally stored messages and conversations will be deleted and re-synced from your connected accounts. Your accounts remain signed in."))
+            }
+        }
+    }
+
+    private func cacheRow(title: String, subtitle: String, bytes: Int64?, target: CacheClearTarget) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            if isLoadingCache || bytes == nil {
+                ProgressView()
+                    .controlSize(.small)
+            } else if let bytes {
+                Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Button(L("Clear"), role: .destructive) {
+                pendingCacheClear = target
+            }
+            .buttonStyle(.bordered)
+            .disabled(isClearingCache || (bytes ?? 0) == 0)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func refreshCacheUsage() async {
+        isLoadingCache = true
+        cacheUsage = await appState.computeCacheUsage()
+        isLoadingCache = false
     }
 
     private var intelligenceAndPerformanceTab: some View {
