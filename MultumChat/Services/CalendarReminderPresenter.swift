@@ -75,7 +75,7 @@ public final class CalendarReminderPresenter {
 
     private func evaluate(events: [CalendarEvent], now: Date) {
         guard isEnabled else {
-            if panel != nil { dismiss() }
+            if !activeReminders.isEmpty { dismiss() }
             return
         }
         let nonAllDay = events.filter { !$0.isAllDay && $0.end > now }

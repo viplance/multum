@@ -164,6 +164,15 @@ struct ChatDetailView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: appState.messages.isEmpty ? .center : .top) {
+                    if isEmailConversation && appState.isLoadingMessages {
+                        ProgressView()
+                            .padding(12)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .accessibilityLabel(L("Loading messages"))
+                            .accessibilityIdentifier("email-message-loading")
+                    }
+                }
 
                 Divider()
                 if isSelectionMode {

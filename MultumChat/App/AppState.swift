@@ -630,6 +630,12 @@ public final class AppState {
         do {
             accounts = try await store.fetchAccounts()
             conversations = try await store.fetchConversations()
+            for index in conversations.indices {
+                if let pending = pendingEmailReads[conversations[index].id],
+                   conversations[index].lastMessageAt <= pending.latest {
+                    conversations[index].unreadCount = 0
+                }
+            }
             dbStats = try await store.statsSummary()
             if let selID = selectedConversationID {
                 let generation = conversationSelectionGeneration
@@ -640,7 +646,6 @@ public final class AppState {
                     messages = loaded
                 }
                 cacheMessages(loaded, for: selID)
-                await updateSmartReplies(for: loaded, conversationID: selID)
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
                 if isSelectedChatNearBottom,
                    let selConv = conversations.first(where: { $0.id == selID }),
@@ -648,6 +653,7 @@ public final class AppState {
                    ConversationReadPolicy.canMarkRead(selConv, messages: loaded) {
                     await markVisibleConversationRead()
                 }
+                await updateSmartReplies(for: loaded, conversationID: selID)
             }
         } catch {
             lastSyncBanner = error.localizedDescription
@@ -813,6 +819,7 @@ public final class AppState {
                                     self.messages = persisted
                                 }
                                 self.cacheMessages(persisted, for: id)
+                                self.isLoadingMessages = false
                                 await self.markVisibleConversationRead()
                                 await self.updateSmartReplies(for: persisted, conversationID: id)
                             }
@@ -839,10 +846,47 @@ public final class AppState {
         }
     }
 
+    // Keep an optimistic email receipt independent of chat selection and suppress
+    // duplicate requests while its network acknowledgement is outstanding.
+    private var pendingEmailReads: [UUID: (unread: Int, latest: Date)] = [:]
+
     private func markVisibleConversationRead() async {
         guard isSelectedChatNearBottom, let conversation = selectedConversation,
               ConversationReadPolicy.canMarkRead(conversation, messages: messages), let store else { return }
         let displayed = messages
+        if conversation.providerID == .email,
+           let account = account(for: conversation.accountID), !account.isDemo,
+           let provider = registry.provider(for: account.providerID) {
+            guard conversation.unreadCount > 0, pendingEmailReads[conversation.id] == nil else { return }
+            let id = conversation.id
+            pendingEmailReads[id] = (conversation.unreadCount, conversation.lastMessageAt)
+            if let index = conversations.firstIndex(where: { $0.id == id }) { conversations[index].unreadCount = 0 }
+            let credentials = keychain.load(for: account.id)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    try await store.markConversationRead(conversationID: id)
+                    try await provider.markConversationRead(account: account, conversation: conversation,
+                                                            messages: displayed, credentials: credentials)
+                    if let current = try await store.fetchConversations(accountID: account.id).first(where: { $0.id == id }),
+                       current.lastMessageAt <= conversation.lastMessageAt {
+                        try await store.markConversationRead(conversationID: id)
+                    }
+                    self.pendingEmailReads.removeValue(forKey: id)
+                } catch {
+                    let pending = self.pendingEmailReads[id]
+                    let stored = try? await store.fetchConversations(accountID: account.id).first(where: { $0.id == id })
+                    let unread = max(pending?.unread ?? conversation.unreadCount, stored?.unreadCount ?? 0)
+                    try? await store.setConversationUnreadCount(conversationID: id, unreadCount: unread)
+                    if let index = self.conversations.firstIndex(where: { $0.id == id }) {
+                        self.conversations[index].unreadCount = unread
+                    }
+                    self.pendingEmailReads.removeValue(forKey: id)
+                    self.lastSyncBanner = "Email read status: \(error.localizedDescription)"
+                }
+            }
+            return
+        }
         try? await store.markConversationRead(conversationID: conversation.id)
         guard selectedConversationID == conversation.id else { return }
         if let index = conversations.firstIndex(where: { $0.id == conversation.id }) { conversations[index].unreadCount = 0 }

@@ -46,18 +46,14 @@ struct EmailThreadView: View {
                             Text(thread.subject)
                                 .font(.headline)
                             Spacer()
-                            Text("\(thread.nodes.count) message\(thread.nodes.count == 1 ? "" : "s")")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.bottom, 4)
-                        .contextMenu {
-                            if let onDeleteThread {
-                                Button(L("Delete Email Thread"), systemImage: "trash", role: .destructive) {
-                                    onDeleteThread(thread.nodes.map(\.message))
-                                }
+                            if thread.nodes.count > 1 {
+                                Text("\(thread.nodes.count) messages")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                         }
+                        .padding(.bottom, 4)
+
 
                         // Linked Reply Chain
                         ForEach(thread.nodes) { node in
@@ -126,19 +122,38 @@ struct EmailThreadView: View {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                                         .fill(node.message.isOutgoing ? Color.blue.opacity(0.10) : Color.secondary.opacity(0.08))
                                 )
-                                .contextMenu {
-                                    Button {
-                                        onReplyToMessage(node.message)
-                                    } label: {
-                                        Label(L("Reply"), systemImage: "arrowshape.turn.up.left")
-                                    }
-                                    if let onDeleteMessage {
-                                        Divider()
-                                        Button(L("Delete Email"), systemImage: "trash", role: .destructive) {
-                                            onDeleteMessage(node.message)
+                                .contentShape(Rectangle())
+                                .nativeReactionContextMenu(
+                                    priority: 1,
+                                    onReact: nil,
+                                    onReactionUsed: nil,
+                                    macItems: {
+                                        var items: [ContextMenuItemSpec] = [
+                                            .action(title: L("Reply"), systemImage: "arrowshape.turn.up.left") {
+                                                onReplyToMessage(node.message)
+                                            }
+                                        ]
+                                        if let onDeleteMessage {
+                                            items += [.divider, .action(title: L("Delete Email"), systemImage: "trash", isDestructive: true) {
+                                                onDeleteMessage(node.message)
+                                            }]
                                         }
+                                        return items
+                                    },
+                                    fallbackMenu: {
+                                        AnyView(Group {
+                                            Button { onReplyToMessage(node.message) } label: {
+                                                Label(L("Reply"), systemImage: "arrowshape.turn.up.left")
+                                            }
+                                            if let onDeleteMessage {
+                                                Divider()
+                                                Button(L("Delete Email"), systemImage: "trash", role: .destructive) {
+                                                    onDeleteMessage(node.message)
+                                                }
+                                            }
+                                        })
                                     }
-                                }
+                                )
                             }
                         }
                     }
@@ -146,6 +161,38 @@ struct EmailThreadView: View {
                     .background(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
+                    .nativeReactionContextMenu(
+                        onReact: nil,
+                        onReactionUsed: nil,
+                        macItems: {
+                            if thread.nodes.count == 1, let message = thread.nodes.first?.message {
+                                guard let onDeleteMessage else { return [] }
+                                return [.action(title: L("Delete Email"), systemImage: "trash", isDestructive: true) {
+                                    onDeleteMessage(message)
+                                }]
+                            }
+                            guard thread.nodes.count > 1, let onDeleteThread else { return [] }
+                            return [.action(title: L("Delete Email Thread"), systemImage: "trash", isDestructive: true) {
+                                onDeleteThread(thread.nodes.map(\.message))
+                            }]
+                        },
+                        fallbackMenu: {
+                            AnyView(Group {
+                                if thread.nodes.count == 1, let message = thread.nodes.first?.message {
+                                    if let onDeleteMessage {
+                                        Button(L("Delete Email"), systemImage: "trash", role: .destructive) {
+                                            onDeleteMessage(message)
+                                        }
+                                    }
+                                } else if thread.nodes.count > 1, let onDeleteThread {
+                                    Button(L("Delete Email Thread"), systemImage: "trash", role: .destructive) {
+                                        onDeleteThread(thread.nodes.map(\.message))
+                                    }
+                                }
+                            })
+                        }
                     )
                 }
             }

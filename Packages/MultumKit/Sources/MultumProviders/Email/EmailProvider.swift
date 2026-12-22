@@ -273,13 +273,16 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
         guard !account.isDemo else { return }
         if EmailOAuthAPI.service(account) != nil {
             try await oauth.markRead(account: account, credentials: credentials, messages: messages)
+            await EmailInboxCache.shared.markSeen(accountID: account.id, uids: Set(messages.map { $0.remoteID.replacingOccurrences(of: "imap-", with: "", options: .anchored) }))
             return
         }
         let email = account.config["email"] ?? account.accountIdentifier
         let imapHost = account.config["imapHost"] ?? ""
         let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
         let password = credentials.secrets["password"] ?? ""
-        guard !imapHost.isEmpty, !password.isEmpty else { return }
+        guard !imapHost.isEmpty, !password.isEmpty else {
+            throw ProviderError.missingCredentials("IMAP host and app password are required to update read status.")
+        }
 
         let uids = messages.compactMap { msg -> String? in
             guard msg.remoteID.hasPrefix("imap-") else { return nil }
@@ -289,6 +292,7 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
         guard !uids.isEmpty else { return }
         let imap = IMAPClient(host: imapHost, port: imapPort)
         try await imap.markMessagesSeen(username: email, password: password, uids: uids)
+        await EmailInboxCache.shared.markSeen(accountID: account.id, uids: Set(uids))
     }
 
     public func disconnect(account: Account) async {}
@@ -322,7 +326,7 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
     }
 }
 
-private actor EmailInboxCache {
+actor EmailInboxCache {
     static let shared = EmailInboxCache()
 
     private struct Entry {
@@ -331,11 +335,44 @@ private actor EmailInboxCache {
     }
 
     private var entries: [UUID: Entry] = [:]
+    private var inFlight: [UUID: (id: UUID, generation: Int, task: Task<[ParsedEmailEnvelope], Error>)] = [:]
+    private var readGeneration: [UUID: Int] = [:]
+    private var recentlyRead: [UUID: Set<String>] = [:]
+
+    func markSeen(accountID: UUID, uids: Set<String>) {
+        readGeneration[accountID, default: 0] += 1
+        recentlyRead[accountID, default: []].formUnion(uids)
+        if let entry = entries[accountID] {
+            let envelopes = entry.envelopes.map { envelope in
+                var updated = envelope
+                if uids.contains(updated.uid) { updated.isUnread = false }
+                return updated
+            }
+            entries[accountID] = Entry(fetchedAt: entry.fetchedAt, envelopes: envelopes)
+        }
+    }
+
+    private func reconcile(_ envelopes: [ParsedEmailEnvelope], accountID: UUID, generation: Int) -> [ParsedEmailEnvelope] {
+        guard generation != readGeneration[accountID, default: 0] else { return envelopes }
+        return envelopes.map { envelope in
+            var updated = envelope
+            if recentlyRead[accountID, default: []].contains(updated.uid) { updated.isUnread = false }
+            return updated
+        }
+    }
     func invalidate(accountID: UUID) { entries.removeValue(forKey: accountID) }
     private let ttl: TimeInterval = 12
-    func fetchOAuth(accountID: UUID, load: @Sendable () async throws -> [ParsedEmailEnvelope]) async throws -> [ParsedEmailEnvelope] {
+    func fetchOAuth(accountID: UUID, load: @escaping @Sendable () async throws -> [ParsedEmailEnvelope]) async throws -> [ParsedEmailEnvelope] {
         if let cached = entries[accountID], Date().timeIntervalSince(cached.fetchedAt) < ttl { return cached.envelopes }
-        let envelopes = try await load()
+        let flight: (id: UUID, generation: Int, task: Task<[ParsedEmailEnvelope], Error>)
+        if let existing = inFlight[accountID] {
+            flight = existing
+        } else {
+            flight = (UUID(), readGeneration[accountID, default: 0], Task { try await load() })
+            inFlight[accountID] = flight
+        }
+        defer { if inFlight[accountID]?.id == flight.id { inFlight.removeValue(forKey: accountID) } }
+        let envelopes = reconcile(try await flight.task.value, accountID: accountID, generation: flight.generation)
         entries[accountID] = Entry(fetchedAt: Date(), envelopes: envelopes)
         return envelopes
     }
@@ -347,12 +384,9 @@ private actor EmailInboxCache {
         username: String,
         password: String
     ) async throws -> [ParsedEmailEnvelope] {
-        if let cached = entries[accountID], Date().timeIntervalSince(cached.fetchedAt) < ttl {
-            return cached.envelopes
+        try await fetchOAuth(accountID: accountID) {
+            let client = IMAPClient(host: host, port: port)
+            return try await client.fetchRecentInbox(username: username, password: password)
         }
-        let client = IMAPClient(host: host, port: port)
-        let envelopes = try await client.fetchRecentInbox(username: username, password: password)
-        entries[accountID] = Entry(fetchedAt: Date(), envelopes: envelopes)
-        return envelopes
     }
 }
