@@ -3054,11 +3054,24 @@ public final class AppState {
                payload.hasPrefix("https://") {
                 let creds = keychain.load(for: acc.id)
                 if TeamsChatServiceClient.hasNativeToken(creds) {
-                    localPath = try await TeamsChatServiceClient.downloadAttachment(
-                        remoteURL: payload,
-                        filename: attachment.filename,
-                        credentials: creds
-                    )
+                    do {
+                        localPath = try await TeamsChatServiceClient.downloadAttachment(
+                            remoteURL: payload,
+                            filename: attachment.filename,
+                            credentials: creds
+                        )
+                    } catch {
+                        let msg = error.localizedDescription
+                        guard msg.contains("graphShare=401") || msg.contains("mtBearer=401") else { throw error }
+                        let renewed = try await TeamsSessionRenewal.shared.credentials(
+                            account: acc, supplied: creds, force: true, keychain: keychain
+                        )
+                        localPath = try await TeamsChatServiceClient.downloadAttachment(
+                            remoteURL: payload,
+                            filename: attachment.filename,
+                            credentials: renewed
+                        )
+                    }
                 } else {
                     localPath = try await nativeProtocols.downloadAttachment(
                         account: acc,

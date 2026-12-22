@@ -143,6 +143,17 @@ struct EmailHTMLBodyView: View {
 }
 
 #if os(macOS)
+/// Forwards scroll wheel events to the outer chat ScrollView so HTML emails never trap scrolling.
+private final class NonScrollingEmailWKWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        if let parent = enclosingScrollView {
+            parent.scrollWheel(with: event)
+        } else {
+            nextResponder?.scrollWheel(with: event)
+        }
+    }
+}
+
 private struct EmailHTMLWebView: NSViewRepresentable {
     let html: String
     @Binding var contentHeight: CGFloat
@@ -152,7 +163,7 @@ private struct EmailHTMLWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = NonScrollingEmailWKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         return webView

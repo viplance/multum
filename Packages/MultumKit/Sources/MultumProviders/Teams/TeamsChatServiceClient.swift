@@ -1380,6 +1380,38 @@ public enum TeamsChatServiceClient: Sendable {
         requireImageContent: Bool = false
     ) async throws -> Data {
         var headerVariants: [(String, [(String, String)])] = []
+        var statuses: [String] = []
+        if let host = url.host?.lowercased(), host.hasSuffix(".sharepoint.com") {
+            if let graphToken, !graphToken.isEmpty {
+                let encoded = Data(url.absoluteString.utf8)
+                    .base64EncodedString()
+                    .replacingOccurrences(of: "+", with: "-")
+                    .replacingOccurrences(of: "/", with: "_")
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "="))
+                if let shareURL = URL(string: "https://graph.microsoft.com/v1.0/shares/u!\(encoded)/driveItem/content") {
+                    var shareReq = URLRequest(url: shareURL)
+                    shareReq.httpMethod = "GET"
+                    shareReq.timeoutInterval = 15
+                    shareReq.setValue("Bearer \(graphToken)", forHTTPHeaderField: "Authorization")
+                    do {
+                        let (data, response) = try await URLSession.shared.data(for: shareReq)
+                        if let http = response as? HTTPURLResponse {
+                            let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+                            if (200..<300).contains(http.statusCode), !data.isEmpty, !ct.contains("text/html") {
+                                return data
+                            }
+                            statuses.append("graphShare=\(http.statusCode)(\(ct))")
+                        } else {
+                            statuses.append("graphShare=nonHTTP")
+                        }
+                    } catch {
+                        statuses.append("graphShare=err:\(error.localizedDescription)")
+                    }
+                }
+            } else {
+                statuses.append("graphShare=no-token")
+            }
+        }
         if url.host?.lowercased() == "graph.microsoft.com" {
             if let graphToken, !graphToken.isEmpty {
                 headerVariants.append(("graph", [("Authorization", "Bearer \(graphToken)")]))
@@ -1416,7 +1448,6 @@ public enum TeamsChatServiceClient: Sendable {
             }
         }
 
-        var statuses: [String] = []
         for (tag, headers) in headerVariants {
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
