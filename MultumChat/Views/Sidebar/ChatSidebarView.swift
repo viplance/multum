@@ -224,14 +224,24 @@ struct ChatSidebarView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(connectedDescriptors) { desc in
-                                FilterChip(
-                                    title: desc.shortName,
-                                    colorHex: desc.brandColorHex,
-                                    isSelected: appState.selectedProviderFilter == desc.id,
-                                    isDimmed: appState.isProviderDisconnected(desc.id)
-                                ) {
-                                    appState.selectedProviderFilter = (appState.selectedProviderFilter == desc.id) ? nil : desc.id
+                                let isSelected = appState.selectedProviderFilter == desc.id
+                                Button {
+                                    appState.selectedProviderFilter = isSelected ? nil : desc.id
+                                } label: {
+                                    MessengerBadgeView(
+                                        descriptor: desc,
+                                        fallbackID: desc.id,
+                                        size: 24,
+                                        isDimmed: appState.isProviderDisconnected(desc.id)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                                    )
+                                    .opacity(appState.selectedProviderFilter == nil || isSelected ? 1.0 : 0.65)
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(desc.displayName)
                                 .hoverTooltip(desc.displayName)
                             }
                         }
