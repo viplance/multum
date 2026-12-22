@@ -78,6 +78,8 @@ struct RootSplitView: View {
     private var navigationContent: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             ChatSidebarView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(columnVisibility == .detailOnly ? "sidebar-hidden" : "sidebar-visible")
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
         } detail: {
             Group {
