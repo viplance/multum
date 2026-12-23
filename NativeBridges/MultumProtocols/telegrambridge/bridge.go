@@ -1873,6 +1873,7 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 		var lastTopMsgID int
 		var lastTopDate int
 
+		var topBatch []messageDTO
 		for _, dlgClass := range dialogs {
 			dlg, isDlg := dlgClass.(*tg.Dialog)
 			if !isDlg {
@@ -1943,11 +1944,14 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 				HasSubchats:          hasSubchats,
 				Presence:             presence,
 			})
-			if rawMsg, hasRaw := topRaw[remoteID]; hasRaw && !hasSubchats {
+			if rawMsg, hasRaw := topRaw[remoteID]; hasRaw && !hasSubchats && !archivedFlag {
 				if dto, valid := t.convertMessage(ctx, remoteID, rawMsg, entities, false); valid {
-					t.emitMessages([]messageDTO{dto})
+					topBatch = append(topBatch, dto)
 				}
 			}
+		}
+		if len(topBatch) > 0 {
+			t.emitMessages(topBatch)
 		}
 
 		if len(dialogs) < pageSize || lastDlgRemoteID == "" || lastTopMsgID == 0 || lastTopMsgID == offsetID {

@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import ImageIO
 import AVFoundation
@@ -124,7 +125,8 @@ struct ChatRowPreviewContent: View {
                     }
                 }
             } else if split.isAttachment && (preview.lowercased().contains("photo") || preview.lowercased().contains("фото") || preview.lowercased().contains("video") || preview.lowercased().contains("видео")) {
-                EmptyView()
+                Color.clear
+                    .frame(height: 1)
             } else {
                 Text(TGSStickerDecoder.humanReadablePreview(preview))
                     .font(.caption)
@@ -133,14 +135,39 @@ struct ChatRowPreviewContent: View {
             }
         }
         .task(id: mediaRefreshID) {
-            guard split.isAttachment else { media = nil; return }
+            let log = Logger(subsystem: "enotix.MultumChat", category: "ChatRowDiag")
+            let isTarget = conversation.title.contains("Чебуреки")
+            if isTarget {
+                log.info("task start title=\(conversation.title, privacy: .public) split=\(split.isAttachment) preview=\(preview, privacy: .public) key=\(mediaRefreshID, privacy: .public)")
+            }
+            guard split.isAttachment else {
+                if isTarget { log.warning("exit: split.isAttachment is false") }
+                media = nil
+                return
+            }
             let key = mediaRefreshID as NSString
             if let cached = ChatRowMediaCache.shared.object(forKey: key) {
                 media = cached.value
+                if isTarget { log.info("cache hit imgs=\(cached.value.images.count) vids=\(cached.value.videos.count)") }
             }
-            let attachments = await appState.latestMediaOnlyAttachments(conversationID: conversation.id)
-            guard !Task.isCancelled else { return }
+            let attachments: [MessageAttachment]
+            if conversation.id == appState.selectedConversationID,
+               let last = appState.messages.last,
+               !last.attachments.isEmpty {
+                attachments = last.attachments
+                if isTarget { log.info("source=selectedMessages count=\(attachments.count)") }
+            } else {
+                attachments = await appState.latestMediaOnlyAttachments(conversationID: conversation.id)
+                if isTarget { log.info("source=store count=\(attachments.count)") }
+            }
+            guard !Task.isCancelled else {
+                if isTarget { log.warning("exit: task cancelled after fetch") }
+                return
+            }
             let built = ChatRowMedia(attachments: attachments)
+            if isTarget {
+                log.info("built imgs=\(built.images.count) vids=\(built.videos.count) firstPath=\(built.images.first?.path ?? "nil", privacy: .public)")
+            }
             ChatRowMediaCache.shared.setObject(ChatRowMediaBox(built), forKey: key)
             media = built
         }

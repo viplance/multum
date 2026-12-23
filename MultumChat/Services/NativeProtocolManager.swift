@@ -454,12 +454,21 @@ public final class NativeProtocolManager {
 
         case .telegram:
             guard let session = telegramSessions[account.id], session.isConnected else {
+                protocolLogger.warning("Telegram downloadAttachment skipped: not connected msg=\(messageRemoteID, privacy: .public)")
                 throw ProviderError.networkFailure("Telegram session is not connected yet.")
             }
             let filename = attachment.filename
-            return try await Task.detached(priority: .userInitiated) {
-                try session.downloadMedia(messageRemoteID: messageRemoteID, filename: filename, remotePayload: payload)
-            }.value
+            protocolLogger.info("Telegram downloadMedia start msg=\(messageRemoteID, privacy: .public) file=\(filename, privacy: .public)")
+            do {
+                let path = try await Task.detached(priority: .userInitiated) {
+                    try session.downloadMedia(messageRemoteID: messageRemoteID, filename: filename, remotePayload: payload)
+                }.value
+                protocolLogger.info("Telegram downloadMedia ok msg=\(messageRemoteID, privacy: .public) file=\(filename, privacy: .public) path=\(path, privacy: .public)")
+                return path
+            } catch {
+                protocolLogger.error("Telegram downloadMedia failed msg=\(messageRemoteID, privacy: .public) file=\(filename, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                throw error
+            }
 
         default:
             throw ProviderError.networkFailure("On-demand media download is not available for \(account.providerID.rawValue).")

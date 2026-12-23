@@ -341,6 +341,7 @@ public final class AppState {
     private var pendingNativePersistence: Task<Void, Never>?
     private var reloadDebounceTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private var prefetchConversationID: UUID?
     private var activeTeamsPollTask: Task<Void, Never>?
     private var unreadPrefetchTask: Task<Void, Never>?
     private var unreadPrefetchTimestamps: [UUID: Date] = [:]
@@ -402,13 +403,16 @@ public final class AppState {
             engineStatusText = await intelligenceEngine.engineStatus
             await reloadAll()
             hasCompletedInitialLoad = true
-            scheduleUnreadConversationsPrefetch()
 
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
                 syncWebAccounts()
                 for account in accounts where !account.isDemo { startLiveReceiverIfNeeded(account: account) }
                 startActiveTeamsChatPolling()
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                self?.scheduleUnreadConversationsPrefetch()
             }
 
             await syncCoordinator?.startPeriodicSync { [weak self] summary in
@@ -430,8 +434,10 @@ public final class AppState {
     private func startActiveTeamsChatPolling() {
         activeTeamsPollTask?.cancel()
         activeTeamsPollTask = Task { [weak self] in
+            var tick = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
+                tick &+= 1
                 guard !Task.isCancelled, let self else { break }
                 guard let conv = self.selectedConversation,
                       let acc = self.account(for: conv.accountID),
@@ -440,11 +446,13 @@ public final class AppState {
                     continue
                 }
                 if conv.providerID == .telegram {
-                    let tailIDs = Set(self.messages.suffix(20).map(\.id))
-                    if !tailIDs.isEmpty {
-                        await self.refreshVisibleReactions(conversationID: conv.id, visibleMessageIDs: tailIDs)
+                    // Live MTProto push handles new messages; only short-poll reactions every ~9s.
+                    if tick % 3 == 0 {
+                        let tailIDs = Set(self.messages.suffix(20).map(\.id))
+                        if !tailIDs.isEmpty {
+                            await self.refreshVisibleReactions(conversationID: conv.id, visibleMessageIDs: tailIDs)
+                        }
                     }
-                    self.nativeProtocols.syncMessages(account: acc, conversation: conv)
                     continue
                 }
                 guard conv.providerID == .teams,
@@ -2452,8 +2460,15 @@ public final class AppState {
                 conversationID: conv.id,
                 providerID: providerID
             )
+            if providerID == .telegram {
+                Logger(subsystem: "enotix.MultumChat", category: "TelegramDiag").info("persistNativeMessages enter conv=\(convRemoteID, privacy: .public) convID=\(conv.id.uuidString, privacy: .public) selected=\(self.selectedConversationID?.uuidString ?? "nil", privacy: .public) mapped=\(mapped.count)")
+            }
             if !mapped.isEmpty {
-                try? await store.upsertMessages(mapped)
+                do {
+                    try await store.upsertMessages(mapped)
+                } catch {
+                    Logger(subsystem: "enotix.MultumChat", category: "TelegramDiag").error("upsertMessages failed conv=\(convRemoteID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
                 if let latest = mapped.max(by: { $0.timestamp < $1.timestamp }),
                    latest.timestamp >= conv.lastMessageAt {
                     var updatedConv = conv
@@ -3649,7 +3664,11 @@ public final class AppState {
     }
 
     private func scheduleMediaPrefetch(for conversationID: UUID) {
+        if prefetchConversationID == conversationID, let existing = prefetchTask, !existing.isCancelled {
+            return
+        }
         prefetchTask?.cancel()
+        prefetchConversationID = conversationID
         let recentMessages = Array(messages.suffix(25).reversed())
         var candidates: [(Message, MessageAttachment)] = []
         let maxVideoMB = UserDefaults.standard.object(forKey: "multum.videoPrefetchMaxMB") as? Int ?? 50
@@ -3677,6 +3696,11 @@ public final class AppState {
         guard !candidates.isEmpty else { return }
 
         prefetchTask = Task { @MainActor [weak self] in
+            defer {
+                if self?.prefetchConversationID == conversationID {
+                    self?.prefetchTask = nil
+                }
+            }
             guard let self else { return }
             for (msg, att) in candidates {
             if Task.isCancelled || self.selectedConversationID != conversationID {
@@ -3688,6 +3712,7 @@ public final class AppState {
 }
 
     private func scheduleUnreadConversationsPrefetch() {
+        let visibleIDs = Set(filteredConversations.prefix(20).map(\.id))
         let nowUnread = conversations
             .filter { conv in
                 conv.unreadCount > 0
@@ -3695,17 +3720,29 @@ public final class AppState {
                     && !refreshingAccountIDs.contains(conv.accountID)
                     && unreadPrefetchTimestamps[conv.id] != conv.lastMessageAt
             }
-            .sorted { $0.lastMessageAt > $1.lastMessageAt }
-            .prefix(15)
+            .sorted { lhs, rhs in
+                let lhsVisible = visibleIDs.contains(lhs.id)
+                let rhsVisible = visibleIDs.contains(rhs.id)
+                if lhsVisible != rhsVisible { return lhsVisible }
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                return lhs.lastMessageAt > rhs.lastMessageAt
+            }
+            .prefix(20)
 
         guard !nowUnread.isEmpty else { return }
         let queue = Array(nowUnread)
         unreadPrefetchTask?.cancel()
         unreadPrefetchTask = Task(priority: .utility) { @MainActor [weak self] in
+            defer { self?.unreadPrefetchTask = nil }
             guard let self else { return }
             let maxVideoMB = UserDefaults.standard.object(forKey: "multum.videoPrefetchMaxMB") as? Int ?? 50
             let maxVideoBytes = Int64(max(0, maxVideoMB)) * 1_048_576
             for conv in queue {
+                guard !Task.isCancelled else { break }
+                // Priority 1: yield while the open chat is actively downloading media.
+                while !self.downloadingAttachmentIDs.isEmpty && !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(300))
+                }
                 guard !Task.isCancelled else { break }
                 if self.refreshingAccountIDs.contains(conv.accountID) { continue }
                 guard let acc = self.account(for: conv.accountID), !acc.isDemo,
