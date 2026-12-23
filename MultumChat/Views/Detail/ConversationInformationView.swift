@@ -37,10 +37,7 @@ struct ConversationInformationView: View {
                                     attempt += 1
                                 } label: {
                                     MessengerBadgeView(descriptor: desc, fallbackID: member.providerID, size: 28)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
-                                        )
+                                        .saturation(isSelected ? 1.0 : 0.0)
                                         .opacity(isSelected ? 1.0 : 0.6)
                                 }
                                 .buttonStyle(.plain)

@@ -238,10 +238,7 @@ struct ChatSidebarView: View {
                                         size: 24,
                                         isDimmed: appState.isProviderDisconnected(desc.id)
                                     )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
-                                    )
+                                    .saturation(appState.selectedProviderFilter == nil || isSelected ? 1.0 : 0.0)
                                     .opacity(appState.selectedProviderFilter == nil || isSelected ? 1.0 : 0.65)
                                 }
                                 .buttonStyle(.plain)
