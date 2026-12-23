@@ -342,6 +342,8 @@ public final class AppState {
     private var reloadDebounceTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var activeTeamsPollTask: Task<Void, Never>?
+    private var unreadPrefetchTask: Task<Void, Never>?
+    private var unreadPrefetchTimestamps: [UUID: Date] = [:]
     private var bufferedConversationsByAccount: [UUID: [NativeConversationUpdate]] = [:]
     private var bufferedMessagesByAccount: [UUID: [(ProviderID, [NativeMessagePayload])]] = [:]
 
@@ -400,6 +402,7 @@ public final class AppState {
             engineStatusText = await intelligenceEngine.engineStatus
             await reloadAll()
             hasCompletedInitialLoad = true
+            scheduleUnreadConversationsPrefetch()
 
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
@@ -419,6 +422,7 @@ public final class AppState {
             }
         } catch {
             hasCompletedInitialLoad = true
+            scheduleUnreadConversationsPrefetch()
             lastSyncBanner = "Storage error: \(error.localizedDescription)"
         }
     }
@@ -430,11 +434,19 @@ public final class AppState {
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, let self else { break }
                 guard let conv = self.selectedConversation,
-                      conv.providerID == .teams,
                       let acc = self.account(for: conv.accountID),
                       !acc.isDemo,
-                      let provider = self.registry.provider(for: .teams),
                       let store = self.store else {
+                    continue
+                }
+                if conv.providerID == .telegram {
+                    let tailIDs = Set(self.messages.suffix(20).map(\.id))
+                    guard !tailIDs.isEmpty else { continue }
+                    await self.refreshVisibleReactions(conversationID: conv.id, visibleMessageIDs: tailIDs)
+                    continue
+                }
+                guard conv.providerID == .teams,
+                      let provider = self.registry.provider(for: .teams) else {
                     continue
                 }
                 let creds = self.keychain.load(for: acc.id)
@@ -2470,11 +2482,14 @@ public final class AppState {
             self.activeOlderLoadToken = nil
             let fetchLimit = max(self.messages.count, self.initialMessagePageSize)
             let updated = (try? await fetchMergedMessages(for: selID, limit: fetchLimit, using: store)) ?? self.messages
-            if self.messages != updated {
-                self.messages = updated
+            guard self.selectedConversationID == selID else { return }
+            if !updated.isEmpty || self.messages.isEmpty {
+                if self.messages != updated {
+                    self.messages = updated
+                }
+                self.cacheMessages(updated, for: selID)
+                self.hasMoreLocalMessagesByConversation[selID] = updated.count >= fetchLimit
             }
-            self.cacheMessages(updated, for: selID)
-            self.hasMoreLocalMessagesByConversation[selID] = updated.count >= fetchLimit
             await self.updateSmartReplies(for: updated, conversationID: selID)
             guard selectedConversationID == selID else { return }
             self.scheduleMediaPrefetch(for: selID)
@@ -3619,10 +3634,74 @@ public final class AppState {
         prefetchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             for (msg, att) in candidates {
-                if Task.isCancelled || self.selectedConversationID != conversationID {
-                    break
+            if Task.isCancelled || self.selectedConversationID != conversationID {
+                break
+            }
+            _ = await self.downloadAttachment(message: msg, attachment: att)
+        }
+    }
+}
+
+    private func scheduleUnreadConversationsPrefetch() {
+        let nowUnread = conversations
+            .filter { conv in
+                conv.unreadCount > 0
+                    && conv.id != selectedConversationID
+                    && !refreshingAccountIDs.contains(conv.accountID)
+                    && unreadPrefetchTimestamps[conv.id] != conv.lastMessageAt
+            }
+            .sorted { $0.lastMessageAt > $1.lastMessageAt }
+            .prefix(15)
+
+        guard !nowUnread.isEmpty else { return }
+        let queue = Array(nowUnread)
+        unreadPrefetchTask?.cancel()
+        unreadPrefetchTask = Task(priority: .utility) { @MainActor [weak self] in
+            guard let self else { return }
+            let maxVideoMB = UserDefaults.standard.object(forKey: "multum.videoPrefetchMaxMB") as? Int ?? 50
+            let maxVideoBytes = Int64(max(0, maxVideoMB)) * 1_048_576
+            for conv in queue {
+                guard !Task.isCancelled else { break }
+                if self.refreshingAccountIDs.contains(conv.accountID) { continue }
+                guard let acc = self.account(for: conv.accountID), !acc.isDemo,
+                      let store = self.store else { continue }
+
+                self.unreadPrefetchTimestamps[conv.id] = conv.lastMessageAt
+                if acc.providerID == .telegram {
+                    self.nativeProtocols.connect(account: acc)
+                    self.nativeProtocols.syncMessages(account: acc, conversation: conv)
+                } else if let provider = self.registry.provider(for: acc.providerID) {
+                    let creds = self.keychain.load(for: acc.id)
+                    if let fetched = try? await provider.syncMessages(account: acc, conversation: conv, credentials: creds),
+                       !fetched.isEmpty {
+                        try? await store.upsertMessages(fetched)
+                    }
                 }
-                _ = await self.downloadAttachment(message: msg, attachment: att)
+
+                // Prefetch photos & compact videos for the newest unread messages in this chat.
+                let recent = (try? await store.fetchMessages(conversationID: conv.id, limit: 15)) ?? []
+                var mediaCount = 0
+                for msg in recent.reversed() {
+                    guard !Task.isCancelled else { break }
+                    for att in msg.attachments {
+                        guard mediaCount < 6 else { break }
+                        let hasFile = att.localPath.map { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) } ?? false
+                        let hasPayload = att.remotePayload.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+                        guard !hasFile && hasPayload else { continue }
+                        let isImage = AttachmentBubbleCard.isImageFile(att)
+                        let isVideo = maxVideoBytes > 0
+                            && AttachmentBubbleCard.isVideoFile(att)
+                            && att.byteSize > 0
+                            && att.byteSize <= maxVideoBytes
+                        if isImage || isVideo {
+                            _ = await self.downloadAttachment(message: msg, attachment: att)
+                            mediaCount += 1
+                        }
+                    }
+                }
+
+                // Yield between conversations to keep UI scrolling/input responsive.
+                try? await Task.sleep(for: .milliseconds(450))
             }
         }
     }

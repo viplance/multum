@@ -39,10 +39,9 @@ struct SettingsView: View {
     @State private var pendingCacheClear: CacheClearTarget?
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
+        let content = VStack(spacing: 0) {
                 if showsDoneButton {
-                    PopupHeaderView(title: L("Multum Settings")) { dismiss() }
+                    PopupHeaderView(title: L("Settings")) { dismiss() }
                         .accessibilityIdentifier("settingsDoneButton")
                     Divider()
                 }
@@ -70,9 +69,6 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("")
-            #if os(macOS)
-            .toolbar(.hidden)
-            #endif
             .sheet(isPresented: $showingAddAccount) {
                 AddAccountSheet()
                     .environment(appState)
@@ -126,7 +122,11 @@ struct SettingsView: View {
                     }
                 }
             }
-        }
+        #if os(macOS)
+        return content
+        #else
+        return NavigationStack { content }
+        #endif
     }
 
     private var accountsTab: some View {

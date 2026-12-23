@@ -1834,6 +1834,7 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 			preview string
 		}
 		topMessages := make(map[string]dialogTopInfo)
+		topRaw := make(map[string]tg.MessageClass)
 		for _, msgClass := range mod.GetMessages() {
 			switch msg := msgClass.(type) {
 			case *tg.Message:
@@ -1844,6 +1845,7 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 						date:    msg.GetDate(),
 						preview: previewFromTGMessage(msg),
 					}
+					topRaw[key] = msgClass
 				}
 			case *tg.MessageService:
 				key := peerRemoteID(msg.GetPeerID())
@@ -1857,6 +1859,7 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 						date:    msg.GetDate(),
 						preview: previewText,
 					}
+					topRaw[key] = msgClass
 				}
 			}
 		}
@@ -1940,6 +1943,11 @@ func (t *TelegramClient) syncDialogsFolder(ctx context.Context, folderID int, li
 				HasSubchats:          hasSubchats,
 				Presence:             presence,
 			})
+			if rawMsg, hasRaw := topRaw[remoteID]; hasRaw && !hasSubchats {
+				if dto, valid := t.convertMessage(ctx, remoteID, rawMsg, entities, false); valid {
+					t.emitMessages([]messageDTO{dto})
+				}
+			}
 		}
 
 		if len(dialogs) < pageSize || lastDlgRemoteID == "" || lastTopMsgID == 0 || lastTopMsgID == offsetID {
