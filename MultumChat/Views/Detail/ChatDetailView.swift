@@ -188,7 +188,7 @@ struct ChatDetailView: View {
         }
         .sheet(item: $previewItem) { item in
             let gallery = mediaGalleryItems(including: item)
-            AttachmentPreviewSheet(items: gallery.items, initialIndex: gallery.initialIndex)
+            AttachmentPreviewSheet(items: gallery.items, initialIndex: gallery.initialIndex, appState: appState)
         }
         .sheet(item: $pendingForwardPayload) { payload in
             ForwardPickerSheet(payload: payload) { recipients in
@@ -1116,7 +1116,7 @@ struct ChatDetailView: View {
                     || AttachmentPreviewItem.isVideoAttachment(att, url: fileURL)
                 guard isMedia else { continue }
                 seenIDs.insert(att.id)
-                collected.append(AttachmentPreviewItem(id: att.id, attachment: att, fileURL: fileURL, timestamp: msg.timestamp))
+                collected.append(AttachmentPreviewItem(id: att.id, attachment: att, fileURL: fileURL, timestamp: msg.timestamp, message: msg))
             }
         }
         if let existingIdx = collected.firstIndex(where: { $0.id == tapped.id || $0.fileURL == tapped.fileURL }) {
@@ -1133,7 +1133,7 @@ struct ChatDetailView: View {
     private func openAttachmentPreview(_ item: AttachmentPreviewItem) {
         let gallery = mediaGalleryItems(including: item)
         #if os(macOS)
-        AttachmentPreviewWindowController.shared.show(items: gallery.items, initialIndex: gallery.initialIndex)
+        AttachmentPreviewWindowController.shared.show(items: gallery.items, initialIndex: gallery.initialIndex, appState: appState)
         #else
         previewItem = item
         #endif
@@ -1176,7 +1176,7 @@ struct ChatDetailView: View {
                 }
             },
             onDelete: {
-                Task { for m in group.messages { await appState.deleteMessage(m) } }
+                Task { await appState.deleteMessages(group.messages) }
             },
             onEdit: group.messages.count == 1 ? {
                 appState.replyTarget = nil
@@ -1242,7 +1242,8 @@ struct ChatDetailView: View {
                     id: att.id,
                     attachment: att.updatingLocalPath(path),
                     fileURL: URL(fileURLWithPath: path),
-                    timestamp: sourceMsg.timestamp
+                    timestamp: sourceMsg.timestamp,
+                    message: sourceMsg
                 ))
             }
         }
@@ -1254,7 +1255,8 @@ struct ChatDetailView: View {
             id: att.id,
             attachment: att,
             fileURL: url,
-            timestamp: sourceMsg.timestamp
+            timestamp: sourceMsg.timestamp,
+            message: sourceMsg
         ))
     }
 

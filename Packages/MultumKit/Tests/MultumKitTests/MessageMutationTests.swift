@@ -31,6 +31,38 @@ struct MessageMutationTests {
         #expect(try await store.searchConversationIDs(query: "originalword").contains(original.conversationID))
     }
 
+    @Test("All source messages in a media gallery stay hidden together and roll back together")
+    func galleryDeletion() async throws {
+        let (store, original) = try await fixture(providerID: .telegram)
+        let media = (0..<3).map { index in
+            Message(conversationID: original.conversationID, accountID: original.accountID, providerID: .telegram,
+                    remoteID: "photo-\(index)", senderID: "sender", senderName: "Sender", body: "",
+                    timestamp: original.timestamp.addingTimeInterval(Double(index + 1)),
+                    attachments: [MessageAttachment(filename: "photo-\(index).jpg", mimeType: "image/jpeg")])
+        }
+        try await store.upsertMessages(media)
+        let group = try #require(MediaGalleryGrouper.groupMessages(media).first)
+        #expect(group.messages.count == 3)
+        #expect(group.galleryItems.count == 3)
+        let operation = UUID()
+        for message in group.messages {
+            try await store.beginMessageMutation(message: message, mutation: .delete, operationID: operation)
+        }
+        try await store.upsertMessages(media)
+        #expect(try await store.fetchMessages(conversationID: original.conversationID).map(\.id) == [original.id])
+        for message in group.messages {
+            try await store.finishMessageMutation(message: message, mutation: .delete, operationID: operation, rollback: true)
+        }
+        #expect(try await store.fetchMessages(conversationID: original.conversationID).count == 4)
+        let retry = UUID()
+        for message in group.messages {
+            try await store.beginMessageMutation(message: message, mutation: .delete, operationID: retry)
+            try await store.finishMessageMutation(message: message, mutation: .delete, operationID: retry)
+        }
+        try await store.upsertMessages(media)
+        #expect(try await store.fetchMessages(conversationID: original.conversationID).map(\.id) == [original.id])
+    }
+
     @Test("Confirmed deletion cannot be resurrected by an in-flight snapshot")
     func deleteCommit() async throws {
         let (store, original) = try await fixture()

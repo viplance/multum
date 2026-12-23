@@ -31,6 +31,38 @@ struct TeamsTrouter {
         return "3:::" + (try json(["id": id, "status": 200, "headers": responseHeaders, "body": ""]))
     }
 
+    /// Push contents are hints, not message state. Only recognized conversation
+    /// fields may select a locally known chat for an authenticated history GET.
+    static func changedConversationIDs(_ packet: String) -> Set<String> {
+        guard packet.hasPrefix("3:::"), packet.utf8.count <= 1_048_576,
+              let root = try? JSONSerialization.jsonObject(with: Data(packet.dropFirst(4).utf8)) else { return [] }
+        var result = Set<String>()
+        func collect(_ value: Any, key: String = "", depth: Int = 0) {
+            guard depth < 12, result.count < 100 else { return }
+            if let dictionary = value as? [String: Any] {
+                for (name, child) in dictionary { collect(child, key: name.lowercased(), depth: depth + 1) }
+            } else if let array = value as? [Any] {
+                for child in array.prefix(200) { collect(child, key: key, depth: depth + 1) }
+            } else if let text = value as? String {
+                if ["body", "payload", "resource"].contains(key), let data = text.data(using: .utf8),
+                   let child = try? JSONSerialization.jsonObject(with: data) {
+                    collect(child, depth: depth + 1)
+                }
+                var candidate: String?
+                if ["conversationid", "threadid", "chatid"].contains(key) { candidate = text }
+                if ["conversationlink", "resourcelink"].contains(key), let range = text.range(of: "/conversations/") {
+                    candidate = String(text[range.upperBound...].prefix { $0 != "/" && $0 != "?" })
+                }
+                if let raw = candidate, let id = raw.removingPercentEncoding,
+                   id.hasPrefix("19:"), id.count <= 512, !id.contains(where: \.isWhitespace) {
+                    result.insert(id)
+                }
+            }
+        }
+        collect(root)
+        return result
+    }
+
     static func request(_ url: URL, method: String = "GET", credentials: AccountCredentials, body: Data? = nil) async throws -> Data {
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.httpMethod = method
@@ -49,7 +81,7 @@ struct TeamsTrouter {
     }
 
     static func listen(credentials: AccountCredentials, onReady: @escaping @Sendable () async -> Void,
-                       onChange: @escaping @Sendable () async -> Void) async throws {
+                       onChange: @escaping @Sendable (Set<String>) async -> Void) async throws {
         let personal = TeamsChatServiceClient.baseURL(from: credentials).contains("live.com")
         let root = personal ? "https://go.trouter.skype.com" : "https://go.trouter.teams.microsoft.com"
         let endpoint = UUID().uuidString.lowercased()
@@ -102,17 +134,17 @@ struct TeamsTrouter {
                             try await socket.send(.string("5:::" + authentication))
                             try await register(allocation: allocation, endpoint: endpoint, personal: personal, credentials: credentials)
                             await onReady()
-                            await onChange()
+                            await onChange([])
                         } else if packet.hasPrefix("2:") {
                             try await socket.send(.string("2::"))
                         } else if let ack = try acknowledgement(packet) {
                             // Acknowledge before any disk/network work, including opaque compressed bodies.
                             try await socket.send(.string(ack))
-                            await onChange()
+                            await onChange(changedConversationIDs(packet))
                         } else if packet.hasPrefix("0:") || packet.hasPrefix("7:") {
                             throw ProviderError.networkFailure("Teams push connection closed.")
                         } else if packet.hasPrefix("5:") && packet.contains("message_loss") {
-                            await onChange()
+                            await onChange([])
                         }
                     }
                 }

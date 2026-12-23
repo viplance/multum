@@ -172,7 +172,15 @@ public enum TeamsChatServiceClient: Sendable {
         let metadata = parseConversationsWithMetadata(data, accountID: accountID, selfMRI: selfMRI)
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         var lastMessages: [String: Data] = [:]
+        var activities: [String: Data] = [:]
         for item in (json?["conversations"] as? [[String: Any]]) ?? [] {
+            if let remoteID = item["id"] as? String {
+                activities[remoteID] = try JSONSerialization.data(withJSONObject: [
+                    "properties": item["properties"] ?? [:],
+                    "version": item["version"] ?? NSNull(),
+                    "lastMessage": item["lastMessage"] ?? [:]
+                ], options: .sortedKeys)
+            }
             if let remoteID = item["id"] as? String, let message = item["lastMessage"] as? [String: Any] {
                 lastMessages[remoteID] = try JSONSerialization.data(withJSONObject: ["messages": [message]])
             }
@@ -181,7 +189,7 @@ public enum TeamsChatServiceClient: Sendable {
             peerMRIs: Dictionary(metadata.compactMap { entry in
                 guard !entry.conversation.isGroup, let peer = entry.peerMRI else { return nil }
                 return (entry.conversation.remoteID, peer)
-            }, uniquingKeysWith: { first, _ in first }))
+            }, uniquingKeysWith: { first, _ in first }), activities: activities)
     }
 
     public static func syncConversations(

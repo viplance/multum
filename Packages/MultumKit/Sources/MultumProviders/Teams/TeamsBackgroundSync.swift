@@ -1,34 +1,53 @@
 import Foundation
+import OSLog
 import MultumCore
 
 struct TeamsInboxSnapshot: Sendable {
     let conversations: [Conversation]
     let lastMessages: [String: Data]
     let peerMRIs: [String: String]
+    var activities: [String: Data] = [:]
 }
 
 /// One receiver per account. Inbox and presence never wait for avatar downloads
 /// or for the user to open a conversation.
 actor TeamsBackgroundSync {
     typealias InboxFetch = @Sendable () async throws -> (TeamsInboxSnapshot, String?)
+    typealias HistoryFetch = @Sendable (Conversation) async throws -> [Message]
     typealias PresenceFetch = @Sendable ([String]) async -> [String: UserPresence]
     let account: Account
     let store: SQLiteStore
     let onSaved: @Sendable (UUID, [Message]) -> Void
     private var peers: [String: String] = [:]
+    private let fetchHistory: HistoryFetch?
+    private var knownConversations: [String: Conversation] = [:]
+    private var activities: [String: Data] = [:]
+    private var historyQueue: [String: Conversation] = [:]
+    private var historyOrder: [String] = []
+    private var historyTasks: [String: Task<Void, Never>] = [:]
+    private var historyAgain: Set<String> = []
+    private let logger = Logger(subsystem: "enotix.MultumChat", category: "TeamsBackgroundSync")
     private var pushConnected = false
     private var eventRefreshTask: Task<Void, Never>?
     private var refreshAgain = false
     private var refreshing = false
 
-    init(account: Account, store: SQLiteStore, onSaved: @escaping @Sendable (UUID, [Message]) -> Void) {
+    init(account: Account, store: SQLiteStore, fetchHistory: HistoryFetch? = nil, onSaved: @escaping @Sendable (UUID, [Message]) -> Void) {
         self.account = account
         self.store = store
+        self.fetchHistory = fetchHistory
         self.onSaved = onSaved
     }
 
     func run(fetchInbox: @escaping InboxFetch, fetchPresences: @escaping PresenceFetch,
              credentials: @escaping @Sendable () async throws -> AccountCredentials) async {
+        defer {
+            for task in historyTasks.values { task.cancel() }
+            historyTasks.removeAll()
+            historyQueue.removeAll()
+            historyOrder.removeAll()
+            historyAgain.removeAll()
+        }
         await withTaskGroup(of: Void.self) { tasks in
             tasks.addTask { await self.receiveInbox(fetchInbox) }
             tasks.addTask { await self.receivePresence(fetchPresences) }
@@ -42,7 +61,10 @@ actor TeamsBackgroundSync {
         while !Task.isCancelled {
             do {
                 try await TeamsTrouter.listen(credentials: credentials(), onReady: { await self.connected() },
-                                               onChange: { await self.invalidate(fetch) })
+                                               onChange: { ids in
+                                                   await self.refreshConversations(remoteIDs: ids)
+                                                   await self.invalidate(fetch)
+                                               })
                 backoff = 5
             } catch {
                 if Task.isCancelled { return }
@@ -113,6 +135,63 @@ actor TeamsBackgroundSync {
         return base
     }
 
+    /// A push hint refreshes only known chats from this account, without waiting
+    /// for the account-wide inbox request or for the chat to be selected.
+    func refreshConversations(remoteIDs: Set<String>) {
+        for remoteID in remoteIDs {
+            if let conversation = knownConversations[remoteID] { enqueueHistory(conversation) }
+        }
+    }
+
+    private func enqueueHistory(_ conversation: Conversation) {
+        guard fetchHistory != nil, !Task.isCancelled else { return }
+        let id = conversation.remoteID
+        if historyTasks[id] != nil { historyAgain.insert(id); return }
+        if historyQueue[id] == nil { historyOrder.append(id) }
+        historyQueue[id] = conversation
+        startHistoryRequests()
+    }
+
+    private func startHistoryRequests() {
+        guard let fetchHistory, !Task.isCancelled else { return }
+        while historyTasks.count < 3, !historyOrder.isEmpty {
+            let id = historyOrder.removeFirst()
+            guard let conversation = historyQueue.removeValue(forKey: id) else { continue }
+            historyTasks[id] = Task {
+                defer {
+                    historyTasks.removeValue(forKey: id)
+                    if historyAgain.remove(id) != nil, !Task.isCancelled {
+                        historyQueue[id] = knownConversations[id] ?? conversation
+                        historyOrder.append(id)
+                    }
+                    startHistoryRequests()
+                }
+                do {
+                    let fetched = try await fetchHistory(conversation)
+                    try Task.checkCancellation()
+                    guard !fetched.isEmpty else { return }
+                    let safe = fetched.filter { $0.accountID == account.id && $0.conversationID == conversation.id }
+                    guard safe.count == fetched.count else { throw ProviderError.protocolError("Teams history returned another conversation.") }
+                    let existing = try await store.fetchMessages(conversationID: conversation.id, limit: 100)
+                    let ids = Set(existing.map(\.remoteID))
+                    try await store.upsertMessages(safe)
+                    try Task.checkCancellation()
+                    onSaved(conversation.id, safe.filter { !ids.contains($0.remoteID) })
+                } catch {
+                    if !Task.isCancelled { logger.error("Teams background history refresh failed: \(error.localizedDescription, privacy: .public)") }
+                }
+            }
+        }
+    }
+
+    // Also useful for deterministic lifecycle checks; run() owns cancellation.
+    func waitForHistoryUpdates() async {
+        while !historyTasks.isEmpty {
+            let pending = Array(historyTasks.values)
+            for task in pending { await task.value }
+        }
+    }
+
     func apply(_ snapshot: TeamsInboxSnapshot, selfMRI: String?) async throws {
         peers = snapshot.peerMRIs
         let previous = try await store.fetchConversations(accountID: account.id)
@@ -123,6 +202,7 @@ actor TeamsBackgroundSync {
         }
         let persisted = try await store.fetchConversations(accountID: account.id)
         let persistedByRemoteID = Dictionary(persisted.map { ($0.remoteID, $0) }, uniquingKeysWith: { first, _ in first })
+        knownConversations = persistedByRemoteID
         for incoming in snapshot.conversations {
             try Task.checkCancellation()
             guard incoming.accountID == account.id else { continue }
@@ -145,7 +225,13 @@ actor TeamsBackgroundSync {
                 }
             }
             if changed { onSaved(conversation.id, fresh) }
+            let activityChanged = snapshot.activities[incoming.remoteID].map { $0 != activities[incoming.remoteID] } ?? false
+            if incoming.unreadCount > 0 && (old == nil || old?.unreadCount == 0 || activityChanged)
+                || (old != nil && activityChanged) {
+                enqueueHistory(conversation)
+            }
         }
+        activities = snapshot.activities
     }
 
     func applyPresences(_ presences: [String: UserPresence]) async throws {

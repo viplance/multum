@@ -755,7 +755,10 @@ public final class AppState {
     }
 
     private func finishOpeningConversation(_ id: UUID, generation: UUID, loaded: [Message], store: SQLiteStore) async {
-        await markVisibleConversationRead()
+        Task { @MainActor [weak self] in
+            guard let self, self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
+            await self.markVisibleConversationRead()
+        }
         guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
         if let conversation = selectedConversation {
             Task { await self.refreshReceiptStatuses(conversation: conversation) }
@@ -3426,11 +3429,13 @@ public final class AppState {
         await mutateMessages([current], mutation: .body(trimmed))
     }
 
-    public func deleteMessage(_ message: Message) async {
+    @discardableResult
+    public func deleteMessage(_ message: Message) async -> Bool {
         await deleteMessages([message])
     }
 
-    public func deleteMessages(_ messagesToDelete: [Message]) async {
+    @discardableResult
+    public func deleteMessages(_ messagesToDelete: [Message]) async -> Bool {
         await mutateMessages(messagesToDelete, mutation: .delete)
     }
 
@@ -3440,8 +3445,9 @@ public final class AppState {
     }
 
     /// UI overlays precede every suspension. Per-message queues preserve the order of rapid actions.
-    private func mutateMessages(_ targets: [Message], mutation: MessageMutation) async {
-        guard !targets.isEmpty, let store else { return }
+    @discardableResult
+    private func mutateMessages(_ targets: [Message], mutation: MessageMutation) async -> Bool {
+        guard !targets.isEmpty, let store else { return false }
         let grouped = Dictionary(grouping: targets, by: \.conversationID)
         let contexts = grouped.compactMap { convID, group -> (Conversation, Account, [Message])? in
             guard let conv = (selectedConversation?.id == convID ? selectedConversation : nil)
@@ -3450,7 +3456,8 @@ public final class AppState {
             return (conv, acc, Array(Dictionary(grouping: group, by: \.id).values.compactMap(\.first)))
         }
         let affected = contexts.flatMap { $0.2 }
-        guard !affected.isEmpty else { return }
+        guard !affected.isEmpty else { return false }
+        var succeeded = true
         let messageLoadLimit = max(storedMessages.count, initialMessagePageSize)
         let operationID = UUID()
         let previousTasks = affected.compactMap { messageMutationTasks[$0.id] }
@@ -3503,18 +3510,20 @@ public final class AppState {
                     }
                 } catch {
                     failed = true
+                    succeeded = false
                     for message in begun {
                         try? await store.finishMessageMutation(message: message, mutation: mutation, operationID: operationID, rollback: true)
                     }
                     lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Action failed: \(error.localizedDescription)"
                 }
                 // Refresh only local data; overlays keep newer queued clicks visible throughout these reads.
-                if selectedConversationID == conv.id {
+                if let visible = selectedConversation,
+                   joinedConversations(for: visible).contains(where: { $0.id == conv.id }) {
                     let generation = conversationSelectionGeneration
-                    if let loaded = try? await fetchMergedMessages(for: conv.id, limit: max(storedMessages.count, messageLoadLimit), using: store),
-                       selectedConversationID == conv.id, conversationSelectionGeneration == generation {
+                    if let loaded = try? await fetchMergedMessages(for: visible.id, limit: max(storedMessages.count, messageLoadLimit), using: store),
+                       selectedConversationID == visible.id, conversationSelectionGeneration == generation {
                         storedMessages = loaded
-                        cacheMessages(loaded, for: conv.id)
+                        cacheMessages(loaded, for: visible.id)
                     }
                 }
                 if selectedConversationID != conv.id { recentMessagesCache.removeValue(forKey: conv.id) }
@@ -3539,6 +3548,7 @@ public final class AppState {
             messageMutationOperations[message.id] = operationID
         }
         await task.value
+        return succeeded
     }
 
     /// Load media as rows appear, including older messages outside the recent prefetch window.

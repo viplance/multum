@@ -13,12 +13,14 @@ struct AttachmentPreviewItem: Identifiable {
     let attachment: MessageAttachment
     let fileURL: URL
     let timestamp: Date?
+    let message: Message?
 
-    init(id: UUID, attachment: MessageAttachment, fileURL: URL, timestamp: Date? = nil) {
+    init(id: UUID, attachment: MessageAttachment, fileURL: URL, timestamp: Date? = nil, message: Message? = nil) {
         self.id = id
         self.attachment = attachment
         self.fileURL = fileURL
         self.timestamp = timestamp
+        self.message = message
     }
 
     static func isVideoAttachment(_ attachment: MessageAttachment, url: URL) -> Bool {
@@ -90,13 +92,14 @@ final class AttachmentPreviewWindowController {
         show(items: [item], initialIndex: 0)
     }
 
-    func show(items: [AttachmentPreviewItem], initialIndex: Int = 0) {
+    func show(items: [AttachmentPreviewItem], initialIndex: Int = 0, appState: AppState? = nil) {
         guard !items.isEmpty else { return }
         let clamped = min(max(0, initialIndex), items.count - 1)
         let activeItem = items[clamped]
         let rootView = AttachmentPreviewSheet(
             items: items,
             initialIndex: clamped,
+            appState: appState,
             onTitleChange: { [weak self] newTitle in
                 self?.window?.title = newTitle
             },
@@ -300,7 +303,15 @@ private struct PDFKitRepresentedView: UIViewRepresentable {
 #endif
 
 struct AttachmentPreviewSheet: View {
-    let items: [AttachmentPreviewItem]
+    @State private var originalItems: [AttachmentPreviewItem]
+    let appState: AppState?
+    @State private var deletedMessageIDs: Set<UUID> = []
+    @State private var isDeleting = false
+    @State private var confirmMessageDeletion = false
+    @State private var actionError: String?
+    private var items: [AttachmentPreviewItem] {
+        originalItems.filter { item in item.message.map { !deletedMessageIDs.contains($0.id) } ?? true }
+    }
     var onTitleChange: ((String) -> Void)? = nil
     var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
@@ -322,10 +333,12 @@ struct AttachmentPreviewSheet: View {
     init(
         items: [AttachmentPreviewItem],
         initialIndex: Int = 0,
+        appState: AppState? = nil,
         onTitleChange: ((String) -> Void)? = nil,
         onClose: (() -> Void)? = nil
     ) {
-        self.items = items
+        self._originalItems = State(initialValue: items)
+        self.appState = appState
         self.onTitleChange = onTitleChange
         self.onClose = onClose
         let clamped = items.isEmpty ? 0 : min(max(0, initialIndex), items.count - 1)
@@ -407,6 +420,10 @@ struct AttachmentPreviewSheet: View {
                         }
                     }
             )
+            if (isImage || isVideo), let message = currentMessage, let appState {
+                Divider()
+                mediaActionsBar(message: message, appState: appState)
+            }
             if isPDF && totalPages > 1 {
                 Divider()
                 pdfPageBar
@@ -418,11 +435,22 @@ struct AttachmentPreviewSheet: View {
         .onAppear {
             syncVideoPlayer()
         }
+        .confirmationDialog(L("Delete Message"), isPresented: $confirmMessageDeletion, titleVisibility: .visible) {
+            Button(L("Delete Message"), role: .destructive) { deleteCurrentMessage() }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("This file belongs to a message with multiple attachments. Deleting the message removes all its attachments."))
+        }
+        .alert(L("Action failed"), isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button(L("OK"), role: .cancel) { actionError = nil }
+        } message: {
+            Text(actionError ?? "")
+        }
         .onDisappear {
             videoPlayer?.pause()
             videoPlayer = nil
         }
-        .onChange(of: currentIndex) { _, _ in
+        .onChange(of: item.id) { _, _ in
             currentPageIndex = 0
             totalPages = 0
             resetZoom()
@@ -435,6 +463,95 @@ struct AttachmentPreviewSheet: View {
         }
         .onChange(of: autoPlayVideosEnabled) { _, enabled in
             if enabled, let videoPlayer { VideoPlaybackFocus.claim(videoPlayer); videoPlayer.play() }
+        }
+    }
+
+    private var currentMessage: Message? {
+        guard let original = item.message else { return nil }
+        return appState?.messages.first(where: { $0.id == original.id }) ?? original
+    }
+
+    private func mediaActionsBar(message: Message, appState: AppState) -> some View {
+        let descriptor = appState.registry.descriptor(for: message.providerID)
+        let emojis = descriptor?.capabilities.contains(.reactions) == true ? (descriptor?.supportedReactions ?? []) : []
+        let grouped = Dictionary(grouping: message.reactions, by: \.emoji)
+        return HStack(spacing: 10) {
+            Button(role: .destructive) {
+                if message.attachments.count > 1 { confirmMessageDeletion = true }
+                else { deleteCurrentMessage() }
+            } label: {
+                Label(isVideo ? L("Delete Video") : L("Delete Image"), systemImage: "trash")
+            }
+            .tint(.red)
+            .disabled(isDeleting)
+            .accessibilityIdentifier("previewDeleteMedia")
+            if isDeleting { ProgressView().controlSize(.small) }
+            Spacer(minLength: 8)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(grouped.keys.sorted(), id: \.self) { emoji in
+                        let reactions = grouped[emoji] ?? []
+                        Button {
+                            guard emojis.contains(emoji) else { return }
+                            Task { await appState.toggleReaction(emoji: emoji, on: message) }
+                        } label: {
+                            Text("\(emoji) \(reactions.count)")
+                        }
+                        .tint(reactions.contains(where: \.isFromMe) ? .accentColor : .secondary)
+                        .help(reactions.map(\.senderName).joined(separator: ", "))
+                        .accessibilityLabel("\(emoji): \(reactions.count)")
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if emojis.contains("👍") {
+                Button {
+                    Task { await appState.toggleReaction(emoji: "👍", on: message) }
+                } label: {
+                    Image(systemName: message.reactions.contains(where: { $0.isFromMe && $0.emoji == "👍" }) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }
+                .help(L("Like"))
+                .accessibilityLabel(L("Like"))
+                .accessibilityIdentifier("previewLikeMedia")
+            }
+            if !emojis.isEmpty {
+                Menu {
+                    ForEach(emojis, id: \.self) { emoji in
+                        Button(emoji) { Task { await appState.toggleReaction(emoji: emoji, on: message) } }
+                    }
+                } label: {
+                    Image(systemName: "face.smiling")
+                }
+                .help(L("Reactions"))
+                .accessibilityIdentifier("previewMediaReactions")
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .padding(12)
+        .background(.bar)
+    }
+
+    private func deleteCurrentMessage() {
+        guard !isDeleting, let message = currentMessage, let appState else { return }
+        isDeleting = true
+        Task { @MainActor in
+            let deleted = await appState.deleteMessage(message)
+            isDeleting = false
+            guard deleted else {
+                actionError = appState.lastSyncBanner ?? L("Action failed")
+                return
+            }
+            let selectedID = item.id
+            let remaining = items.filter { $0.message?.id != message.id }
+            let nextIndex = remaining.firstIndex(where: { $0.id == selectedID }) ?? min(currentIndex, max(0, remaining.count - 1))
+            if remaining.isEmpty {
+                closePreview()
+            } else {
+                videoPlayer?.pause()
+                deletedMessageIDs.insert(message.id)
+                currentIndex = nextIndex
+            }
         }
     }
 

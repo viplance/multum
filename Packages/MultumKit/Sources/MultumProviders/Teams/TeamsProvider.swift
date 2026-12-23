@@ -56,7 +56,11 @@ public struct TeamsProvider: MessengerProvider, LiveMessageReceiving {
     public func startReceivingMessages(account: Account, credentials: AccountCredentials, store: SQLiteStore,
                                        onMessagesSaved: @escaping @Sendable (UUID, [Message]) -> Void) async throws {
         guard TeamsChatServiceClient.hasNativeToken(credentials) else { return }
-        let receiver = TeamsBackgroundSync(account: account, store: store, onSaved: onMessagesSaved)
+        let receiver = TeamsBackgroundSync(account: account, store: store, fetchHistory: { conversation in
+            try await readWithRenewal(account: account, credentials: credentials) { current in
+                try await TeamsChatServiceClient.syncMessages(account: account, conversation: conversation, credentials: current)
+            }
+        }, onSaved: onMessagesSaved)
         await receiver.run(fetchInbox: {
             try await readWithRenewal(account: account, credentials: credentials) { current in
                 let snapshot = try await TeamsChatServiceClient.fetchInbox(account: account, credentials: current)
