@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import OSLog
+import UniformTypeIdentifiers
 import MultumCore
 
 /// Minimal protobuf wire encoder. RPC responses use Google's named pblite envelope.
@@ -415,27 +416,30 @@ public actor GoogleChatNativeAPI {
         return validated
     }
 
-    public func send(account: Account, conversation: Conversation, text: String, replyTo: Message?, cookies: [String: String]) async throws -> Message {
+    public func send(account: Account, conversation: Conversation, text: String, replyTo: Message?, cookies: [String: String], annotation: Data? = nil, topicAndMessageID: String? = nil) async throws -> Message {
         let selfID = try await identity(account: account, cookies: cookies)
         let group = try GoogleChatWire.group(conversation.remoteID)
         let localID = "multum-" + UUID().uuidString
+        let annotations = annotation.map { GoogleChatWire.bytes(3, $0) } ?? Data()
         let root: [Any]
         var createdTopic: [Any]?
         if let thread = replyTo?.threadID, !thread.isEmpty {
             let topic = GoogleChatWire.bytes(3,group) + GoogleChatWire.string(2,thread)
-            let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(1,GoogleChatWire.bytes(4,topic)) + GoogleChatWire.string(2,text) + GoogleChatWire.string(4,localID)
+            let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(1,GoogleChatWire.bytes(4,topic)) + GoogleChatWire.string(2,text) + GoogleChatWire.string(4,localID) + annotations
+                + (topicAndMessageID.map { GoogleChatWire.string(6, $0) } ?? Data())
             let created = try await rpc("create_message", body: body, account: account, cookies: cookies, readOnly: false)
             var topicFields = [Any](repeating: NSNull(),count:7)
             topicFields[0] = [NSNull(), thread]
             topicFields[6] = [GoogleChatWire.array(created,1)]
             root = [[topicFields]]
         } else {
-            let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(5,group) + GoogleChatWire.string(2,text) + GoogleChatWire.string(4,localID) + GoogleChatWire.number(8,1) + GoogleChatWire.bytes(9,GoogleChatWire.number(1,1))
+            let body = GoogleChatWire.bytes(100,GoogleChatWire.header) + GoogleChatWire.bytes(5,group) + GoogleChatWire.string(2,text) + GoogleChatWire.string(4,localID) + GoogleChatWire.number(8,1) + GoogleChatWire.bytes(9,GoogleChatWire.number(1,1)) + annotations
+                + (topicAndMessageID.map { GoogleChatWire.string(7, $0) } ?? Data())
             let created = try await rpc("create_topic", body: body, account: account, cookies: cookies, readOnly: false)
             createdTopic = GoogleChatWire.array(created,1)
             root = [[GoogleChatWire.array(created,1)]]
         }
-        if let sent = Self.parseMessages(root, account: account, conversation: conversation, selfID: selfID).first {
+        if let sent = Self.parseMessages(root, account: account, conversation: conversation, selfID: selfID, allowEmptyBody: annotation != nil).first {
             return sent
         }
         if let topic = createdTopic {
@@ -446,6 +450,59 @@ public actor GoogleChatNativeAPI {
             }
         }
         throw ProviderError.protocolError("Google Chat did not return a confirmed sent message. Check the chat before retrying.")
+    }
+
+    public func sendAttachment(account: Account, conversation: Conversation, fileURL: URL, caption: String, replyTo: Message?, cookies: [String: String]) async throws -> Message {
+        let state = try await session(account: account, cookies: cookies)
+        _ = try GoogleChatWire.group(conversation.remoteID)
+        let groupID = conversation.remoteID.split(separator: "/").last.map(String.init) ?? ""
+        let resource = try fileURL.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+        let size = resource.fileSize ?? 0
+        guard size > 0, size <= 200_000_000 else { throw ProviderError.protocolError("Google Chat attachment must be between 1 byte and 200 MB.") }
+        let mime = resource.contentType?.preferredMIMEType ?? "application/octet-stream"
+        guard !fileURL.lastPathComponent.contains(where: \.isNewline) else { throw ProviderError.protocolError("Invalid Google Chat attachment filename.") }
+        let generatedID = withUnsafeBytes(of: UUID().uuid) { Data($0.prefix(8)) }.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let topic = replyTo?.threadID ?? generatedID
+        var components = URLComponents(string: "https://chat.google.com/uploads")!
+        components.queryItems = [URLQueryItem(name: "group_id", value: groupID), URLQueryItem(name: "topic_id", value: topic), URLQueryItem(name: "message_id", value: generatedID), URLQueryItem(name: "otr", value: "false"), URLQueryItem(name: "key", value: state.apiKey)]
+        var start = request(components.url!, cookies: state.cookies)
+        start.httpMethod = "POST"
+        start.setValue("resumable", forHTTPHeaderField: "x-goog-upload-protocol")
+        start.setValue("start", forHTTPHeaderField: "x-goog-upload-command")
+        start.setValue(String(size), forHTTPHeaderField: "x-goog-upload-content-length")
+        start.setValue(mime, forHTTPHeaderField: "x-goog-upload-content-type")
+        start.setValue(fileURL.lastPathComponent, forHTTPHeaderField: "x-goog-upload-file-name")
+        start.setValue(state.xsrf, forHTTPHeaderField: "x-framework-xsrf-token")
+        let sapisid = state.cookies["SAPISID"] ?? state.cookies["__Secure-3PAPISID"] ?? state.cookies["__Secure-1PAPISID"]
+        if let sapisid { start.setValue(GoogleChatDynamiteClient.sapisidHashHeader(sapisid: sapisid), forHTTPHeaderField: "Authorization") }
+        let (_, response) = try await transport.data(for: start, delegate: GoogleChatUploadRedirectGuard())
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let raw = http.value(forHTTPHeaderField: "x-goog-upload-url"), let url = URL(string: raw),
+              url.scheme == "https", url.host == "chat.google.com", url.user == nil, url.password == nil else {
+            throw ProviderError.networkFailure("Google Chat could not start the attachment upload (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+        }
+        var upload = request(url, cookies: state.cookies)
+        upload.httpMethod = "PUT"
+        upload.timeoutInterval = 120
+        upload.setValue("resumable", forHTTPHeaderField: "x-goog-upload-protocol")
+        upload.setValue("upload, finalize", forHTTPHeaderField: "x-goog-upload-command")
+        upload.setValue("0", forHTTPHeaderField: "x-goog-upload-offset")
+        upload.setValue(mime, forHTTPHeaderField: "Content-Type")
+        if let sapisid { upload.setValue(GoogleChatDynamiteClient.sapisidHashHeader(sapisid: sapisid), forHTTPHeaderField: "Authorization") }
+        upload.setValue("base64", forHTTPHeaderField: "X-Goog-Encode-Response-If-Executable")
+        let (data, finalized) = try await transport.upload(for: upload, fromFile: fileURL, delegate: GoogleChatUploadRedirectGuard())
+        guard let finalHTTP = finalized as? HTTPURLResponse, (200..<300).contains(finalHTTP.statusCode) else {
+            throw ProviderError.networkFailure("Google Chat attachment upload failed (HTTP \((finalized as? HTTPURLResponse)?.statusCode ?? 0)).")
+        }
+        let fields = try GoogleChatProtoResponse.decode(data, endpoint: "upload_metadata")
+        guard !GoogleChatWire.string(fields, 1).isEmpty || !GoogleChatWire.string(fields, 9).isEmpty else {
+            throw ProviderError.protocolError("Google Chat did not return an uploaded attachment reference.")
+        }
+        var metadata = String(data: data, encoding: .utf8).flatMap { Data(base64Encoded: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? data
+        let annotationID = UUID().uuidString
+        if GoogleChatWire.string(fields, 6).isEmpty { metadata += GoogleChatWire.string(6, annotationID) }
+        let annotation = GoogleChatWire.number(1, 13) + GoogleChatWire.number(20, 1) + GoogleChatWire.string(9, annotationID) + GoogleChatWire.bytes(10, metadata)
+        return try await send(account: account, conversation: conversation, text: caption, replyTo: replyTo, cookies: cookies, annotation: annotation, topicAndMessageID: generatedID)
     }
 
     public func markRead(account: Account, conversation: Conversation, messages: [Message], cookies: [String: String]) async throws {
@@ -523,7 +580,7 @@ public actor GoogleChatNativeAPI {
         return messageTopicID.isEmpty ? nil : messageTopicID
     }
 
-    static func parseMessages(_ root: [Any], account: Account, conversation: Conversation, selfID: String) -> [Message] {
+    static func parseMessages(_ root: [Any], account: Account, conversation: Conversation, selfID: String, allowEmptyBody: Bool = false) -> [Message] {
         var messages: [Message] = [], seen: Set<String> = []
         for topic in GoogleChatWire.array(root,1).compactMap({ $0 as? [Any] }) {
             for fields in GoogleChatWire.array(topic,7).compactMap({ $0 as? [Any] }) {
@@ -534,7 +591,7 @@ public actor GoogleChatNativeAPI {
                 let sender = GoogleChatWire.array(fields,2)
                 let senderID = GoogleChatWire.string(GoogleChatWire.array(sender,1),1)
                 let time = GoogleChatWire.integer(fields,3)
-                guard !id.isEmpty, !body.isEmpty, time > 0, seen.insert(id).inserted else { continue }
+                guard !id.isEmpty, (!body.isEmpty || allowEmptyBody), time > 0, seen.insert(id).inserted else { continue }
                 messages.append(Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat, remoteID: "gchat-\(id)", senderID: senderID, senderName: senderID == selfID ? "You" : GoogleChatWire.string(sender,2), body: body, timestamp: Date(timeIntervalSince1970: Double(time)/1_000_000), isOutgoing: senderID == selfID, threadID: Self.messageThreadID(fields, topic: topic)))
             }
         }
@@ -640,5 +697,11 @@ public actor GoogleChatNativeAPI {
             result += "[\(item.label)](\(item.url))"
         }
         return result
+    }
+}
+
+private final class GoogleChatUploadRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

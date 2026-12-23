@@ -8,6 +8,8 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
         let lock = NSLock()
         var bootstrapCount = 0, historyCount = 0, writeCount = 0, rosterCount = 0
         var rejectHistoryOnce = false, historyEmpty = false, successfulSend = false
+        var uploadStartCount = 0, uploadFinishCount = 0
+        var failUpload = false, externalUploadURL = false, sawUploadAnnotation = false
         var threadCount = 0
         var replyHistory = false
         var requestedReadReplies = false
@@ -31,6 +33,22 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
             if path.contains("mole/world") {
                 bootstrapCount += 1
                 return (200,Data("<script>window.WIZ_global_data={\"SMqcke\":\"token-\(bootstrapCount)\",\"api\":\"AIza\(String(repeating:"A",count:35))\"};</script>".utf8))
+            }
+            if path == "/uploads" {
+                uploadStartCount += 1
+                #expect(request.httpMethod == "POST")
+                #expect(request.value(forHTTPHeaderField: "x-goog-upload-command") == "start")
+                let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+                #expect(query.first(where: { $0.name == "group_id" })?.value == "test-group")
+                #expect(query.first(where: { $0.name == "topic_id" })?.value?.isEmpty == false)
+                return (failUpload ? 500 : 200, Data())
+            }
+            if path == "/uploads/file" {
+                uploadFinishCount += 1
+                #expect(request.httpMethod == "PUT")
+                #expect(request.value(forHTTPHeaderField: "x-goog-upload-command") == "upload, finalize")
+                let metadata = GoogleChatWire.string(1, "attachment-token") + GoogleChatWire.string(3, "image.png") + GoogleChatWire.string(4, "image/png")
+                return (200, Data(metadata.base64EncodedString().utf8))
             }
             #expect(request.httpMethod == "POST")
             #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-protobuf")
@@ -90,6 +108,7 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
                 data = GoogleChatWire.bytes(1, Self.message()) + GoogleChatWire.bytes(1, middle)
             } else if path.hasSuffix("create_topic") || path.hasSuffix("create_message") {
                 writeCount += 1
+                sawUploadAnnotation = Self.bodyData(request).range(of: GoogleChatWire.number(1, 13) + GoogleChatWire.number(20, 1)) != nil
                 if successfulSend {
                     if path.hasSuffix("create_message") {
                         return (200, Data(GoogleChatWire.bytes(1, Self.message()).base64EncodedString().utf8))
@@ -110,7 +129,8 @@ private final class GoogleAPIMock: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let (status,data) = Self.state.respond(request)
-        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:status,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
+        let headers: [String: String]? = request.url?.path == "/uploads" ? ["x-goog-upload-url": Self.state.externalUploadURL ? "https://example.com/steal" : "https://chat.google.com/uploads/file"] : nil
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:status,httpVersion:nil,headerFields:headers)!,cacheStoragePolicy:.notAllowed)
         client?.urlProtocol(self,didLoad:data)
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -202,6 +222,39 @@ struct GoogleChatNativeAPITests {
         #expect(sent.isOutgoing)
         #expect(sent.deliveryStatus == .sent)
         #expect(GoogleAPIMock.state.writeCount == 1)
+    }
+
+    @Test("Image uploads complete before creating an annotated message with or without a caption", arguments: ["", "A screenshot"])
+    func imageUpload(caption: String) async throws {
+        let (api, transport) = client(); defer { transport.invalidateAndCancel() }
+        GoogleAPIMock.state.successfulSend = true
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        try Data([137, 80, 78, 71]).write(to: file); defer { try? FileManager.default.removeItem(at: file) }
+        let conversation = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:dm/test-group", title: "Contact")
+        let sent = try await api.sendAttachment(account: account, conversation: conversation, fileURL: file, caption: caption, replyTo: nil, cookies: cookies)
+        #expect(sent.remoteID == "gchat-confirmed-topic")
+        #expect(GoogleAPIMock.state.uploadStartCount == 1)
+        #expect(GoogleAPIMock.state.uploadFinishCount == 1)
+        #expect(GoogleAPIMock.state.writeCount == 1)
+        #expect(GoogleAPIMock.state.sawUploadAnnotation)
+    }
+
+    @Test("Failed uploads and off-domain upload URLs never create a message or send file data")
+    func uploadFailure() async throws {
+        for external in [false, true] {
+            let (api, transport) = client(); defer { transport.invalidateAndCancel() }
+            GoogleAPIMock.state.failUpload = !external
+            GoogleAPIMock.state.externalUploadURL = external
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            try Data([137, 80, 78, 71]).write(to: file); defer { try? FileManager.default.removeItem(at: file) }
+            let conversation = Conversation(accountID: account.id, providerID: .googleChat, remoteID: "gchat:dm/test-group", title: "Contact")
+            do {
+                _ = try await api.sendAttachment(account: account, conversation: conversation, fileURL: file, caption: "", replyTo: nil, cookies: cookies)
+                Issue.record("Expected upload rejection")
+            } catch {}
+            #expect(GoogleAPIMock.state.writeCount == 0)
+            #expect(GoogleAPIMock.state.uploadFinishCount == 0)
+        }
     }
 
     @Test("Read replies are explicitly requested and partial later pages preserve saved replies")

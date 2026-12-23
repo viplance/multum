@@ -28,7 +28,6 @@ struct ChatDetailView: View {
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
     @State private var isMessageStreamScrolling = false
-    @State private var messageScrollPosition = ScrollPosition(edge: .bottom)
     @State private var sendScrollRequest = UUID()
     @State private var visibleReactionMessageIDs: Set<UUID> = []
     @State private var reactionRevealRequest: (messageID: UUID, token: UUID)?
@@ -575,24 +574,26 @@ struct ChatDetailView: View {
     private var standardMessageStream: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if appState.messages.isEmpty && appState.isLoadingMessages {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: 240)
-                } else {
-                    LazyVStack(spacing: 10) {
-                        if !appState.messages.isEmpty {
-                            topHistoryLoader
+                VStack(spacing: 0) {
+                    if appState.messages.isEmpty && appState.isLoadingMessages {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 240)
+                    } else {
+                        LazyVStack(spacing: 10) {
+                            if !appState.messages.isEmpty {
+                                topHistoryLoader
+                            }
+                            let quoteMap = messagesByRemoteID
+                            let displayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
+                            ForEach(displayGroups) { group in
+                                messageGroupRow(group: group, quoteMap: quoteMap, proxy: proxy)
+                            }
                         }
-                        let quoteMap = messagesByRemoteID
-                        let displayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
-                        ForEach(displayGroups) { group in
-                            messageGroupRow(group: group, quoteMap: quoteMap, proxy: proxy)
-                        }
+                        .padding(16)
                     }
-                    .padding(16)
+                    Color.clear.frame(height: 1).id("chat-bottom-anchor")
                 }
             }
-            .scrollPosition($messageScrollPosition)
             .environment(\.chatIsScrolling, isMessageStreamScrolling)
             .onScrollPhaseChange { oldPhase, phase, context in
                 let wasUserScrolling = oldPhase == .tracking || oldPhase == .interacting || oldPhase == .decelerating
@@ -615,7 +616,7 @@ struct ChatDetailView: View {
             .task(id: conversation.id) {
                 try? await Task.sleep(for: .milliseconds(60))
                 guard !Task.isCancelled, appState.isSelectedChatNearBottom else { return }
-                scrollToStreamBottom(animated: false)
+                scrollToStreamBottom(proxy: proxy, animated: false)
             }
             .onGeometryChange(for: CGFloat.self) { geo in
                 geo.size.width
@@ -637,13 +638,13 @@ struct ChatDetailView: View {
             .onAppear {
                 if appState.messages.last?.id != nil {
                     loadedStreamConversationID = conversation.id
-                    scheduleInitialBottomScroll()
+                    scheduleInitialBottomScroll(proxy: proxy)
                 } else {
                     loadedStreamConversationID = nil
                 }
             }
             .onChange(of: sendScrollRequest) { _, _ in
-                scheduleStickyBottomScroll(animated: true)
+                scheduleStickyBottomScroll(proxy: proxy, animated: true)
             }
             .onChange(of: appState.messages.last?.id) { oldID, lastID in
                 guard lastID != nil, !isNavigatingQuote else { return }
@@ -651,10 +652,10 @@ struct ChatDetailView: View {
                 loadedStreamConversationID = conversation.id
                 if isIncrementalUpdate {
                     if appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true {
-                        scheduleStickyBottomScroll(animated: true)
+                        scheduleStickyBottomScroll(proxy: proxy, animated: true)
                     }
                 } else {
-                    scheduleInitialBottomScroll()
+                    scheduleInitialBottomScroll(proxy: proxy)
                 }
             }
         }
@@ -696,29 +697,29 @@ struct ChatDetailView: View {
         }
     }
 
-    private func scheduleInitialBottomScroll() {
+    private func scheduleInitialBottomScroll(proxy: ScrollViewProxy) {
         appState.setSelectedChatNearBottom(true)
-        scheduleStickyBottomScroll(animated: false)
+        scheduleStickyBottomScroll(proxy: proxy, animated: false)
     }
 
-    private func scheduleStickyBottomScroll(animated: Bool) {
+    private func scheduleStickyBottomScroll(proxy: ScrollViewProxy, animated: Bool) {
         appState.setSelectedChatNearBottom(true)
         let targetConversationID = conversation.id
-        scrollToStreamBottom(animated: animated)
+        scrollToStreamBottom(proxy: proxy, animated: animated)
         Task { @MainActor in
             await Task.yield()
             guard appState.selectedConversationID == targetConversationID,
                   !isMessageStreamScrolling, !isNavigatingQuote,
                   appState.isSelectedChatNearBottom, !appState.messages.isEmpty else { return }
-            scrollToStreamBottom(animated: false)
+            scrollToStreamBottom(proxy: proxy, animated: false)
         }
     }
 
-    private func scrollToStreamBottom(animated: Bool) {
+    private func scrollToStreamBottom(proxy: ScrollViewProxy, animated: Bool) {
         var transaction = Transaction(animation: animated ? .easeOut(duration: 0.2) : nil)
         transaction.disablesAnimations = !animated
         withTransaction(transaction) {
-            messageScrollPosition.scrollTo(edge: .bottom)
+            proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
         }
     }
 

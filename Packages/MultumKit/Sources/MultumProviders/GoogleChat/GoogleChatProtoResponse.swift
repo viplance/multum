@@ -30,7 +30,7 @@ enum GoogleChatProtoResponse {
         "driveMetadata": [1:.text,2:.text,4:.text],
         "urlMetadata": [1:.text,7:.message("url")],
         "url": [1:.text],
-        "uploadMetadata": [1:.text,3:.text,4:.text,9:.text],
+        "uploadMetadata": [1:.text,3:.text,4:.text,6:.text,9:.text],
         "receiptSet": [1:.integer,2:.repeated("receipt")], "receipt": [1:.message("userID"),2:.integer,3:.message("user")],
         "createdTopic": [1:.message("topic")], "createdMessage": [1:.message("message")],
         "createdDM": [1:.message("groupDetails")], "groupDetails": [1:.message("group"),2:.text],
@@ -40,6 +40,7 @@ enum GoogleChatProtoResponse {
     static func decode(_ input: Data, endpoint: String) throws -> [Any] {
         let schema: String
         switch endpoint {
+        case "upload_metadata": schema = "uploadMetadata"
         case "get_self_user_status": schema = "self"
         case "paginated_world": schema = "world"
         case "get_members": schema = "members"

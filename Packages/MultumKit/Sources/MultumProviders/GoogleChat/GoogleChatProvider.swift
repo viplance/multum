@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 import MultumCore
 
 /// Google Chat provider supporting Workspace OAuth2 REST API (`chat.googleapis.com`)
@@ -341,7 +342,37 @@ public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing,
     }
 
     public func sendAttachment(account: Account, conversation: Conversation, fileURL: URL, caption: String, replyTo: Message?, subject: String?, credentials: AccountCredentials) async throws -> Message {
-        throw ProviderError.unsupportedCapability("File upload is not yet available through the Google Chat direct API.")
+        guard Self.trimmedToken(from: credentials) != nil else {
+            return try await GoogleChatNativeAPI.shared.sendAttachment(account: account, conversation: conversation, fileURL: fileURL, caption: caption, replyTo: replyTo, cookies: credentials.cookies)
+        }
+        let space = Self.spacePath(from: conversation.remoteID)
+        guard space.hasPrefix("spaces/"),
+              let url = URL(string: "https://chat.googleapis.com/upload/v1/\(space)/attachments:upload?uploadType=multipart") else { throw URLError(.badURL) }
+        let resource = try fileURL.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+        guard let size = resource.fileSize, size > 0, size <= 200_000_000 else { throw ProviderError.protocolError("Google Chat attachment must be between 1 byte and 200 MB.") }
+        let mime = resource.contentType?.preferredMIMEType ?? "application/octet-stream"
+        let boundary = "multum-" + UUID().uuidString
+        var body = Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8)
+        body += try JSONSerialization.data(withJSONObject: ["filename": fileURL.lastPathComponent])
+        body += Data("\r\n--\(boundary)\r\nContent-Type: \(mime)\r\n\r\n".utf8)
+        body += try Data(contentsOf: fileURL, options: .mappedIfSafe)
+        body += Data("\r\n--\(boundary)--\r\n".utf8)
+        var upload = URLRequest(url: url)
+        upload.httpMethod = "POST"
+        upload.timeoutInterval = 120
+        upload.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        upload.httpBody = body
+        let (data, response) = try await oauth.request(upload, account: account, credentials: credentials)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let uploaded = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              uploaded["attachmentDataRef"] is [String: Any] else {
+            throw ProviderError.networkFailure("Google Chat attachment upload failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+        }
+        var messageBody: [String: Any] = ["text": caption, "attachment": [uploaded]]
+        if let thread = replyTo?.threadID { messageBody["thread"] = ["name": thread] }
+        let created = try await requestJSON(url: URL(string: "https://chat.googleapis.com/v1/\(space)/messages")!, method: "POST", account: account, credentials: credentials, body: messageBody)
+        guard let remoteID = created["name"] as? String, !remoteID.isEmpty else { throw ProviderError.protocolError("Google Chat did not confirm the attachment message.") }
+        return Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat, remoteID: remoteID, senderID: account.accountIdentifier, senderName: "You", body: caption, timestamp: Self.parseISO8601(created["createTime"] as? String) ?? Date(), isOutgoing: true, deliveryStatus: .sent)
     }
 
     public func markConversationRead(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws {
