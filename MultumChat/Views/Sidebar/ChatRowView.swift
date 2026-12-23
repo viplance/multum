@@ -36,13 +36,12 @@ struct ChatRowView: View {
                             .fill(Color.black.opacity(0.45))
                     }
                 }
-
+            }
+            .frame(width: 40, height: 40)
+            .overlay(alignment: .bottomLeading) {
                 if joinedBadges.count > 1 {
-                    let badgeSize: CGFloat = 17
-                    let step = badgeSize - badgeSize / 3
-                    let extraWidth = CGFloat(joinedBadges.count - 1) * step
-                    JoinedMessengerBadgesView(entries: joinedBadges, size: badgeSize)
-                        .offset(x: 3 + extraWidth, y: 6)
+                    JoinedMessengerBadgesView(entries: joinedBadges, size: 17)
+                        .offset(x: 26, y: 6)
                 } else {
                     MessengerBadgeView(
                         descriptor: descriptor,
@@ -54,9 +53,10 @@ struct ChatRowView: View {
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .stroke(Color.black.opacity(0.85), lineWidth: 0.75)
                     )
-                    .offset(x: 3, y: 3)
+                    .offset(x: 26, y: 3)
                 }
             }
+            .zIndex(1)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
@@ -83,8 +83,12 @@ struct ChatRowView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                let previewLeadingInset: CGFloat = joinedBadges.count > 1
+                    ? CGFloat(joinedBadges.count - 1) * (17 - 17.0 / 3.0) + 2
+                    : 0
                 HStack(alignment: .top, spacing: 4) {
                     ChatRowPreviewContent(conversation: conversation)
+                        .padding(.leading, previewLeadingInset)
                     Spacer()
                     if conversation.unreadCount > 0 {
                         Text("\(conversation.unreadCount)")

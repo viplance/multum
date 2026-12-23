@@ -842,6 +842,10 @@ public final class AppState {
             } else if let provider = registry.provider(for: acc.providerID) {
                 isLoadingMessages = true
                 let creds = keychain.load(for: acc.id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) { [weak self] in
+                    guard let self, self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
+                    self.isLoadingMessages = false
+                }
                 Task {
                     defer {
                         if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
