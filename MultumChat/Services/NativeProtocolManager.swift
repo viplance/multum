@@ -618,6 +618,18 @@ public final class NativeProtocolManager {
         }
     }
 
+    public func telegramParticipants(
+        account: Account,
+        chatRemoteID: String
+    ) async throws -> [ContactInformation] {
+        guard let session = telegramSessions[account.id], session.isConnected else {
+            throw ProviderError.networkFailure("Telegram session is not connected yet.")
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try session.getChatParticipants(chatRemoteID: chatRemoteID)
+        }.value
+    }
+
     public func markConversationRead(
         account: Account,
         conversation: Conversation,

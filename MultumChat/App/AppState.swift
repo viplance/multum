@@ -985,8 +985,20 @@ public final class AppState {
 
     public func loadConversationInformation(_ conversation: Conversation) async throws -> ConversationInformation {
         let local = localConversationInformation(conversation)
-        guard let account = account(for: conversation.accountID), !account.isDemo,
-              let provider = registry.provider(for: conversation.providerID) as? any ConversationInformationProviding else { return local }
+        guard let account = account(for: conversation.accountID), !account.isDemo else { return local }
+        if conversation.providerID == .telegram, conversation.isGroup {
+            let participants = try await nativeProtocols.telegramParticipants(account: account, chatRemoteID: conversation.remoteID)
+            if !participants.isEmpty {
+                return ConversationInformation(
+                    title: local.title,
+                    avatarURL: local.avatarURL,
+                    fields: local.fields,
+                    participants: participants
+                )
+            }
+            return local
+        }
+        guard let provider = registry.provider(for: conversation.providerID) as? any ConversationInformationProviding else { return local }
         let vault = keychain
         let credentials = await Task.detached { vault.load(for: account.id) }.value
         var information = try await provider.conversationInformation(account: account, conversation: conversation, credentials: credentials)

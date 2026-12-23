@@ -293,6 +293,34 @@ public final class TelegramNativeSession: @unchecked Sendable {
         try client.deleteMessages(chatRemoteID, messageIDsCSV: csv, revoke: revoke)
     }
 
+    public func getChatParticipants(chatRemoteID: String) throws -> [ContactInformation] {
+        var callErr: NSError?
+        let rawJSON = client.getChatParticipants(chatRemoteID, error: &callErr)
+        if let callErr {
+            throw callErr
+        }
+        guard let data = rawJSON.data(using: .utf8),
+              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return items.compactMap { item in
+            guard let id = item["id"] as? String,
+                  let name = item["name"] as? String else { return nil }
+            var fields: [InformationField] = []
+            if let role = item["role"] as? String, !role.isEmpty {
+                fields.append(InformationField("Role", role))
+            }
+            if let username = item["username"] as? String, !username.isEmpty {
+                fields.append(InformationField("Username", "@\(username)"))
+            }
+            if let phone = item["phone"] as? String, !phone.isEmpty {
+                fields.append(InformationField("Phone", phone))
+            }
+            let isSelf = (item["isSelf"] as? Bool) ?? false
+            return ContactInformation(id: id, name: name, fields: fields, isSelf: isSelf)
+        }
+    }
+
     public func pinMessage(chatRemoteID: String, messageRemoteID: String, pinned: Bool) throws {
         let trimmedID = messageRemoteID.hasPrefix("tg-") ? String(messageRemoteID.dropFirst(3)) : messageRemoteID
         guard let msgInt = Int(trimmedID), msgInt > 0 else {

@@ -11,6 +11,14 @@ struct ConversationInformationView: View {
     @State private var error: String?
     @State private var loading = true
     @State private var attempt = 0
+    @State private var participantSearch = ""
+    @State private var participantVisibleLimit = 20
+
+    private var filteredParticipants: [ContactInformation] {
+        let query = participantSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return details.participants }
+        return details.participants.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
 
     private var joinedMembers: [Conversation] { appState.joinedConversations(for: conversation) }
     private var activeConversation: Conversation {
@@ -69,21 +77,58 @@ struct ConversationInformationView: View {
                 }
                 if conversation.isGroup {
                     Section {
-                        ForEach(details.participants) { participant in
-                            NavigationLink(value: participant) {
-                                HStack(spacing: 12) {
-                                    ContactInformationAvatar(contact: participant, conversation: conversation, size: 36)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(participant.name)
-                                        if let role = participant.fields.first(where: { $0.label == "Role" })?.value {
-                                            Text(L(role)).font(.caption).foregroundStyle(.secondary)
-                                        }
+                        if details.participants.count > 10 {
+                            TextField(L("Search participants"), text: $participantSearch)
+                                .textFieldStyle(.roundedBorder)
+                                .onChange(of: participantSearch) { _, _ in
+                                    participantVisibleLimit = 20
+                                }
+                        }
+                        let allFiltered = filteredParticipants
+                        let visibleParticipants = details.participants.count > 10
+                            ? Array(allFiltered.prefix(participantVisibleLimit))
+                            : allFiltered
+                        ForEach(visibleParticipants) { participant in
+                            let row = HStack(spacing: 12) {
+                                ContactInformationAvatar(contact: participant, conversation: conversation, size: 36)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(participant.name)
+                                    if let role = participant.fields.first(where: { $0.label == "Role" })?.value {
+                                        Text(L(role)).font(.caption).foregroundStyle(.secondary)
                                     }
-                                    if participant.isSelf { Text(L("You")).font(.caption).foregroundStyle(.secondary) }
+                                }
+                                Spacer(minLength: 0)
+                                if participant.isSelf { Text(L("You")).font(.caption).foregroundStyle(.secondary) }
+                            }
+                            Group {
+                                if participant.isSelf {
+                                    row
+                                } else {
+                                    Button {
+                                        message(participant)
+                                    } label: {
+                                        row
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .onAppear {
+                                if details.participants.count > 10,
+                                   participant.id == visibleParticipants.last?.id,
+                                   participantVisibleLimit < allFiltered.count {
+                                    participantVisibleLimit += 20
                                 }
                             }
                         }
-                        if details.participants.isEmpty && !loading {
+                        if details.participants.count > 10 && participantVisibleLimit < allFiltered.count {
+                            HStack {
+                                Spacer()
+                                ProgressView().controlSize(.small)
+                                Spacer()
+                            }
+                        }
+                        if allFiltered.isEmpty && !loading {
                             Text(L("No participant information available")).foregroundStyle(.secondary)
                         }
                     } header: {

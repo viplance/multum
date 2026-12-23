@@ -657,6 +657,139 @@ func (t *TelegramClient) SyncForumTopics(chatRemoteID string, limit int) error {
 	return nil
 }
 
+type participantDTO struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username,omitempty"`
+	Phone    string `json:"phone,omitempty"`
+	Role     string `json:"role,omitempty"`
+	IsSelf   bool   `json:"isSelf"`
+}
+
+func buildParticipantDTO(u *tg.User, role string, selfID int64) participantDTO {
+	name := strings.TrimSpace(strings.TrimSpace(u.FirstName + " " + u.LastName))
+	if name == "" {
+		if u.Username != "" {
+			name = "@" + u.Username
+		} else {
+			name = fmt.Sprintf("User %d", u.ID)
+		}
+	}
+	return participantDTO{
+		ID:       fmt.Sprintf("user:%d", u.ID),
+		Name:     name,
+		Username: u.Username,
+		Phone:    u.Phone,
+		Role:     role,
+		IsSelf:   u.Self || (selfID != 0 && u.ID == selfID),
+	}
+}
+
+// GetChatParticipants returns a JSON array of participants for a Telegram group or channel.
+func (t *TelegramClient) GetChatParticipants(chatRemoteID string) (string, error) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return "", errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 25*time.Second)
+	defer cancel()
+
+	baseRemoteID, _ := parseTopicRemoteID(chatRemoteID)
+	peer, ok := t.lookupPeer(baseRemoteID)
+	if !ok {
+		return "", fmt.Errorf("unknown telegram peer %s", baseRemoteID)
+	}
+
+	t.mu.Lock()
+	selfID := t.selfID
+	t.mu.Unlock()
+	if t.client == nil {
+		return "", errors.New("telegram API is unavailable")
+	}
+	api := t.client.API()
+
+	users := map[int64]*tg.User{}
+	addUsers := func(list []tg.UserClass) {
+		for _, uc := range list {
+			if u, ok := uc.(*tg.User); ok {
+				users[u.ID] = u
+			}
+		}
+	}
+
+	result := make([]participantDTO, 0)
+	switch p := peer.(type) {
+	case *tg.InputPeerChat:
+		full, err := api.MessagesGetFullChat(ctx, p.ChatID)
+		if err != nil {
+			return "", err
+		}
+		addUsers(full.Users)
+		if chatFull, ok := full.FullChat.(*tg.ChatFull); ok {
+			if parts, ok := chatFull.Participants.(*tg.ChatParticipants); ok {
+				for _, part := range parts.Participants {
+					var uid int64
+					role := ""
+					switch mp := part.(type) {
+					case *tg.ChatParticipantCreator:
+						uid = mp.UserID
+						role = "Owner"
+					case *tg.ChatParticipantAdmin:
+						uid = mp.UserID
+						role = "Admin"
+					case *tg.ChatParticipant:
+						uid = mp.UserID
+					}
+					if u, ok := users[uid]; ok {
+						result = append(result, buildParticipantDTO(u, role, selfID))
+					}
+				}
+			}
+		}
+	case *tg.InputPeerChannel:
+		inputCh := &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash}
+		resp, err := api.ChannelsGetParticipants(ctx, &tg.ChannelsGetParticipantsRequest{
+			Channel: inputCh,
+			Filter:  &tg.ChannelParticipantsRecent{},
+			Offset:  0,
+			Limit:   200,
+		})
+		if err != nil {
+			return "", err
+		}
+		if parts, ok := resp.(*tg.ChannelsChannelParticipants); ok {
+			addUsers(parts.Users)
+			for _, part := range parts.Participants {
+				var uid int64
+				role := ""
+				switch mp := part.(type) {
+				case *tg.ChannelParticipantCreator:
+					uid = mp.UserID
+					role = "Owner"
+				case *tg.ChannelParticipantAdmin:
+					uid = mp.UserID
+					role = "Admin"
+				case *tg.ChannelParticipantSelf:
+					uid = mp.UserID
+				case *tg.ChannelParticipant:
+					uid = mp.UserID
+				}
+				if u, ok := users[uid]; ok {
+					result = append(result, buildParticipantDTO(u, role, selfID))
+				}
+			}
+		}
+	default:
+		return "[]", nil
+	}
+
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 // FetchHistory loads messages for a conversation starting before offsetMessageID (0 for latest).
 func (t *TelegramClient) FetchHistory(chatRemoteID string, offsetMessageID int, limit int) error {
 	baseCtx := t.currentRunCtx()
