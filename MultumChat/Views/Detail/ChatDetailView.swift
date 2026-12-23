@@ -28,6 +28,8 @@ struct ChatDetailView: View {
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
     @State private var isMessageStreamScrolling = false
+    @State private var messageScrollPosition = ScrollPosition(edge: .bottom)
+    @State private var sendScrollRequest = UUID()
     @State private var visibleReactionMessageIDs: Set<UUID> = []
     @State private var reactionRevealRequest: (messageID: UUID, token: UUID)?
     @State private var isConversationInformationPresented = false
@@ -586,13 +588,11 @@ struct ChatDetailView: View {
                         ForEach(displayGroups) { group in
                             messageGroupRow(group: group, quoteMap: quoteMap, proxy: proxy)
                         }
-                        Color.clear
-                            .frame(height: 1)
-                            .id("chat-bottom-anchor")
                     }
                     .padding(16)
                 }
             }
+            .scrollPosition($messageScrollPosition)
             .environment(\.chatIsScrolling, isMessageStreamScrolling)
             .onScrollPhaseChange { oldPhase, phase, context in
                 let wasUserScrolling = oldPhase == .tracking || oldPhase == .interacting || oldPhase == .decelerating
@@ -615,7 +615,7 @@ struct ChatDetailView: View {
             .task(id: conversation.id) {
                 try? await Task.sleep(for: .milliseconds(60))
                 guard !Task.isCancelled, appState.isSelectedChatNearBottom else { return }
-                proxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+                scrollToStreamBottom(animated: false)
             }
             .onGeometryChange(for: CGFloat.self) { geo in
                 geo.size.width
@@ -637,10 +637,13 @@ struct ChatDetailView: View {
             .onAppear {
                 if appState.messages.last?.id != nil {
                     loadedStreamConversationID = conversation.id
-                    scheduleInitialBottomScroll(proxy: proxy)
+                    scheduleInitialBottomScroll()
                 } else {
                     loadedStreamConversationID = nil
                 }
+            }
+            .onChange(of: sendScrollRequest) { _, _ in
+                scheduleStickyBottomScroll(animated: true)
             }
             .onChange(of: appState.messages.last?.id) { oldID, lastID in
                 guard lastID != nil, !isNavigatingQuote else { return }
@@ -648,10 +651,10 @@ struct ChatDetailView: View {
                 loadedStreamConversationID = conversation.id
                 if isIncrementalUpdate {
                     if appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true {
-                        scheduleStickyBottomScroll(proxy: proxy, animated: true)
+                        scheduleStickyBottomScroll(animated: true)
                     }
                 } else {
-                    scheduleInitialBottomScroll(proxy: proxy)
+                    scheduleInitialBottomScroll()
                 }
             }
         }
@@ -693,21 +696,29 @@ struct ChatDetailView: View {
         }
     }
 
-    private func scheduleInitialBottomScroll(proxy: ScrollViewProxy) {
+    private func scheduleInitialBottomScroll() {
         appState.setSelectedChatNearBottom(true)
-        scheduleStickyBottomScroll(proxy: proxy, animated: false)
+        scheduleStickyBottomScroll(animated: false)
     }
 
-    private func scheduleStickyBottomScroll(proxy: ScrollViewProxy, animated: Bool) {
+    private func scheduleStickyBottomScroll(animated: Bool) {
         appState.setSelectedChatNearBottom(true)
         let targetConversationID = conversation.id
-        scroll(to: "chat-bottom-anchor", anchor: .bottom, proxy: proxy, animated: animated)
+        scrollToStreamBottom(animated: animated)
         Task { @MainActor in
             await Task.yield()
             guard appState.selectedConversationID == targetConversationID,
                   !isMessageStreamScrolling, !isNavigatingQuote,
                   appState.isSelectedChatNearBottom, !appState.messages.isEmpty else { return }
-            scroll(to: "chat-bottom-anchor", anchor: .bottom, proxy: proxy, animated: false)
+            scrollToStreamBottom(animated: false)
+        }
+    }
+
+    private func scrollToStreamBottom(animated: Bool) {
+        var transaction = Transaction(animation: animated ? .easeOut(duration: 0.2) : nil)
+        transaction.disablesAnimations = !animated
+        withTransaction(transaction) {
+            messageScrollPosition.scrollTo(edge: .bottom)
         }
     }
 
@@ -1356,6 +1367,11 @@ struct ChatDetailView: View {
             return
         }
         guard hasText || !queued.isEmpty else { return }
+        quoteNavigationTask?.cancel()
+        isNavigatingQuote = false
+        highlightedQuoteTargetID = nil
+        appState.setSelectedChatNearBottom(true)
+        sendScrollRequest = UUID()
         draftText = ""
         pendingAttachments = []
         Task {
@@ -1364,7 +1380,8 @@ struct ChatDetailView: View {
                     fileURLs: queued.map(\.url),
                     caption: text,
                     explicitReplyTo: appState.replyTarget,
-                    explicitSubject: subj.isEmpty ? nil : subj
+                    explicitSubject: subj.isEmpty ? nil : subj,
+                    targetConversation: resolvedTarget
                 )
             } else {
                 await appState.sendMessage(

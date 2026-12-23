@@ -1,9 +1,12 @@
 import Foundation
 import CoreGraphics
 import Observation
+import OSLog
 import UniformTypeIdentifiers
 import MultumCore
 import MultumProviders
+
+private let outgoingLogger = Logger(subsystem: "enotix.MultumChat", category: "OutgoingMessages")
 
 public struct ForwardAttachmentRef: Hashable, Codable, Sendable {
     public let messageID: UUID
@@ -113,21 +116,34 @@ public final class AppState {
         let value: Bool
     }
     private var storedConversations: [Conversation] = []
+    private var pendingOutgoingPreviews: [UUID: Conversation] = [:]
+    private var persistedOutgoingPreviewDates: [UUID: Date] = [:]
     private var optimisticConversationMutations: [UUID: [ConversationMutationField: PendingUIConversationMutation]] = [:]
     @ObservationIgnored private var conversationMutationTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var conversationMutationOperations: [UUID: UUID] = [:]
     public private(set) var conversations: [Conversation] {
         get {
-            guard !optimisticConversationMutations.isEmpty else { return storedConversations }
-            return storedConversations.map { original in
+            OutgoingMessageProjection.conversations(stored: storedConversations, pending: pendingOutgoingPreviews).map { original in
                 var conversation = original
                 if let value = optimisticConversationMutations[original.id]?[.archived]?.value { conversation.isArchived = value }
                 if let value = optimisticConversationMutations[original.id]?[.pinned]?.value { conversation.isPinned = value }
                 return conversation
             }
         }
-        set { storedConversations = newValue; rebuildSidebarConversations() }
+        set {
+            storedConversations = newValue
+            for conversation in newValue {
+                if let pending = pendingOutgoingPreviews[conversation.id],
+                   let persistedAt = persistedOutgoingPreviewDates[conversation.id],
+                   persistedAt >= pending.lastMessageAt, conversation.lastMessageAt >= pending.lastMessageAt {
+                    pendingOutgoingPreviews.removeValue(forKey: conversation.id)
+                    persistedOutgoingPreviewDates.removeValue(forKey: conversation.id)
+                }
+            }
+            rebuildSidebarConversations()
+        }
     }
+
     private var conversationSelectionGeneration = UUID()
     public var selectedConversationID: UUID? {
         didSet {
@@ -146,6 +162,8 @@ public final class AppState {
     private var openingPersonalSource: Conversation?
     private var participantNavigationGeneration = UUID()
     private var storedMessages: [Message] = []
+    private var pendingOutgoingMessages: [UUID: Message] = [:]
+    @ObservationIgnored private var outgoingPersistenceTasks: [UUID: Task<Void, Error>] = [:]
     private var optimisticReactions: [UUID: MessageReaction] = [:]
     @ObservationIgnored private var reactionTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var reactionOperations: [UUID: UUID] = [:]
@@ -159,8 +177,10 @@ public final class AppState {
     @ObservationIgnored private var messageMutationOperations: [UUID: UUID] = [:]
     public private(set) var messages: [Message] {
         get {
-            guard !optimisticReactions.isEmpty || !optimisticMessageMutations.isEmpty else { return storedMessages }
-            return storedMessages.compactMap { stored in
+            let visibleIDs = selectedConversation.map { Set(joinedConversations(for: $0).map(\.id)) } ?? []
+            let base = OutgoingMessageProjection.messages(stored: storedMessages, pending: Array(pendingOutgoingMessages.values), visibleConversationIDs: visibleIDs)
+            guard !optimisticReactions.isEmpty || !optimisticMessageMutations.isEmpty else { return base }
+            return base.compactMap { stored in
                 var projected: Message? = stored
                 for pending in optimisticMessageMutations[stored.id]?.values ?? Dictionary<MessageMutation.Field, PendingUIMessageMutation>().values {
                     projected = projected.flatMap { pending.mutation.applying(to: $0) }
@@ -1269,17 +1289,23 @@ public final class AppState {
         if targetConversation == nil || conv.id == selectedConversationID {
             replyTarget = nil
         }
-        if selectedConversationID == conv.id {
+        if let selected = selectedConversation,
+           joinedConversations(for: selected).contains(where: { $0.id == conv.id }) {
+            isSelectedChatNearBottom = true
             messages.append(optimistic)
         }
-        try? await store.upsertMessages([optimistic])
         var updatedConv = conv
         updatedConv.lastMessageAt = optimistic.timestamp
         updatedConv.lastMessagePreview = Self.formatGroupPreview(trimmed, senderName: "You", isOutgoing: true, isGroup: updatedConv.isGroup)
-        try? await store.upsertConversation(updatedConv)
-        await reloadAll()
+        stageOutgoingMessage(optimistic, conversation: updatedConv, store: store)
 
-        guard !acc.isDemo else { return }
+        guard !acc.isDemo else {
+            try? await outgoingPersistenceTasks[optimistic.id]?.value
+            outgoingPersistenceTasks.removeValue(forKey: optimistic.id)
+            pendingOutgoingMessages.removeValue(forKey: optimistic.id)
+            scheduleDebouncedReload()
+            return
+        }
         await performTextSend(optimistic, in: updatedConv, account: acc, replyTo: targetReply)
     }
 
@@ -1422,18 +1448,24 @@ public final class AppState {
         if targetConversation == nil || conv.id == selectedConversationID {
             replyTarget = nil
         }
-        if selectedConversationID == conv.id {
+        if let selected = selectedConversation,
+           joinedConversations(for: selected).contains(where: { $0.id == conv.id }) {
+            isSelectedChatNearBottom = true
             messages.append(optimistic)
         }
-        try? await store.upsertMessages([optimistic])
         var updatedConv = conv
         updatedConv.lastMessageAt = optimistic.timestamp
         let rawAttachPreview = trimmedCaption.isEmpty ? "📎 \(filename)" : trimmedCaption
         updatedConv.lastMessagePreview = Self.formatGroupPreview(rawAttachPreview, senderName: "You", isOutgoing: true, isGroup: updatedConv.isGroup)
-        try? await store.upsertConversation(updatedConv)
-        await reloadAll()
+        stageOutgoingMessage(optimistic, conversation: updatedConv, store: store)
 
-        guard !acc.isDemo else { return }
+        guard !acc.isDemo else {
+            try? await outgoingPersistenceTasks[optimistic.id]?.value
+            outgoingPersistenceTasks.removeValue(forKey: optimistic.id)
+            pendingOutgoingMessages.removeValue(forKey: optimistic.id)
+            scheduleDebouncedReload()
+            return
+        }
         await performAttachmentSend(
             optimistic,
             attachment: localAttachment,
@@ -1697,12 +1729,14 @@ public final class AppState {
         }
         do {
             if desc.authStrategy == .qrOrPhone {
+                let started = ContinuousClock.now
                 let nativeRemoteID = try await nativeProtocols.sendMessage(
                     account: acc,
                     conversation: conv,
                     body: message.body,
                     replyTo: replyTo
                 )
+                outgoingLogger.notice("\(acc.providerID.rawValue, privacy: .public) server acknowledgement \(started.duration(to: .now).description, privacy: .public)")
                 let confirmedRemote = (nativeRemoteID?.isEmpty == false) ? nativeRemoteID! : message.remoteID
                 let confirmed = Self.replacingRemoteID(message, remoteID: confirmedRemote, status: .sent)
                 await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
@@ -1807,15 +1841,89 @@ public final class AppState {
         }
     }
 
+    private func stageOutgoingMessage(_ message: Message, conversation: Conversation, store: SQLiteStore) {
+        pendingOutgoingMessages[message.id] = message
+        pendingOutgoingPreviews[conversation.id] = conversation
+        rebuildSidebarConversations()
+        let started = ContinuousClock.now
+        outgoingPersistenceTasks[message.id] = Task { @MainActor [weak self] in
+            try await store.upsertMessages([message])
+            try await store.upsertConversation(conversation)
+            outgoingLogger.notice("\(message.providerID.rawValue, privacy: .public) initial persistence \(started.duration(to: .now).description, privacy: .public)")
+            if let self {
+                self.persistedOutgoingPreviewDates[conversation.id] = max(self.persistedOutgoingPreviewDates[conversation.id] ?? .distantPast, conversation.lastMessageAt)
+                self.scheduleDebouncedReload()
+            }
+        }
+    }
+
+    @ObservationIgnored private var postSendSyncTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var postSendSyncOperations: [UUID: UUID] = [:]
+
+    private func schedulePostSendSync(conversation: Conversation) {
+        guard let account = account(for: conversation.accountID), !account.isDemo,
+              let descriptor = registry.descriptor(for: account.providerID),
+              let selected = selectedConversation,
+              joinedConversations(for: selected).contains(where: { $0.id == conversation.id }) else { return }
+        if descriptor.authStrategy == .qrOrPhone {
+            nativeProtocols.syncMessages(account: account, conversation: conversation)
+            return
+        }
+        guard !shouldUseWebBridge(for: account, descriptor: descriptor),
+              let provider = registry.provider(for: account.providerID), let store else { return }
+        let credentials = keychain.load(for: account.id)
+        let operation = UUID()
+        postSendSyncTasks[conversation.id]?.cancel()
+        postSendSyncOperations[conversation.id] = operation
+        postSendSyncTasks[conversation.id] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.postSendSyncOperations[conversation.id] == operation {
+                    self.postSendSyncOperations.removeValue(forKey: conversation.id)
+                    self.postSendSyncTasks.removeValue(forKey: conversation.id)
+                }
+            }
+            do {
+                let fetched = try await provider.syncMessages(account: account, conversation: conversation, credentials: credentials)
+                try Task.checkCancellation()
+                // A bounded history page supplements local history; it never replaces it.
+                try await store.upsertMessages(fetched)
+                guard !Task.isCancelled, let visible = self.selectedConversation,
+                      self.joinedConversations(for: visible).contains(where: { $0.id == conversation.id }) else { return }
+                await self.refreshSelectedMessages(conversationID: visible.id)
+                await self.markVisibleConversationRead()
+            } catch is CancellationError {
+                // A later successful send requested a newer snapshot.
+            } catch {
+                guard !Task.isCancelled else { return }
+                // Sending was already acknowledged. A refresh error must not
+                // revert its delivery status or cause an automatic resend.
+                self.lastSyncBanner = "\(descriptor.displayName) messages error: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func finalizeOutgoingMessage(_ updated: Message, oldRemoteID: String, in conv: Conversation) async {
         guard let store else { return }
+        // The server acknowledgement is already authoritative, even if the
+        // SQLite writer is busy saving a background history batch.
+        pendingOutgoingMessages[updated.id] = updated
+        if let index = storedMessages.firstIndex(where: { $0.id == updated.id }) { storedMessages[index] = updated }
+        let started = ContinuousClock.now
         do {
+            try await outgoingPersistenceTasks[updated.id]?.value
             try await store.confirmOutgoingMessage(updated, oldRemoteID: oldRemoteID)
+            outgoingPersistenceTasks.removeValue(forKey: updated.id)
+            if let index = storedMessages.firstIndex(where: { $0.id == updated.id }) { storedMessages[index] = updated }
+            else if let selected = selectedConversation, joinedConversations(for: selected).contains(where: { $0.id == conv.id }) { storedMessages.append(updated) }
+            pendingOutgoingMessages.removeValue(forKey: updated.id)
+            outgoingLogger.notice("\(updated.providerID.rawValue, privacy: .public) confirmation persistence \(started.duration(to: .now).description, privacy: .public)")
         } catch {
             lastSyncBanner = "Could not save sent message: \(error.localizedDescription)"
             return
         }
         if let index = messages.firstIndex(where: { $0.id == updated.id }) { messages[index] = updated }
+        schedulePostSendSync(conversation: conv)
         if let account = account(for: conv.accountID),
            let canonicalizer = registry.provider(for: conv.providerID) as? any DirectConversationCanonicalizing,
            let canonicalID = try? await canonicalizer.canonicalDirectConversationRemoteID(
@@ -1836,10 +1944,14 @@ public final class AppState {
     private func markOutgoingFailed(_ message: Message, errorText: String) async {
         guard let store else { return }
         let failed = message.updatingDeliveryStatus(.failed)
+        pendingOutgoingMessages[failed.id] = failed
+        try? await outgoingPersistenceTasks[message.id]?.value
+        outgoingPersistenceTasks.removeValue(forKey: message.id)
         if let idx = self.messages.firstIndex(where: { $0.id == failed.id }) {
             self.messages[idx] = failed
         }
         try? await store.upsertMessages([failed])
+        pendingOutgoingMessages.removeValue(forKey: failed.id)
         self.lastSyncBanner = errorText
         await reloadAll()
     }
