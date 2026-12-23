@@ -941,7 +941,7 @@ public actor SQLiteStore {
             let ftsInsStmt = try prepare(ftsInsertSQL)
             defer { sqlite3_finalize(ftsInsStmt) }
 
-            let existingAttachmentsStmt = try prepare("SELECT attachments_json FROM messages WHERE account_id = ? AND remote_id = ?;")
+            let existingAttachmentsStmt = try prepare("SELECT attachments_json, id, sender_name, subject, body FROM messages WHERE account_id = ? AND remote_id = ?;")
             defer { sqlite3_finalize(existingAttachmentsStmt) }
 
             for incoming in messages {
@@ -955,8 +955,19 @@ public actor SQLiteStore {
                     throw SQLiteStoreError.stepFailed(lastErrorMessage())
                 }
                 var previous: [MessageAttachment] = []
-                if step == SQLITE_ROW, let text = sqlite3_column_text(existingAttachmentsStmt, 0) {
-                    previous = (try? JSONDecoder().decode([MessageAttachment].self, from: Data(String(cString: text).utf8))) ?? []
+                var existingID: String?
+                var ftsChanged = true
+                if step == SQLITE_ROW {
+                    if let text = sqlite3_column_text(existingAttachmentsStmt, 0) {
+                        previous = (try? JSONDecoder().decode([MessageAttachment].self, from: Data(String(cString: text).utf8))) ?? []
+                    }
+                    if let idText = sqlite3_column_text(existingAttachmentsStmt, 1) {
+                        existingID = String(cString: idText)
+                    }
+                    let oldSender = sqlite3_column_text(existingAttachmentsStmt, 2).map { String(cString: $0) } ?? ""
+                    let oldSubject = sqlite3_column_text(existingAttachmentsStmt, 3).map { String(cString: $0) } ?? ""
+                    let oldBody = sqlite3_column_text(existingAttachmentsStmt, 4).map { String(cString: $0) } ?? ""
+                    ftsChanged = oldSender != m.senderName || oldSubject != (m.subject ?? "") || oldBody != m.body
                 }
                 // Provider snapshots omit downloaded files and may allocate fresh UUIDs.
                 // Match within this account/message, consuming each old attachment once.
@@ -1018,19 +1029,24 @@ public actor SQLiteStore {
                     throw SQLiteStoreError.stepFailed(lastErrorMessage())
                 }
 
-                sqlite3_reset(ftsDelStmt)
-                sqlite3_clear_bindings(ftsDelStmt)
-                sqlite3_bind_text(ftsDelStmt, 1, m.id.uuidString, -1, SQLITE_TRANSIENT)
-                _ = sqlite3_step(ftsDelStmt)
+                if ftsChanged {
+                    let canonicalID = existingID ?? m.id.uuidString
+                    if existingID != nil {
+                        sqlite3_reset(ftsDelStmt)
+                        sqlite3_clear_bindings(ftsDelStmt)
+                        sqlite3_bind_text(ftsDelStmt, 1, canonicalID, -1, SQLITE_TRANSIENT)
+                        _ = sqlite3_step(ftsDelStmt)
+                    }
 
-                sqlite3_reset(ftsInsStmt)
-                sqlite3_clear_bindings(ftsInsStmt)
-                sqlite3_bind_text(ftsInsStmt, 1, m.id.uuidString, -1, SQLITE_TRANSIENT)
-                sqlite3_bind_text(ftsInsStmt, 2, m.conversationID.uuidString, -1, SQLITE_TRANSIENT)
-                sqlite3_bind_text(ftsInsStmt, 3, m.senderName, -1, SQLITE_TRANSIENT)
-                sqlite3_bind_text(ftsInsStmt, 4, m.subject ?? "", -1, SQLITE_TRANSIENT)
-                sqlite3_bind_text(ftsInsStmt, 5, m.body, -1, SQLITE_TRANSIENT)
-                _ = sqlite3_step(ftsInsStmt)
+                    sqlite3_reset(ftsInsStmt)
+                    sqlite3_clear_bindings(ftsInsStmt)
+                    sqlite3_bind_text(ftsInsStmt, 1, canonicalID, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_text(ftsInsStmt, 2, m.conversationID.uuidString, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_text(ftsInsStmt, 3, m.senderName, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_text(ftsInsStmt, 4, m.subject ?? "", -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_text(ftsInsStmt, 5, m.body, -1, SQLITE_TRANSIENT)
+                    _ = sqlite3_step(ftsInsStmt)
+                }
             }
             let titleBackfillStmt = try prepare("""
             UPDATE conversations

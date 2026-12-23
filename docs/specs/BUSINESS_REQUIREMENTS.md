@@ -54,10 +54,12 @@ Multum Chat consolidates personal and work communications across major messaging
 - **Left Sidebar**:
   - Top bar with expandable search (a search icon to the left of the `All` and `Unread` filter chips expands cleanly across the sidebar width on activation) backed by local SQLite FTS5.
   - Quick filter chips (`All`, `Unread`, and dynamic messenger filters) plus an `Archived` folder row when archived chats exist.
+  - **Archived chats policy**: Archived conversations must **not** be background-synced or have their messages/media prefetched automatically across any provider; they are refreshed only when the user explicitly opens the `Archived` folder or selects an archived chat.
   - Persistent top-left macOS toolbar controls (sidebar toggle and Settings / Add Account controls stay visible during loading and sync).
   - Each chat row displays:
     - Color-coded & branded messenger icon badge (`MessengerBadgeView`) and avatar.
     - Chat title (stable group name for group chats; `sender: preview` attribution for group message previews), unread badge, localized timestamp, and preview.
+    - When the latest message(s) form a photo/video gallery (per `MediaGalleryGrouper`), the sidebar chat row preview displays up to **5** evenly sampled thumbnails of that gallery; if the gallery has more than 5 items, the total count is shown in parentheses `(N)`.
     - Account label pill when multiple accounts exist for the same messenger (e.g., `WhatsApp · Personal` vs `WhatsApp · Work`).
 - **Right Detail Pane**:
   - Clicking a chat opens its message stream cleanly without duplicate "Multum Chat" chrome headers.

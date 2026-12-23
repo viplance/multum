@@ -2221,7 +2221,7 @@ public final class AppState {
             } else {
                 let chats = try await store.fetchConversations(accountID: id)
                 var failures: [String] = []
-                for conversation in chats where !conversation.hasSubchats {
+                for conversation in chats where !conversation.hasSubchats && !conversation.isArchived {
                     do {
                         let loaded: [Message]
                         if web {
@@ -3716,6 +3716,7 @@ public final class AppState {
         let nowUnread = conversations
             .filter { conv in
                 conv.unreadCount > 0
+                    && !conv.isArchived
                     && conv.id != selectedConversationID
                     && !refreshingAccountIDs.contains(conv.accountID)
                     && unreadPrefetchTimestamps[conv.id] != conv.lastMessageAt
@@ -3731,8 +3732,10 @@ public final class AppState {
 
         guard !nowUnread.isEmpty else { return }
         let queue = Array(nowUnread)
+        let log = Logger(subsystem: "enotix.MultumChat", category: "MediaPrefetch")
+        log.info("queue count=\(queue.count) titles=\(queue.prefix(5).map(\.title).joined(separator: ", "), privacy: .public)")
         unreadPrefetchTask?.cancel()
-        unreadPrefetchTask = Task(priority: .utility) { @MainActor [weak self] in
+        unreadPrefetchTask = Task(priority: .medium) { @MainActor [weak self] in
             defer { self?.unreadPrefetchTask = nil }
             guard let self else { return }
             let maxVideoMB = UserDefaults.standard.object(forKey: "multum.videoPrefetchMaxMB") as? Int ?? 50
@@ -3741,19 +3744,23 @@ public final class AppState {
                 guard !Task.isCancelled else { break }
                 // Priority 1: yield while the open chat is actively downloading media.
                 while !self.downloadingAttachmentIDs.isEmpty && !Task.isCancelled {
+                    log.info("yielding for downloadingAttachmentIDs count=\(self.downloadingAttachmentIDs.count)")
                     try? await Task.sleep(for: .milliseconds(300))
                 }
                 guard !Task.isCancelled else { break }
-                if self.refreshingAccountIDs.contains(conv.accountID) { continue }
+                if self.refreshingAccountIDs.contains(conv.accountID) {
+                    log.info("skip refreshing conv=\(conv.title, privacy: .public)")
+                    continue
+                }
                 guard let acc = self.account(for: conv.accountID), !acc.isDemo,
                       let store = self.store else { continue }
 
-                self.unreadPrefetchTimestamps[conv.id] = conv.lastMessageAt
-                self.requestConversationRefresh(conv)
-                await self.conversationRefreshTasks[conv.id]?.value
+                log.info("start conv=\(conv.title, privacy: .public) unread=\(conv.unreadCount) beforeFetch")
 
                 // Prefetch photos & compact videos for the newest unread messages in this chat.
                 let recent = (try? await store.fetchMessages(conversationID: conv.id, limit: 15)) ?? []
+                let totalAtts = recent.reduce(0) { $0 + $1.attachments.count }
+                log.info("fetched conv=\(conv.title, privacy: .public) recent=\(recent.count) totalAtts=\(totalAtts) lastRemote=\(recent.last?.remoteID ?? "nil", privacy: .public)")
                 var mediaCount = 0
                 for msg in recent.reversed() {
                     guard !Task.isCancelled else { break }
@@ -3767,11 +3774,16 @@ public final class AppState {
                             && AttachmentBubbleCard.isVideoFile(att)
                             && att.byteSize > 0
                             && att.byteSize <= maxVideoBytes
+                        log.info("att conv=\(conv.title, privacy: .public) msg=\(msg.remoteID, privacy: .public) file=\(att.filename, privacy: .public) isImage=\(isImage) isVideo=\(isVideo) bytes=\(att.byteSize) maxBytes=\(maxVideoBytes)")
                         if isImage || isVideo {
-                            _ = await self.downloadAttachment(message: msg, attachment: att)
+                            let res = await self.downloadAttachment(message: msg, attachment: att)
+                            log.info("att done conv=\(conv.title, privacy: .public) msg=\(msg.remoteID, privacy: .public) ok=\(res != nil)")
                             mediaCount += 1
                         }
                     }
+                }
+                if !Task.isCancelled {
+                    self.unreadPrefetchTimestamps[conv.id] = conv.lastMessageAt
                 }
 
                 // Yield between conversations to keep UI scrolling/input responsive.
@@ -3780,9 +3792,14 @@ public final class AppState {
         }
     }
 
-    /// Attachments of the conversation's newest message if it is media-only (for chat list thumbnails).
+    /// Attachments of the conversation's newest message (or latest photo/video gallery group) for chat list thumbnails.
     func latestMediaOnlyAttachments(conversationID: UUID) async -> [MessageAttachment] {
         guard let store else { return [] }
+        if let recent = try? await store.fetchMessages(conversationID: conversationID, limit: 25),
+           let lastGroup = MediaGalleryGrouper.groupMessages(recent).last,
+           lastGroup.isGallery {
+            return lastGroup.messages.flatMap(\.attachments)
+        }
         return (try? await store.latestMediaOnlyAttachments(conversationID: conversationID)) ?? []
     }
 

@@ -152,10 +152,10 @@ struct ChatRowPreviewContent: View {
             }
             let attachments: [MessageAttachment]
             if conversation.id == appState.selectedConversationID,
-               let last = appState.messages.last,
-               !last.attachments.isEmpty {
-                attachments = last.attachments
-                if isTarget { log.info("source=selectedMessages count=\(attachments.count)") }
+               let lastGroup = MediaGalleryGrouper.groupMessages(appState.messages).last,
+               lastGroup.messages.contains(where: { !$0.attachments.isEmpty }) {
+                attachments = lastGroup.messages.flatMap(\.attachments)
+                if isTarget { log.info("source=selectedGallery count=\(attachments.count)") }
             } else {
                 attachments = await appState.latestMediaOnlyAttachments(conversationID: conversation.id)
                 if isTarget { log.info("source=store count=\(attachments.count)") }
