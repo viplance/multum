@@ -117,6 +117,30 @@ public final class CalendarReminderPresenter {
         }
     }
 
+    #if os(macOS)
+    private var dragStartMouse: NSPoint?
+    private var dragStartOrigin: NSPoint?
+
+    func handleDragChanged() {
+        guard let panel else { return }
+        let mouse = NSEvent.mouseLocation
+        if let startMouse = dragStartMouse, let startOrigin = dragStartOrigin {
+            panel.setFrameOrigin(NSPoint(
+                x: startOrigin.x + (mouse.x - startMouse.x),
+                y: startOrigin.y + (mouse.y - startMouse.y)
+            ))
+        } else {
+            dragStartMouse = mouse
+            dragStartOrigin = panel.frame.origin
+        }
+    }
+
+    func handleDragEnded() {
+        dragStartMouse = nil
+        dragStartOrigin = nil
+    }
+    #endif
+
     private func renderPanel() {
         #if os(macOS)
         let view = CalendarReminderStackView(
@@ -144,6 +168,7 @@ public final class CalendarReminderPresenter {
                 defer: false
             )
             p.isFloatingPanel = true
+            p.isMovable = true
             p.isMovableByWindowBackground = true
             p.level = .screenSaver
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
@@ -182,6 +207,17 @@ private struct CalendarReminderStackView: View {
             }
         }
         .frame(width: 400)
+        #if os(macOS)
+        .gesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { _ in
+                    CalendarReminderPresenter.shared.handleDragChanged()
+                }
+                .onEnded { _ in
+                    CalendarReminderPresenter.shared.handleDragEnded()
+                }
+        )
+        #endif
     }
 }
 
