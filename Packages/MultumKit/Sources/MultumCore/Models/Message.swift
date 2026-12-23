@@ -46,6 +46,17 @@ public struct MessageAttachment: Identifiable, Hashable, Codable, Sendable {
         self.isRoundVideo = try container.decodeIfPresent(Bool.self, forKey: .isRoundVideo) ?? false
     }
 
+    /// A missing size is unknown metadata, not evidence that the remote file changed.
+    public func matchesRemoteMedia(_ other: MessageAttachment) -> Bool {
+        guard filename == other.filename, mimeType == other.mimeType,
+              byteSize == 0 || other.byteSize == 0 || byteSize == other.byteSize else { return false }
+        if let payload = remotePayload, !payload.isEmpty,
+           let otherPayload = other.remotePayload, !otherPayload.isEmpty {
+            return payload == otherPayload
+        }
+        return id == other.id
+    }
+
     /// Returns a copy with an updated local file path (and optional thumbnail), preserving identity and remote payload.
     public func updatingLocalPath(_ newLocalPath: String, thumbnailPath newThumb: String? = nil) -> MessageAttachment {
         MessageAttachment(

@@ -152,22 +152,27 @@ struct SQLiteStoreTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data([1, 2, 3]).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        func snapshot(payload: String = "video-1", attachments: Bool = true) -> Message {
+        func snapshot(payload: String = "video-1", attachments: Bool = true, size: Int64 = 3) -> Message {
             Message(conversationID: chat.id, accountID: account.id, providerID: account.providerID,
                     remoteID: "message", senderID: "peer", senderName: "Peer", body: "",
-                    attachments: attachments ? [MessageAttachment(filename: "clip.mp4", mimeType: "video/mp4", byteSize: 3, remotePayload: payload)] : [])
+                    attachments: attachments ? [MessageAttachment(filename: "clip.mp4", mimeType: "video/mp4", byteSize: size, remotePayload: payload)] : [])
         }
         let original = snapshot()
         try await store.upsertMessages([original])
         let attachment = original.attachments[0].updatingLocalPath(file.path, thumbnailPath: file.path)
         try await store.updateMessageAttachments(messageID: original.id, attachments: [attachment])
-        for _ in 0..<3 {
-            try await store.upsertMessages([snapshot()])
+        for size: Int64 in [3, 0, 3] {
+            try await store.upsertMessages([snapshot(size: size)])
             let saved = try #require(try await store.fetchMessages(conversationID: chat.id).first)
             #expect(saved.attachments[0].id == attachment.id)
             #expect(saved.attachments[0].localPath == file.path)
             #expect(saved.attachments[0].thumbnailPath == file.path)
+            #expect(saved.attachments[0].byteSize == 3)
         }
+        let unknownSize = MessageAttachment(filename: attachment.filename, mimeType: attachment.mimeType, remotePayload: attachment.remotePayload)
+        #expect(unknownSize.matchesRemoteMedia(attachment))
+        #expect(!attachment.matchesRemoteMedia(snapshot(size: 4).attachments[0]))
+        #expect(!attachment.matchesRemoteMedia(snapshot(payload: "video-2").attachments[0]))
         try FileManager.default.removeItem(at: file)
         try await store.upsertMessages([snapshot()])
         let evicted = try #require(try await store.fetchMessages(conversationID: chat.id).first)

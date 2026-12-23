@@ -441,8 +441,10 @@ public final class AppState {
                 }
                 if conv.providerID == .telegram {
                     let tailIDs = Set(self.messages.suffix(20).map(\.id))
-                    guard !tailIDs.isEmpty else { continue }
-                    await self.refreshVisibleReactions(conversationID: conv.id, visibleMessageIDs: tailIDs)
+                    if !tailIDs.isEmpty {
+                        await self.refreshVisibleReactions(conversationID: conv.id, visibleMessageIDs: tailIDs)
+                    }
+                    self.nativeProtocols.syncMessages(account: acc, conversation: conv)
                     continue
                 }
                 guard conv.providerID == .teams,
@@ -664,7 +666,13 @@ public final class AppState {
         guard let store else { return }
         do {
             accounts = try await store.fetchAccounts()
+            let previousConversations = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             conversations = try await store.fetchConversations()
+            for conversation in conversations where ConversationRefreshPolicy.shouldRefresh(
+                conversation, previous: previousConversations[conversation.id]
+            ) {
+                requestConversationRefresh(conversation)
+            }
             for index in conversations.indices {
                 if let pending = pendingEmailReads[conversations[index].id],
                    conversations[index].lastMessageAt <= pending.latest {
@@ -700,7 +708,12 @@ public final class AppState {
     }
 
     public func selectConversation(_ id: UUID?) async {
-        guard selectedConversationID != id else { return }
+        guard selectedConversationID != id else {
+            if let selectedConversation {
+                for member in joinedConversations(for: selectedConversation) { requestConversationRefresh(member) }
+            }
+            return
+        }
         let generation = UUID()
         conversationSelectionGeneration = generation
         messageRecoveryConversationID = nil
@@ -790,104 +803,98 @@ public final class AppState {
             await self.updateSmartReplies(for: loaded, conversationID: id)
         }
 
-        if let conv = conversations.first(where: { $0.id == id }),
-           let acc = account(for: conv.accountID),
-           !acc.isDemo,
-           let desc = registry.descriptor(for: acc.providerID) {
-            let currentMessages = messages
-            if desc.authStrategy == .qrOrPhone {
-                if acc.providerID == .telegram {
-                    isLoadingMessages = true
-                    nativeProtocols.connect(account: acc)
-                    nativeProtocols.syncMessages(account: acc, conversation: conv)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
-                        guard let self, self.selectedConversationID == id else { return }
-                        self.isLoadingMessages = false
+        if let conversation = selectedConversation {
+            for member in joinedConversations(for: conversation) { requestConversationRefresh(member) }
+        }
+    }
+
+    @ObservationIgnored private var conversationRefreshTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var conversationRefreshAgain: [UUID: Conversation] = [:]
+    @ObservationIgnored private var queuedConversationRefreshes: [UUID: Conversation] = [:]
+
+    /// Each conversation owns its request, independently of account polling and selection.
+    /// A signal received during a request gets one follow-up instead of being dropped.
+    private func requestConversationRefresh(_ conversation: Conversation) {
+        guard !conversation.hasSubchats, !refreshingAccountIDs.contains(conversation.accountID),
+              let account = account(for: conversation.accountID), !account.isDemo,
+              let descriptor = registry.descriptor(for: account.providerID), let store else { return }
+        if conversationRefreshTasks[conversation.id] != nil {
+            conversationRefreshAgain[conversation.id] = conversation
+            return
+        }
+        let isSelected = selectedConversation.map {
+            joinedConversations(for: $0).contains(where: { $0.id == conversation.id })
+        } ?? false
+        if conversationRefreshTasks.count >= 3 && !isSelected {
+            queuedConversationRefreshes[conversation.id] = conversation
+            return
+        }
+        queuedConversationRefreshes.removeValue(forKey: conversation.id)
+        conversationRefreshTasks[conversation.id] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.conversationRefreshTasks.removeValue(forKey: conversation.id)
+                if let again = self.conversationRefreshAgain.removeValue(forKey: conversation.id) {
+                    self.requestConversationRefresh(again)
+                }
+                if self.conversationRefreshTasks.count < 3,
+                   let next = self.queuedConversationRefreshes.values.max(by: { $0.lastMessageAt < $1.lastMessageAt }) {
+                    self.queuedConversationRefreshes.removeValue(forKey: next.id)
+                    self.requestConversationRefresh(next)
+                }
+                if let selected = self.selectedConversation {
+                    self.isLoadingMessages = self.joinedConversations(for: selected).contains {
+                        self.conversationRefreshTasks[$0.id] != nil
                     }
+                }
+            }
+            if let selected = self.selectedConversation,
+               self.joinedConversations(for: selected).contains(where: { $0.id == conversation.id }) {
+                self.isLoadingMessages = true
+            }
+            do {
+                if descriptor.authStrategy == .qrOrPhone {
+                    if self.nativeProtocols.isConnectedByAccount[account.id] != true {
+                        self.nativeProtocols.connect(account: account)
+                    }
+                    let local = (try? await store.fetchMessages(conversationID: conversation.id, limit: 50)) ?? []
+                    self.nativeProtocols.restoreIncompleteMessages(account: account, conversation: conversation, messages: local)
+                    try await self.nativeProtocols.refreshMessages(account: account, conversation: conversation)
+                    await self.pendingNativePersistence?.value
                 } else {
-                    nativeProtocols.connect(account: acc)
-                    nativeProtocols.restoreIncompleteMessages(account: acc, conversation: conv, messages: currentMessages)
-                }
-            } else if shouldUseWebBridge(for: acc, descriptor: desc) {
-                isLoadingMessages = true
-                webBridge.syncMessages(account: acc, conversation: conv, descriptor: desc) { [weak self] result in
-                    guard let self else { return }
-                    let fetched = result.messages
-                    if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
-                        self.isLoadingMessages = false
-                        if let note = result.note { self.lastSyncBanner = note }
-                    }
-                    guard !fetched.isEmpty else { return }
-                    Task {
-                        try? await store.upsertMessages(fetched)
-                        // A page or a DOM snapshot is not a complete history.
-                        // Missing rows must only be removed by explicit delete events.
-                        let persisted = (try? await store.fetchMessages(conversationID: id, limit: 500)) ?? fetched
-                        if let lastMsg = persisted.last {
-                            var updatedConv = conv
-                            updatedConv.lastMessageAt = lastMsg.timestamp
-                            if !lastMsg.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                updatedConv.lastMessagePreview = lastMsg.body
-                            }
-                            try? await store.upsertConversation(updatedConv)
-                        }
-                        await self.reloadAll()
-                        if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
-                            self.messages = persisted
-                            await self.markVisibleConversationRead()
-                            await self.updateSmartReplies(for: persisted, conversationID: id)
-                        }
-                    }
-                }
-            } else if let provider = registry.provider(for: acc.providerID) {
-                isLoadingMessages = true
-                let creds = keychain.load(for: acc.id)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) { [weak self] in
-                    guard let self, self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
-                    self.isLoadingMessages = false
-                }
-                Task {
-                    defer {
-                        if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
-                            self.isLoadingMessages = false
-                        }
-                    }
-                    do {
-                        let fetched = try await provider.syncMessages(account: acc, conversation: conv, credentials: creds)
-                        if !fetched.isEmpty {
-                            try await store.upsertMessages(fetched)
-                            // syncMessages returns a bounded/incremental page;
-                            // omission is not evidence of a remote deletion.
-                            if self.selectedConversationID == id, self.conversationSelectionGeneration == generation {
-                                let fetchLimit = max(self.messages.count, self.initialMessagePageSize)
-                                let persisted = (try? await store.fetchMessages(conversationID: id, limit: fetchLimit)) ?? fetched
-                                guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
-                                if self.messages != persisted {
-                                    self.messages = persisted
-                                }
-                                self.cacheMessages(persisted, for: id)
-                                self.isLoadingMessages = false
-                                await self.markVisibleConversationRead()
-                                await self.updateSmartReplies(for: persisted, conversationID: id)
+                    let fetched: [Message]
+                    if self.shouldUseWebBridge(for: account, descriptor: descriptor) {
+                        let result: WebMessagesResult = await withCheckedContinuation { continuation in
+                            self.webBridge.syncMessages(account: account, conversation: conversation, descriptor: descriptor) {
+                                continuation.resume(returning: $0)
                             }
                         }
-                    } catch {
-                        if Self.isConnectionOrAuthError(error.localizedDescription) {
-                            self.markAccountDisconnected(acc.id)
-                        }
-                        guard self.selectedConversationID == id,
-                              self.conversationSelectionGeneration == generation else { return }
-                        self.failedMessageLoadConversationID = id
-                        if error is WebMessageRecoveryRequired {
-                            self.messageRecoveryConversationID = id
-                            // Native metadata confirms unread content; undo any
-                            // premature local read state left by older versions.
-                            let unread = max(1, conv.unreadCount)
-                            try? await store.setConversationUnreadCount(conversationID: id, unreadCount: unread)
-                            if let index = self.conversations.firstIndex(where: { $0.id == id }) { self.conversations[index].unreadCount = unread }
-                        }
-                        self.lastSyncBanner = "\(desc.displayName) messages error: \(error.localizedDescription)"
-                    }
+                        if let note = result.note { throw ProviderError.networkFailure(note) }
+                        fetched = result.messages
+                    } else if let provider = self.registry.provider(for: account.providerID) {
+                        fetched = try await provider.syncMessages(account: account, conversation: conversation,
+                            credentials: self.keychain.load(for: account.id))
+                    } else { return }
+                    try Task.checkCancellation()
+                    guard self.account(for: account.id) != nil, !self.refreshingAccountIDs.contains(account.id) else { return }
+                    try await store.upsertMessages(fetched)
+                }
+                if let selected = self.selectedConversation,
+                   self.joinedConversations(for: selected).contains(where: { $0.id == conversation.id }) {
+                    self.failedMessageLoadConversationID = nil
+                    await self.refreshSelectedMessages(conversationID: selected.id)
+                    self.scheduleMediaPrefetch(for: selected.id)
+                    await self.markVisibleConversationRead()
+                }
+            } catch is CancellationError {
+                // Account refresh/deletion owns the next snapshot.
+            } catch {
+                if Self.isConnectionOrAuthError(error.localizedDescription) { self.markAccountDisconnected(account.id) }
+                if let selected = self.selectedConversation,
+                   self.joinedConversations(for: selected).contains(where: { $0.id == conversation.id }) {
+                    self.failedMessageLoadConversationID = selected.id
+                    if error is WebMessageRecoveryRequired { self.messageRecoveryConversationID = selected.id }
+                    self.lastSyncBanner = "\(descriptor.displayName) messages error: \(error.localizedDescription)"
                 }
             }
         }
@@ -2125,6 +2132,12 @@ public final class AppState {
             if selectedConversation?.accountID == id { isLoadingMessages = false }
             if self.account(for: id) != nil { startLiveReceiverIfNeeded(account: account) }
         }
+        let refreshingConversationIDs = Set(conversations.filter { $0.accountID == id }.map(\.id))
+        queuedConversationRefreshes = queuedConversationRefreshes.filter { !refreshingConversationIDs.contains($0.key) }
+        conversationRefreshAgain = conversationRefreshAgain.filter { !refreshingConversationIDs.contains($0.key) }
+        let pendingRefreshes = conversationRefreshTasks.filter { refreshingConversationIDs.contains($0.key) }.map(\.value)
+        for task in pendingRefreshes { task.cancel() }
+        for task in pendingRefreshes { await task.value }
         // A live receiver must finish before local history can be cleared;
         // otherwise an in-flight snapshot can restore the history being reset.
         if let receiver = liveReceiverTasks.removeValue(forKey: id) {
@@ -2349,11 +2362,7 @@ public final class AppState {
         let providerID = acc?.providerID ?? (update.remoteID.hasPrefix("tg-") ? .telegram : .whatsapp)
         let accLabel = acc?.displayName ?? providerID.rawValue
         let resolvedTitle = resolvedNativeTitle(for: update)
-        let selectedConv = self.selectedConversation
-        let isVisibleOpenChat = selectedConv?.accountID == update.accountID
-            && selectedConv?.remoteID == update.remoteID
-            && self.isSelectedChatNearBottom
-        let effectiveUnread = isVisibleOpenChat ? 0 : update.unreadCount
+        let effectiveUnread = update.unreadCount
         let conv = Conversation(
             accountID: update.accountID,
             providerID: providerID,
@@ -2374,9 +2383,7 @@ public final class AppState {
             participantCount: update.participantCount
         )
         try? await store.upsertConversation(conv)
-        if isVisibleOpenChat {
-            try? await store.markConversationRead(conversationID: selectedConv!.id)
-        } else if update.isArchived != nil {
+        if update.isArchived != nil {
             let fetched = try? await store.fetchConversations(accountID: update.accountID)
             if let existing = fetched?.first(where: { $0.remoteID == update.remoteID }) {
                 try? await store.setConversationUnreadCount(conversationID: existing.id, unreadCount: update.unreadCount)
@@ -2477,7 +2484,11 @@ public final class AppState {
         }
 
         if let updated = try? await store.fetchConversations(), updated != conversations {
+            let previous = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             conversations = updated
+            for conversation in updated where ConversationRefreshPolicy.shouldRefresh(conversation, previous: previous[conversation.id]) {
+                requestConversationRefresh(conversation)
+            }
         }
 
         if touchedSelected, let selID = self.selectedConversationID {
@@ -2486,6 +2497,8 @@ public final class AppState {
             self.activeOlderLoadToken = nil
             let fetchLimit = max(self.messages.count, self.initialMessagePageSize)
             let updated = (try? await fetchMergedMessages(for: selID, limit: fetchLimit, using: store)) ?? self.messages
+            let latestTS = updated.last?.timestamp.timeIntervalSince1970 ?? 0
+            Logger(subsystem: "enotix.MultumChat", category: "TelegramDiag").info("persistNativeMessages selected=\(selID.uuidString, privacy: .public) incomingPayloads=\(payloads.count) mergedCount=\(updated.count) latestTS=\(latestTS) latestOut=\(updated.last?.isOutgoing ?? false) latestBodyLen=\(updated.last?.body.count ?? 0)")
             guard self.selectedConversationID == selID else { return }
             if !updated.isEmpty || self.messages.isEmpty {
                 if self.messages != updated {
@@ -2494,9 +2507,9 @@ public final class AppState {
                 self.cacheMessages(updated, for: selID)
                 self.hasMoreLocalMessagesByConversation[selID] = updated.count >= fetchLimit
             }
+            self.scheduleMediaPrefetch(for: selID)
             await self.updateSmartReplies(for: updated, conversationID: selID)
             guard selectedConversationID == selID else { return }
-            self.scheduleMediaPrefetch(for: selID)
             if self.isSelectedChatNearBottom,
                let conv = self.selectedConversation,
                (selectedHasIncoming || conv.unreadCount > 0) {
@@ -2516,9 +2529,7 @@ public final class AppState {
     }
 
     private func enqueueNativePersistence(_ work: @escaping @MainActor () async -> Void) {
-        let previous = pendingNativePersistence
         pendingNativePersistence = Task { @MainActor in
-            _ = await previous?.value
             await work()
         }
     }
@@ -2543,6 +2554,11 @@ public final class AppState {
             guard let self else { return }
             if isConnected {
                 self.markAccountConnected(accountID)
+                let selectedIDs = self.selectedConversation.map { Set(self.joinedConversations(for: $0).map(\.id)) } ?? []
+                for conversation in self.conversations where conversation.accountID == accountID
+                    && (conversation.unreadCount > 0 || selectedIDs.contains(conversation.id)) {
+                    self.requestConversationRefresh(conversation)
+                }
                 if let conversation = self.selectedConversation, conversation.accountID == accountID,
                    let account = self.account(for: accountID) {
                     self.nativeProtocols.restoreIncompleteMessages(account: account, conversation: conversation, messages: self.messages)
@@ -2560,10 +2576,6 @@ public final class AppState {
                 self.beginAccountSync(accountID: accountID, providerID: acc?.providerID, label: label)
             } else {
                 self.endAccountSync(accountID: accountID)
-                if let selID = self.selectedConversationID,
-                   self.conversations.first(where: { $0.id == selID })?.accountID == accountID {
-                    self.isLoadingMessages = false
-                }
                 if let errorText, !errorText.isEmpty {
                     if Self.isConnectionOrAuthError(errorText) {
                         self.markAccountDisconnected(accountID)
@@ -2587,6 +2599,9 @@ public final class AppState {
 
         nativeProtocols.onMessagesReceived = { [weak self] accountID, providerID, payloads in
             guard let self, !payloads.isEmpty else { return }
+            if providerID == .telegram {
+                Logger(subsystem: "enotix.MultumChat", category: "TelegramDiag").info("onMessagesReceived count=\(payloads.count) firstConv=\(payloads.first?.conversationRemoteID ?? "?", privacy: .public)")
+            }
             if self.account(for: accountID) == nil {
                 self.bufferedMessagesByAccount[accountID, default: []].append((providerID, payloads))
                 return
@@ -2695,7 +2710,11 @@ public final class AppState {
                 guard let convID else { return }
                 try? await store.setConversationUnreadCount(conversationID: convID, unreadCount: clamped)
                 if let idx = self.conversations.firstIndex(where: { $0.id == convID }) {
+                    let previous = self.conversations[idx]
                     self.conversations[idx].unreadCount = clamped
+                    if ConversationRefreshPolicy.shouldRefresh(self.conversations[idx], previous: previous) {
+                        self.requestConversationRefresh(self.conversations[idx])
+                    }
                 }
                 self.scheduleDebouncedReload()
             }
@@ -3222,7 +3241,22 @@ public final class AppState {
         }
     }
 
+    @ObservationIgnored private var attachmentDownloadTasks: [UUID: Task<String?, Never>] = [:]
+
     public func downloadAttachment(message: Message, attachment: MessageAttachment) async -> String? {
+        if let pending = attachmentDownloadTasks[attachment.id] { return await pending.value }
+        // A row can be recreated while downloading. Its cancellation must not
+        // cancel the shared transfer or leave subsequent callers with no result.
+        let task = Task { @MainActor [weak self] in
+            await self?.downloadAndPublishAttachment(message: message, attachment: attachment)
+        }
+        attachmentDownloadTasks[attachment.id] = task
+        let path = await task.value
+        attachmentDownloadTasks.removeValue(forKey: attachment.id)
+        return path
+    }
+
+    private func downloadAndPublishAttachment(message: Message, attachment: MessageAttachment) async -> String? {
         // A row/prefetch task may still hold the pre-download message snapshot.
         let currentAttachment = messages.first(where: { $0.id == message.id })?.attachments.first(where: { $0.id == attachment.id }) ?? attachment
         if let existing = currentAttachment.localPath,
@@ -3299,13 +3333,20 @@ public final class AppState {
                 ?? storedMessages?.first(where: { $0.id == message.id })
                 ?? message
             let updatedAttachments = currentMessage.attachments.map { item in
-                item.id == attachment.id ? item.updatingLocalPath(localPath) : item
+                item.matchesRemoteMedia(attachment) ? item.updatingLocalPath(localPath) : item
             }
-            try? await store.updateMessageAttachments(messageID: message.id, attachments: updatedAttachments)
+            // Publish the completed file before waiting for the SQLite writer.
+            if let idx = messages.firstIndex(where: { $0.accountID == message.accountID && $0.remoteID == message.remoteID }) {
+                let visibleAttachments = messages[idx].attachments.map { item in
+                    item.matchesRemoteMedia(attachment) ? item.updatingLocalPath(localPath) : item
+                }
+                messages[idx] = messages[idx].updatingAttachments(visibleAttachments)
+                if let selectedConversationID { cacheMessages(messages, for: selectedConversationID) }
+            } else {
+                recentMessagesCache.removeValue(forKey: message.conversationID)
+            }
             mediaDownloadRevision &+= 1
-            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
-                messages[idx] = messages[idx].updatingAttachments(updatedAttachments)
-            }
+            try? await store.updateMessageAttachments(messageID: currentMessage.id, attachments: updatedAttachments)
             return localPath
         } catch {
             attachmentErrorByID[attachment.id] = error.localizedDescription
@@ -3671,16 +3712,8 @@ public final class AppState {
                       let store = self.store else { continue }
 
                 self.unreadPrefetchTimestamps[conv.id] = conv.lastMessageAt
-                if acc.providerID == .telegram {
-                    self.nativeProtocols.connect(account: acc)
-                    self.nativeProtocols.syncMessages(account: acc, conversation: conv)
-                } else if let provider = self.registry.provider(for: acc.providerID) {
-                    let creds = self.keychain.load(for: acc.id)
-                    if let fetched = try? await provider.syncMessages(account: acc, conversation: conv, credentials: creds),
-                       !fetched.isEmpty {
-                        try? await store.upsertMessages(fetched)
-                    }
-                }
+                self.requestConversationRefresh(conv)
+                await self.conversationRefreshTasks[conv.id]?.value
 
                 // Prefetch photos & compact videos for the newest unread messages in this chat.
                 let recent = (try? await store.fetchMessages(conversationID: conv.id, limit: 15)) ?? []

@@ -356,7 +356,7 @@ struct ChatDetailView: View {
 
     private var headerActions: some View {
         HStack(spacing: 8) {
-            if appState.isLoadingMessages || appState.isLoadingOlderMessages {
+            if appState.isLoadingMessages {
                 MultumSpinnerView(height: 19)
                     .padding(.trailing, 2)
             }
@@ -734,28 +734,23 @@ struct ChatDetailView: View {
             } else {
                 Group {
                     if appState.isLoadingOlderMessages {
-                        HStack(spacing: 8) {
-                            MultumSpinnerView(height: 12)
-                            Text(L("Loading earlier messages..."))
-                                .font(.caption)
+                        TimelineView(.periodic(from: .now, by: 0.4)) { context in
+                            let count = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 3 + 1
+                            Text(String(repeating: ".", count: count))
+                                .font(.title3.weight(.semibold))
                                 .foregroundStyle(.secondary)
+                                .monospaced()
+                                .frame(minWidth: 28)
                         }
                     } else {
-                        Button {
-                            appState.loadOlderMessagesForSelectedConversation(force: true)
-                        } label: {
-                            Label(L("Load earlier messages"), systemImage: "arrow.up.circle")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        Color.clear
+                            .frame(height: 1)
                     }
                 }
                 .padding(.bottom, 6)
                 .onAppear {
                     guard loadedStreamConversationID == conversation.id,
                           !isNavigatingQuote,
-                          !appState.isSelectedChatNearBottom,
                           !appState.isLoadingMessages,
                           !appState.isLoadingOlderMessages else {
                         return
@@ -1205,7 +1200,7 @@ struct ChatDetailView: View {
         .onScrollVisibilityChange(threshold: 0.01) { visible in
             handleVisibilityChange(visible: visible, group: group)
         }
-        .task(id: group.id) {
+        .task(id: group.galleryItems.map(\.attachment)) {
             await prefetchGroupMedia(group.messages)
         }
     }

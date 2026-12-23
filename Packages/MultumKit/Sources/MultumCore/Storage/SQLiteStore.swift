@@ -962,9 +962,7 @@ public actor SQLiteStore {
                 // Match within this account/message, consuming each old attachment once.
                 let attachments = m.attachments.map { incoming in
                     guard let index = previous.firstIndex(where: { old in
-                        old.filename == incoming.filename && old.mimeType == incoming.mimeType
-                            && old.byteSize == incoming.byteSize
-                            && (old.id == incoming.id || (old.remotePayload?.isEmpty == false && old.remotePayload == incoming.remotePayload))
+                        old.matchesRemoteMedia(incoming)
                     }) else { return incoming }
                     let old = previous.remove(at: index)
                     func cached(_ path: String?) -> String? {
@@ -972,7 +970,8 @@ public actor SQLiteStore {
                         return path
                     }
                     return MessageAttachment(id: old.id, filename: incoming.filename, mimeType: incoming.mimeType,
-                                             byteSize: incoming.byteSize, localPath: cached(old.localPath) ?? cached(incoming.localPath),
+                                             byteSize: incoming.byteSize > 0 ? incoming.byteSize : old.byteSize,
+                                             localPath: cached(old.localPath) ?? cached(incoming.localPath),
                                              thumbnailPath: cached(old.thumbnailPath) ?? cached(incoming.thumbnailPath),
                                              remotePayload: incoming.remotePayload,
                                              isRoundVideo: incoming.isRoundVideo || old.isRoundVideo)

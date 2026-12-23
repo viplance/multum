@@ -845,7 +845,7 @@ func (t *TelegramClient) FetchHistory(chatRemoteID string, offsetMessageID int, 
 	rawMsgs := mod.GetMessages()
 	// MessagesGetHistory returns newest first; emit chronological oldest -> newest.
 	for i := len(rawMsgs) - 1; i >= 0; i-- {
-		dto, valid := t.convertMessage(ctx, chatRemoteID, rawMsgs[i], entities, true)
+		dto, valid := t.convertMessage(ctx, chatRemoteID, rawMsgs[i], entities, false)
 		if valid {
 			batch = append(batch, dto)
 		}
@@ -1981,7 +1981,7 @@ func (t *TelegramClient) handleLiveMessage(ctx context.Context, entities tg.Enti
 	if remoteID == "" {
 		return
 	}
-	dto, valid := t.convertMessage(ctx, remoteID, msgClass, entities, true)
+	dto, valid := t.convertMessage(ctx, remoteID, msgClass, entities, false)
 	if !valid {
 		return
 	}

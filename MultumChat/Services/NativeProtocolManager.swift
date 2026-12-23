@@ -235,27 +235,41 @@ public final class NativeProtocolManager {
         }.value
     }
 
+    private var historyRequests: [String: Task<Void, Error>] = [:]
+
     public func syncMessages(account: Account, conversation: Conversation) {
-        guard account.providerID == .telegram,
-              let session = telegramSessions[account.id],
-              session.isConnected else {
-            return
+        Task {
+            do { try await refreshMessages(account: account, conversation: conversation) }
+            catch { protocolLogger.error("Native history refresh failed: \(error.localizedDescription, privacy: .public)") }
+        }
+    }
+
+    public func refreshMessages(account: Account, conversation: Conversation) async throws {
+        let key = account.id.uuidString + ":" + conversation.remoteID
+        if let pending = historyRequests[key] {
+            protocolLogger.info("Telegram refreshMessages awaiting pending request for \(conversation.remoteID, privacy: .public)")
+            return try await pending.value
+        }
+        // WhatsApp delivers recent messages through its live receiver. History
+        // requests there require an existing message anchor, not a latest-page API.
+        guard account.providerID == .telegram else { return }
+        guard let session = telegramSessions[account.id], session.isConnected else {
+            protocolLogger.warning("Telegram refreshMessages aborted: not connected for \(conversation.remoteID, privacy: .public)")
+            throw ProviderError.networkFailure("Telegram is not connected yet. Retry opening the chat after connecting.")
         }
         onSyncStatusChange?(account.id, true, nil)
         let remoteID = conversation.remoteID
-        Task.detached(priority: .userInitiated) { [weak self] in
-            do {
-                try session.fetchHistory(chatRemoteID: remoteID, offsetMessageID: 0, limit: 50)
-                await MainActor.run {
-                    self?.onSyncStatusChange?(account.id, false, nil)
-                }
-            } catch {
-                protocolLogger.error("Telegram fetchHistory failed: \(error.localizedDescription, privacy: .public)")
-                await MainActor.run {
-                    self?.onSyncStatusChange?(account.id, false, error.localizedDescription)
-                }
-            }
+        protocolLogger.info("Telegram refreshMessages starting fetchHistory for \(remoteID, privacy: .public)")
+        let request = Task.detached(priority: .userInitiated) {
+            try session.fetchHistory(chatRemoteID: remoteID, offsetMessageID: 0, limit: 50)
         }
+        historyRequests[key] = request
+        defer {
+            historyRequests.removeValue(forKey: key)
+            onSyncStatusChange?(account.id, false, nil)
+        }
+        try await request.value
+        protocolLogger.info("Telegram refreshMessages completed fetchHistory for \(remoteID, privacy: .public)")
     }
 
     public func syncSubchats(account: Account, parentConversation: Conversation) async {

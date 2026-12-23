@@ -85,7 +85,19 @@ struct ChatRowPreviewContent: View {
             rest = String(rest[r.upperBound...])
         }
         let lower = rest.lowercased()
-        return (prefix, rest.hasPrefix("📎") || lower == "sticker")
+        let isMediaPlaceholder = rest.hasPrefix("📎")
+            || rest.hasPrefix("📷")
+            || rest.hasPrefix("🎥")
+            || rest.hasPrefix("🖼")
+            || rest.hasPrefix("🎬")
+            || lower == "sticker"
+            || lower == "photo"
+            || lower == "[photo]"
+            || lower == "фото"
+            || lower == "video"
+            || lower == "[video]"
+            || lower == "видео"
+        return (prefix, isMediaPlaceholder)
     }
 
     var body: some View {
@@ -111,7 +123,7 @@ struct ChatRowPreviewContent: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            } else if split.isAttachment && media == nil && (preview.lowercased().hasSuffix("photo") || preview.lowercased().hasSuffix("фото")) {
+            } else if split.isAttachment && (preview.lowercased().contains("photo") || preview.lowercased().contains("фото") || preview.lowercased().contains("video") || preview.lowercased().contains("видео")) {
                 EmptyView()
             } else {
                 Text(TGSStickerDecoder.humanReadablePreview(preview))
