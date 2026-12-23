@@ -171,6 +171,7 @@ public enum MediaGalleryGrouper {
 
     public static func canGroup(_ prev: Message, with curr: Message, timeWindowSeconds: TimeInterval = 300) -> Bool {
         isGalleryEligible(prev) && isGalleryEligible(curr)
+            && !hasCaption(prev) && !hasCaption(curr)
             && hasSameSender(prev, curr)
             && (0...max(0, timeWindowSeconds)).contains(curr.timestamp.timeIntervalSince(prev.timestamp))
     }
@@ -178,36 +179,26 @@ public enum MediaGalleryGrouper {
     public static func groupMessages(_ messages: [Message], timeWindowSeconds: TimeInterval = 300) -> [MessageDisplayGroup] {
         var groups: [MessageDisplayGroup] = []
         var currentBatch: [Message] = []
-        // Keep intervening text in order, absorbing it as captions only when more media follows.
-        var pendingText: [Message] = []
 
         func flush() {
             if !currentBatch.isEmpty {
                 groups.append(MessageDisplayGroup(messages: currentBatch))
+                currentBatch.removeAll(keepingCapacity: true)
             }
-            groups.append(contentsOf: pendingText.map { MessageDisplayGroup(messages: [$0]) })
-            currentBatch.removeAll(keepingCapacity: true)
-            pendingText.removeAll(keepingCapacity: true)
         }
 
         for msg in messages {
-            if let first = currentBatch.first,
-               hasSameSender(first, msg),
-               (0...max(0, timeWindowSeconds)).contains(msg.timestamp.timeIntervalSince(first.timestamp)) {
-                if isGalleryEligible(msg) {
-                    currentBatch.append(contentsOf: pendingText)
-                    pendingText.removeAll(keepingCapacity: true)
+            if isGalleryEligible(msg) && !hasCaption(msg) {
+                if let first = currentBatch.first,
+                   hasSameSender(first, msg),
+                   (0...max(0, timeWindowSeconds)).contains(msg.timestamp.timeIntervalSince(first.timestamp)) {
                     currentBatch.append(msg)
                     continue
-                } else if msg.attachments.isEmpty {
-                    pendingText.append(msg)
-                    continue
                 }
-            }
-            flush()
-            if isGalleryEligible(msg) {
+                flush()
                 currentBatch.append(msg)
             } else {
+                flush()
                 groups.append(MessageDisplayGroup(messages: [msg]))
             }
         }

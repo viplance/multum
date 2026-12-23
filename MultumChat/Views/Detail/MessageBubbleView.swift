@@ -190,13 +190,13 @@ struct MessageBubbleView: View {
         return TeamsChatServiceClient.emojiForEmotionKey(raw)
     }
 
-    private var groupedReactions: [(emoji: String, count: Int, isMine: Bool, imageURL: String?)] {
+    static func groupedReactions(for reactions: [MessageReaction]) -> [(emoji: String, count: Int, isMine: Bool, imageURL: String?)] {
         var order: [String] = []
         var counts: [String: Int] = [:]
         var mine: Set<String> = []
         var imageURLs: [String: String] = [:]
-        for item in message.reactions where !item.emoji.isEmpty {
-            let emoji = Self.normalizedReactionEmoji(item.emoji)
+        for item in reactions where !item.emoji.isEmpty {
+            let emoji = normalizedReactionEmoji(item.emoji)
             if counts[emoji] == nil {
                 order.append(emoji)
             }
@@ -212,6 +212,10 @@ struct MessageBubbleView: View {
         return order.map { emoji in
             (emoji: emoji, count: counts[emoji] ?? 1, isMine: mine.contains(emoji), imageURL: imageURLs[emoji])
         }
+    }
+
+    private var groupedReactions: [(emoji: String, count: Int, isMine: Bool, imageURL: String?)] {
+        Self.groupedReactions(for: message.reactions)
     }
 
     private var quoteSenderDisplay: String {
@@ -558,7 +562,7 @@ struct MessageBubbleView: View {
                     .padding(.horizontal, 4)
                 }
 
-                if !groupedReactions.isEmpty {
+                if resolvedGalleryItems == nil && !groupedReactions.isEmpty {
                     let reactionsRow = HStack(spacing: 4) {
                         ForEach(groupedReactions, id: \.emoji) { entry in
                             Button {
@@ -2410,6 +2414,8 @@ private struct MediaGalleryGridView: View {
                     isSelected: selectedAttachmentIDs.contains(item.attachment.id),
                     isSelectionMode: isSelectionMode,
                     overflowCount: isOverflowTile ? (hiddenCount + 1) : 0,
+                    accountID: item.message.accountID,
+                    reactions: MessageBubbleView.groupedReactions(for: item.message.reactions),
                     onTap: {
                         if isOverflowTile {
                             withAnimation(.easeInOut(duration: 0.2)) {
@@ -2439,6 +2445,8 @@ private struct MediaGalleryTileView: View {
     let isSelected: Bool
     let isSelectionMode: Bool
     let overflowCount: Int
+    let accountID: UUID
+    let reactions: [(emoji: String, count: Int, isMine: Bool, imageURL: String?)]
     let onTap: () -> Void
     let dragPayload: String?
 
@@ -2513,6 +2521,38 @@ private struct MediaGalleryTileView: View {
                                 .padding(5)
                         }
                         Spacer()
+                    }
+                }
+
+                if overflowCount == 0 && !reactions.isEmpty {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 3) {
+                            Spacer(minLength: 0)
+                            ForEach(reactions.prefix(3), id: \.emoji) { entry in
+                                HStack(spacing: 2) {
+                                    if let imageURL = entry.imageURL {
+                                        TeamsCustomEmojiView(
+                                            accountID: accountID,
+                                            remoteURL: imageURL,
+                                            fallbackText: entry.emoji
+                                        )
+                                    } else {
+                                        Text(entry.emoji)
+                                            .font(.caption2)
+                                    }
+                                    if entry.count > 1 {
+                                        Text("\(entry.count)")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.black.opacity(0.62)))
+                            }
+                        }
+                        .padding(5)
                     }
                 }
             }
