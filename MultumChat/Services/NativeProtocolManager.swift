@@ -162,7 +162,16 @@ public final class NativeProtocolManager {
             try await Task.detached(priority: .userInitiated) {
                 try session.syncDialogs(limit: 100)
                 for conversation in conversations where !conversation.hasSubchats {
-                    try session.fetchHistory(chatRemoteID: conversation.remoteID, offsetMessageID: 0, limit: 100)
+                    do {
+                        try session.fetchHistory(chatRemoteID: conversation.remoteID, offsetMessageID: 0, limit: 100)
+                    } catch {
+                        let desc = error.localizedDescription
+                        if desc.contains("PEER_ID_INVALID") || desc.contains("CHANNEL_PRIVATE") || desc.contains("unknown Telegram peer") {
+                            protocolLogger.warning("Skipping Telegram history refresh for \(conversation.remoteID, privacy: .public): \(desc, privacy: .public)")
+                            continue
+                        }
+                        throw error
+                    }
                 }
             }.value
         case .whatsapp:

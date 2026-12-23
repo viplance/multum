@@ -427,10 +427,9 @@ public final class AppState {
         activeTeamsPollTask?.cancel()
         activeTeamsPollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, let self else { break }
                 guard let conv = self.selectedConversation,
-                      !self.refreshingAccountIDs.contains(conv.accountID),
                       conv.providerID == .teams,
                       let acc = self.account(for: conv.accountID),
                       !acc.isDemo,
@@ -787,6 +786,7 @@ public final class AppState {
             if desc.authStrategy == .qrOrPhone {
                 if acc.providerID == .telegram {
                     isLoadingMessages = true
+                    nativeProtocols.connect(account: acc)
                     nativeProtocols.syncMessages(account: acc, conversation: conv)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
                         guard let self, self.selectedConversationID == id else { return }
