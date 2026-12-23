@@ -1138,9 +1138,6 @@ struct AttachmentBubbleCard: View {
                         if isDownloading {
                             ProgressView()
                                 .tint(.white)
-                            Text("Downloading...")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.white)
                         } else if hasRemotePayload {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.title)
@@ -1280,8 +1277,13 @@ struct AttachmentBubbleCard: View {
                     Button {
                         if !isDownloading { onDownload() }
                     } label: {
-                        Label(isDownloading ? "Downloading..." : "Download", systemImage: "arrow.down.circle")
-                            .font(.caption.weight(.medium))
+                        if isDownloading {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Label("Download", systemImage: "arrow.down.circle")
+                                .font(.caption.weight(.medium))
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
@@ -1809,9 +1811,6 @@ private struct VideoMessageAttachmentView: View {
                     if isDownloading {
                         ProgressView()
                             .tint(.white)
-                        Text("Downloading...")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white)
                     } else if hasRemotePayload {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.system(size: 34))

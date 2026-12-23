@@ -604,7 +604,10 @@ public final class AppState {
             let msgs = try await reader.fetchMessages(conversationID: member.id, limit: limit)
             combined.append(contentsOf: msgs)
         }
-        combined.sort { $0.timestamp < $1.timestamp }
+        combined.sort {
+            if $0.timestamp != $1.timestamp { return $0.timestamp < $1.timestamp }
+            return $0.id.uuidString < $1.id.uuidString
+        }
         return combined.count > limit ? Array(combined.suffix(limit)) : combined
     }
 
@@ -641,8 +644,9 @@ public final class AppState {
             scheduleDebouncedReload()
             return
         }
-        if storedMessages != loaded { messages = loaded }
-        cacheMessages(loaded, for: conversationID)
+        let refreshed = MessageStreamUpdatePolicy.backgroundSnapshot(loaded, preserving: storedMessages)
+        if storedMessages != refreshed { messages = refreshed }
+        cacheMessages(refreshed, for: conversationID)
     }
 
     public func reloadAll() async {
@@ -659,13 +663,17 @@ public final class AppState {
             dbStats = try await store.statsSummary()
             if let selID = selectedConversationID {
                 let generation = conversationSelectionGeneration
+                let snapshot = storedMessages
                 let fetchLimit = max(messages.count, initialMessagePageSize)
                 let loaded = try await fetchMergedMessages(for: selID, limit: fetchLimit, using: store)
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
-                if messages != loaded {
-                    messages = loaded
+                guard storedMessages == snapshot else {
+                    scheduleDebouncedReload()
+                    return
                 }
-                cacheMessages(loaded, for: selID)
+                let refreshed = MessageStreamUpdatePolicy.backgroundSnapshot(loaded, preserving: storedMessages)
+                if storedMessages != refreshed { messages = refreshed }
+                cacheMessages(refreshed, for: selID)
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
                 if isSelectedChatNearBottom,
                    let selConv = conversations.first(where: { $0.id == selID }),
@@ -2605,9 +2613,10 @@ public final class AppState {
             self.enqueueNativePersistence { [weak self] in
                 guard let self else { return }
                 if let convID = try? await store.deleteMessage(accountID: accountID, remoteID: messageRemoteID) {
-                    if convID == self.selectedConversationID {
-                        self.messages.removeAll { $0.remoteID == messageRemoteID }
-                    }
+                    // A joined chat can display this account's message under
+                    // another conversation's selection. Remote deletion is explicit.
+                    self.messages.removeAll { $0.accountID == accountID && $0.remoteID == messageRemoteID }
+                    self.recentMessagesCache.removeValue(forKey: convID)
                     self.scheduleDebouncedReload()
                 }
             }

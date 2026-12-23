@@ -28,6 +28,7 @@ struct ChatDetailView: View {
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
     @State private var isMessageStreamScrolling = false
+    @State private var bottomScrollTask: Task<Void, Never>?
     @State private var sendScrollRequest = UUID()
     @State private var visibleReactionMessageIDs: Set<UUID> = []
     @State private var reactionRevealRequest: (messageID: UUID, token: UUID)?
@@ -575,23 +576,21 @@ struct ChatDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    if appState.messages.isEmpty && appState.isLoadingMessages {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: 240)
-                    } else {
-                        LazyVStack(spacing: 10) {
-                            if !appState.messages.isEmpty {
-                                topHistoryLoader
-                            }
-                            let quoteMap = messagesByRemoteID
-                            let displayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
-                            ForEach(displayGroups) { group in
-                                messageGroupRow(group: group, quoteMap: quoteMap, proxy: proxy)
-                            }
+                    LazyVStack(spacing: 10) {
+                        if !appState.messages.isEmpty { topHistoryLoader }
+                        let quoteMap = messagesByRemoteID
+                        let displayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
+                        ForEach(displayGroups) { group in
+                            messageGroupRow(group: group, quoteMap: quoteMap, proxy: proxy)
                         }
-                        .padding(16)
                     }
+                    .padding(16)
                     Color.clear.frame(height: 1).id("chat-bottom-anchor")
+                }
+            }
+            .overlay {
+                if appState.messages.isEmpty && appState.isLoadingMessages {
+                    ProgressView().allowsHitTesting(false)
                 }
             }
             .environment(\.chatIsScrolling, isMessageStreamScrolling)
@@ -613,11 +612,6 @@ struct ChatDetailView: View {
             // A nil size-change anchor preserves the viewport while reading history.
             // Switching to .top here moves the viewport when lazy rows resize.
             .defaultScrollAnchor(appState.isSelectedChatNearBottom ? .bottom : nil, for: .sizeChanges)
-            .task(id: conversation.id) {
-                try? await Task.sleep(for: .milliseconds(60))
-                guard !Task.isCancelled, appState.isSelectedChatNearBottom else { return }
-                scrollToStreamBottom(proxy: proxy, animated: false)
-            }
             .onGeometryChange(for: CGFloat.self) { geo in
                 geo.size.width
             } action: { _, newWidth in
@@ -646,18 +640,19 @@ struct ChatDetailView: View {
             .onChange(of: sendScrollRequest) { _, _ in
                 scheduleStickyBottomScroll(proxy: proxy, animated: true)
             }
-            .onChange(of: appState.messages.last?.id) { oldID, lastID in
-                guard lastID != nil, !isNavigatingQuote else { return }
-                let isIncrementalUpdate = loadedStreamConversationID == conversation.id && oldID != nil
+            .onChange(of: appState.messages.last) { previous, current in
+                guard current != nil, !isNavigatingQuote else { return }
+                let isIncrementalUpdate = loadedStreamConversationID == conversation.id && previous != nil
                 loadedStreamConversationID = conversation.id
-                if isIncrementalUpdate {
-                    if appState.isSelectedChatNearBottom || appState.messages.last?.isOutgoing == true {
-                        scheduleStickyBottomScroll(proxy: proxy, animated: true)
-                    }
-                } else {
+                if !isIncrementalUpdate {
                     scheduleInitialBottomScroll(proxy: proxy)
+                } else if MessageStreamUpdatePolicy.hasNewTail(previous: previous, current: current),
+                          appState.isSelectedChatNearBottom || current?.isOutgoing == true {
+                    // Background reconciliation must not restart a scroll animation.
+                    scheduleStickyBottomScroll(proxy: proxy, animated: false)
                 }
             }
+            .onDisappear { bottomScrollTask?.cancel() }
         }
         // Recreate the reader as well as its scroll view. A proxy and pending
         // initial layout must never carry over from the previously selected chat.
@@ -704,14 +699,15 @@ struct ChatDetailView: View {
 
     private func scheduleStickyBottomScroll(proxy: ScrollViewProxy, animated: Bool) {
         appState.setSelectedChatNearBottom(true)
+        bottomScrollTask?.cancel()
         let targetConversationID = conversation.id
-        scrollToStreamBottom(proxy: proxy, animated: animated)
-        Task { @MainActor in
+        bottomScrollTask = Task { @MainActor in
             await Task.yield()
-            guard appState.selectedConversationID == targetConversationID,
+            guard !Task.isCancelled,
+                  appState.selectedConversationID == targetConversationID,
                   !isMessageStreamScrolling, !isNavigatingQuote,
                   appState.isSelectedChatNearBottom, !appState.messages.isEmpty else { return }
-            scrollToStreamBottom(proxy: proxy, animated: false)
+            scrollToStreamBottom(proxy: proxy, animated: animated)
         }
     }
 

@@ -1408,7 +1408,15 @@ public enum TeamsChatServiceClient: Sendable {
                             if (200..<300).contains(http.statusCode), !data.isEmpty, !ct.contains("text/html") {
                                 return data
                             }
-                            statuses.append("graphShare=\(http.statusCode)(\(ct))")
+                            var detail = ct
+                            if ct.contains("json"),
+                               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                               let errObj = obj["error"] as? [String: Any],
+                               let code = errObj["code"] as? String {
+                                let msg = (errObj["message"] as? String)?.prefix(80).description ?? ""
+                                detail = msg.isEmpty ? code : "\(code): \(msg)"
+                            }
+                            statuses.append("graphShare=\(http.statusCode)(\(detail))")
                         } else {
                             statuses.append("graphShare=nonHTTP")
                         }

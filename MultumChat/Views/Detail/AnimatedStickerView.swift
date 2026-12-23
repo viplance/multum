@@ -168,9 +168,6 @@ struct AnimatedStickerAttachmentView: View {
                         if isDownloading {
                             ProgressView()
                                 .tint(.white)
-                            Text("Downloading...")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.white)
                         } else if hasRemotePayload {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.title)

@@ -33,6 +33,10 @@ struct ChatSidebarView: View {
         List(selection: Binding(
             get: { appState.selectedConversationID },
             set: { newID in
+                // List may transiently drop selection while sync reorders rows
+                // or changes the representative of a joined conversation.
+                // Only an actual chat selection should replace the detail pane.
+                guard let newID else { return }
                 Task { await appState.selectConversation(newID) }
             }
         )) {
@@ -442,6 +446,9 @@ struct ChatSidebarView: View {
     @ViewBuilder
     private func chatRow(for conv: Conversation) -> some View {
         let joinedMembers = appState.joinedConversations(for: conv)
+        let selectionID = appState.selectedConversationID.flatMap { selected in
+            joinedMembers.contains(where: { $0.id == selected }) ? selected : nil
+        } ?? conv.id
         let badges = joinedMembers.map { member in
             JoinedMessengerBadgesView.Entry(
                 id: member.id,
@@ -477,10 +484,10 @@ struct ChatSidebarView: View {
                 .buttonStyle(.plain)
             } else {
                 rowContent
-                    .tag(conv.id)
+                    .tag(selectionID)
             }
         }
-        .tag(conv.id)
+        .tag(selectionID)
         .contextMenu {
             Button {
                 Task { await appState.setConversationPinned(conv, pinned: !conv.isPinned) }
