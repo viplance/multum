@@ -23,7 +23,7 @@ struct RootSplitView: View {
             SettingsView()
                 .environment(appState)
                 #if os(macOS)
-                .frame(minWidth: 640, minHeight: 520)
+                .frame(minWidth: 544, idealWidth: 544, minHeight: 520)
                 #endif
         }
         #if os(iOS)
@@ -90,7 +90,7 @@ struct RootSplitView: View {
                     ChatDetailView(conversation: conversation)
                         .id(conversation.id)
                 } else if !appState.hasCompletedInitialLoad {
-                    ProgressView()
+                    MultumSpinnerView(height: 36, showsTrack: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if appState.accounts.isEmpty {
                     ContentUnavailableView {
@@ -149,7 +149,7 @@ private struct OpeningPersonalChatView: View {
                         Button(L("Back")) { Task { await appState.cancelOpeningPersonalConversation() } }
                     }
                 } else {
-                    ProgressView()
+                    MultumSpinnerView(height: 36, showsTrack: true)
                         .accessibilityIdentifier("opening-personal-chat-progress")
                 }
             }

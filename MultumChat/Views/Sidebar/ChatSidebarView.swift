@@ -45,7 +45,7 @@ struct ChatSidebarView: View {
                         Text(opening.title).lineLimit(1)
                         Spacer()
                         if appState.personalConversationOpeningError == nil {
-                            ProgressView().controlSize(.small)
+                            MultumSpinnerView(height: 12)
                         } else {
                             Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
                         }
@@ -56,7 +56,7 @@ struct ChatSidebarView: View {
                     let topics = appState.subchats(for: parent)
                     if topics.isEmpty && appState.isLoadingSubchats {
                         HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
+                            MultumSpinnerView(height: 12)
                             Text("Loading topics...")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -399,17 +399,17 @@ struct ChatSidebarView: View {
         let tooltip = appState.visibleSyncingNotices
             .map(\.detail)
             .joined(separator: "\n")
-        return ProgressView()
-            .controlSize(.mini)
-            .frame(width: 16, height: 16)
+        return MultumSpinnerView(height: 17)
+            .frame(height: 20)
             .hoverTooltip(tooltip)
     }
 
     private var actionToolbarButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button { showingCalendar.toggle() } label: {
                 Image(systemName: "calendar")
-                    .frame(width: 18, height: 18)
+                    .font(.system(size: 16))
+                    .frame(width: 22, height: 22)
             }
             .buttonStyle(.borderless)
             .fixedSize()

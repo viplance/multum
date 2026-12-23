@@ -3,6 +3,7 @@ import MultumCore
 
 struct CalendarAgendaView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -30,11 +31,19 @@ struct CalendarAgendaView: View {
         let emphasis = CalendarEvent.agendaEmphasis(events: appState.calendarAgenda.events, now: now)
         return NavigationStack {
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: 10) {
+                    Button { dismiss() } label: {
+                        Circle()
+                            .fill(Color(red: 1.0, green: 0.37, blue: 0.34))
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(L("Close"))
                     Text(L("Calendar")).font(.title3.bold())
                     Spacer()
                     if appState.calendarAgenda.isLoading {
-                        ProgressView().controlSize(.small)
+                        MultumSpinnerView(height: 12)
                     }
                     Button {
                         Task { await appState.refreshCalendar(force: true) }
@@ -74,7 +83,7 @@ struct CalendarAgendaView: View {
                     .accessibilityIdentifier("calendarSourceIssues")
                 }
                 if appState.calendarAgenda.events.isEmpty && (!appState.calendarAgenda.hasLoaded || appState.calendarAgenda.isLoading) {
-                    ProgressView()
+                    MultumSpinnerView(height: 22, showsTrack: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityIdentifier("calendarLoadingIndicator")
                 } else if appState.calendarAgenda.events.isEmpty {
@@ -218,14 +227,17 @@ private struct CalendarEventDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             }
-            .accessibilityIdentifier("calendarEventDetails")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L("Close")) { dismiss() }
-                        .keyboardShortcut(.cancelAction)
+            #if os(macOS)
+            .toolbar(.hidden)
+            #endif
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    PopupHeaderView(title: event.title) { dismiss() }
                         .accessibilityIdentifier("calendarEventDoneButton")
+                    Divider()
                 }
             }
+            .accessibilityIdentifier("calendarEventDetails")
         }
         #if os(macOS)
         .frame(width: 440, height: 460)

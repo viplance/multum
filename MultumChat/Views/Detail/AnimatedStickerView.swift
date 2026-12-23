@@ -46,7 +46,7 @@ struct TGSAnimatedStickerPlayer: View {
                 }
                 .frame(width: size, height: size)
             } else {
-                ProgressView()
+                MultumSpinnerView(height: 18)
                     .frame(width: size, height: size)
             }
         }
@@ -166,7 +166,7 @@ struct AnimatedStickerAttachmentView: View {
 
                     VStack(spacing: 6) {
                         if isDownloading {
-                            ProgressView()
+                            MultumSpinnerView(height: 18)
                                 .tint(.white)
                         } else if hasRemotePayload {
                             Image(systemName: "arrow.down.circle.fill")

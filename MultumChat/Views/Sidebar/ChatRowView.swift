@@ -38,8 +38,11 @@ struct ChatRowView: View {
                 }
 
                 if joinedBadges.count > 1 {
-                    JoinedMessengerBadgesView(entries: joinedBadges, size: 17)
-                        .offset(x: 6, y: 3)
+                    let badgeSize: CGFloat = 17
+                    let step = badgeSize - badgeSize / 3
+                    let extraWidth = CGFloat(joinedBadges.count - 1) * step
+                    JoinedMessengerBadgesView(entries: joinedBadges, size: badgeSize)
+                        .offset(x: 3 + extraWidth, y: 6)
                 } else {
                     MessengerBadgeView(
                         descriptor: descriptor,

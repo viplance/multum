@@ -41,6 +41,11 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if showsDoneButton {
+                    PopupHeaderView(title: L("Multum Settings")) { dismiss() }
+                        .accessibilityIdentifier("settingsDoneButton")
+                    Divider()
+                }
                 Picker(L("Settings Section"), selection: $selectedTab) {
                     ForEach(SettingsTab.allCases) { tab in
                         Text(tab.localizedTitle).tag(tab)
@@ -64,15 +69,10 @@ struct SettingsView: View {
                     intelligenceAndPerformanceTab
                 }
             }
-            .navigationTitle(L("Multum Settings"))
-            .toolbar {
-                if showsDoneButton {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L("Close")) { dismiss() }
-                            .accessibilityIdentifier("settingsDoneButton")
-                    }
-                }
-            }
+            .navigationTitle("")
+            #if os(macOS)
+            .toolbar(.hidden)
+            #endif
             .sheet(isPresented: $showingAddAccount) {
                 AddAccountSheet()
                     .environment(appState)
@@ -245,7 +245,7 @@ struct SettingsView: View {
                 Task { await appState.refreshAccount(id: account.id) }
             } label: {
                 if appState.refreshingAccountIDs.contains(account.id) {
-                    ProgressView().controlSize(.small)
+                    MultumSpinnerView(height: 13)
                 } else {
                     Label("Refresh", systemImage: "arrow.clockwise")
                         .labelStyle(.iconOnly)
@@ -414,7 +414,7 @@ struct SettingsView: View {
             }
             Spacer(minLength: 12)
             if isLoadingCache || bytes == nil {
-                ProgressView()
+                MultumSpinnerView(height: 16)
                     .controlSize(.small)
             } else if let bytes {
                 Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))

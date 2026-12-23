@@ -195,7 +195,7 @@ struct RoundVideoAttachmentView: View {
                     poster.resizable().scaledToFill().frame(width: size, height: size).clipped()
                 }
                 if isDownloading {
-                    ProgressView().tint(.white)
+                    MultumSpinnerView(height: 20)
                 } else if playback.failed {
                     Text(L("Unable to play video")).font(.caption).foregroundStyle(.white).padding(24)
                 } else if localURL == nil || !playback.isPlaying {

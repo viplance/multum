@@ -4,7 +4,9 @@ import Foundation
 public enum ConversationReadPolicy {
     public static func canMarkRead(_ conversation: Conversation, messages: [Message]) -> Bool {
         let contentMessages = messages.filter {
-            !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.attachments.isEmpty
+            !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !($0.subject ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !$0.attachments.isEmpty
         }
         guard let latestMessage = contentMessages.max(by: { $0.timestamp < $1.timestamp }) else {
             return false

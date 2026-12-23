@@ -166,15 +166,6 @@ struct ChatDetailView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: appState.messages.isEmpty ? .center : .top) {
-                    if isEmailConversation && appState.isLoadingMessages {
-                        ProgressView()
-                            .padding(12)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                            .accessibilityLabel(L("Loading messages"))
-                            .accessibilityIdentifier("email-message-loading")
-                    }
-                }
 
                 Divider()
                 if isSelectionMode {
@@ -364,13 +355,18 @@ struct ChatDetailView: View {
     }
 
     private var headerActions: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
+            if appState.isLoadingMessages || appState.isLoadingOlderMessages {
+                MultumSpinnerView(height: 19)
+                    .padding(.trailing, 2)
+            }
             if descriptor?.capabilities.contains(.audioCalls) == true {
                 Button {
                     Task { await appState.startCall(mediaKind: .audio) }
                 } label: {
                     Image(systemName: "phone.fill")
-                        .frame(width: 16, height: 16)
+                        .font(.system(size: 14))
+                        .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -384,7 +380,8 @@ struct ChatDetailView: View {
                     Task { await appState.startCall(mediaKind: .video) }
                 } label: {
                     Image(systemName: "video.fill")
-                        .frame(width: 16, height: 16)
+                        .font(.system(size: 14))
+                        .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -397,7 +394,8 @@ struct ChatDetailView: View {
                 Task { await appState.setConversationArchived(conversation, archived: !conversation.isArchived) }
             } label: {
                 Image(systemName: conversation.isArchived ? "tray.and.arrow.up" : "archivebox")
-                    .frame(width: 16, height: 16)
+                    .font(.system(size: 14))
+                    .frame(width: 20, height: 20)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -410,12 +408,13 @@ struct ChatDetailView: View {
             } label: {
                 Group {
                     if appState.isSummarizing {
-                        ProgressView().controlSize(.small)
+                        MultumSpinnerView(height: 14)
                     } else {
                         Image(systemName: "apple.intelligence")
+                            .font(.system(size: 14))
                     }
                 }
-                .frame(width: 16, height: 16)
+                .frame(width: 20, height: 20)
             }
             .buttonStyle(.borderedProminent)
             .tint(.purple)
@@ -588,11 +587,6 @@ struct ChatDetailView: View {
                     Color.clear.frame(height: 1).id("chat-bottom-anchor")
                 }
             }
-            .overlay {
-                if appState.messages.isEmpty && appState.isLoadingMessages {
-                    ProgressView().allowsHitTesting(false)
-                }
-            }
             .environment(\.chatIsScrolling, isMessageStreamScrolling)
             .onScrollPhaseChange { oldPhase, phase, context in
                 let wasUserScrolling = oldPhase == .tracking || oldPhase == .interacting || oldPhase == .decelerating
@@ -741,8 +735,7 @@ struct ChatDetailView: View {
                 Group {
                     if appState.isLoadingOlderMessages {
                         HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
+                            MultumSpinnerView(height: 12)
                             Text(L("Loading earlier messages..."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)

@@ -485,7 +485,7 @@ struct AttachmentPreviewSheet: View {
             .tint(.red)
             .disabled(isDeleting)
             .accessibilityIdentifier("previewDeleteMedia")
-            if isDeleting { ProgressView().controlSize(.small) }
+            if isDeleting { MultumSpinnerView(height: 12) }
             Spacer(minLength: 8)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -791,7 +791,7 @@ struct AttachmentPreviewSheet: View {
                         .id(item.id)
                         .onAppear { if autoPlayVideosEnabled { videoPlayer.play() } }
                 } else {
-                    ProgressView()
+                    MultumSpinnerView(height: 28, showsTrack: true)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

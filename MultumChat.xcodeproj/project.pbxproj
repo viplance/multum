@@ -18,12 +18,14 @@
 		0FE58CC374EC2CF01D7DF6AC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094D59841E91C97503B0C17C /* SettingsView.swift */; };
 		111C5699B4639F89986167E8 /* CalendarAgendaModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D1CEDFE79020B73C772504F /* CalendarAgendaModel.swift */; };
 		15845AD0C4A387904737ABCF /* HoverTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E852F43A75C271DA6949516 /* HoverTooltip.swift */; };
+		16AFF8E3B12FE967E588761D /* MultumSpinnerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A46859B801363652AF9D3A6 /* MultumSpinnerView.swift */; };
 		1AAA6DD20E4DC8A91A4CFC0D /* VoiceMessagePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E73F58D99BB56602F98873 /* VoiceMessagePlayer.swift */; };
 		1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4113F543649CA585C831B8 /* MessageBubbleView.swift */; };
 		1F2EC9E2062A4CDCA8AC079A /* JoinContactsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19A24C8DBBF3FA59048823E /* JoinContactsSheet.swift */; };
 		2362B7DB1CE46222432B9249 /* MultumCore in Frameworks */ = {isa = PBXBuildFile; productRef = E93B9E1F3F3D8AC0985534B0 /* MultumCore */; };
 		2624FA755269DCF1EA103C33 /* WebAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294F14551B1BDAA596033223 /* WebAuthSheet.swift */; };
 		2AC392CDAABA3332A91EDBB0 /* MessengerBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */; };
+		2B440B90B57CDD1FE25F1601 /* PopupHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58CB4F8CE9E5CC2BF6CB071E /* PopupHeaderView.swift */; };
 		2EA9A8017E295C570335E4EF /* CalendarAgendaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E84528282E3306AB4A6F57 /* CalendarAgendaView.swift */; };
 		2F236D9C0196DC4B3B88C185 /* ChatRowMediaPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F67F0955AEB1039BE39D2FB /* ChatRowMediaPreview.swift */; };
 		3A834C15A3CF33D7E1EB87EB /* WebAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294F14551B1BDAA596033223 /* WebAuthSheet.swift */; };
@@ -45,6 +47,7 @@
 		5E8D34D9865916576219EC71 /* CalendarAgendaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E84528282E3306AB4A6F57 /* CalendarAgendaView.swift */; };
 		5FF2BD1686B21534B6AAB60D /* AttachmentPreviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426E984473B95004B771D27D /* AttachmentPreviewSheet.swift */; };
 		6160C67E8CCEF6D3FADF48BC /* ForwardPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4D8DA553A33818894D5009 /* ForwardPickerSheet.swift */; };
+		671D6E6F451D717EF35F6B17 /* PopupHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58CB4F8CE9E5CC2BF6CB071E /* PopupHeaderView.swift */; };
 		6B25B6E8DF0BD39AF6322DF7 /* AddAccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */; };
 		6DE098B5C0FDB582C5A2E2A6 /* AttachmentPreviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426E984473B95004B771D27D /* AttachmentPreviewSheet.swift */; };
 		6FFC142655792A3F90032136 /* ChatMediaPreviewCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E6C867E1A7E255E326BBE1 /* ChatMediaPreviewCache.swift */; };
@@ -70,6 +73,7 @@
 		B92DB8D6EE423558988174AD /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094D59841E91C97503B0C17C /* SettingsView.swift */; };
 		BAA72100D133763C902BB252 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */; };
 		BD43344522A95CFA876405E4 /* MultumProviders in Frameworks */ = {isa = PBXBuildFile; productRef = F7FA3830120433AF7E8FCCCE /* MultumProviders */; };
+		C254410673E266C6FC01F4EF /* MultumSpinnerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A46859B801363652AF9D3A6 /* MultumSpinnerView.swift */; };
 		C3A85418D9AB3BC7C0018B5A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */; };
 		C932251C3ED3FCA35CB20981 /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC82BA95FD7BFC647E8114B /* ChatDetailView.swift */; };
 		CCAFDD1681A44399EF0234EB /* LocationAttachmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D8D18F236E9D048D1F54E48 /* LocationAttachmentView.swift */; };
@@ -126,6 +130,7 @@
 		4E852F43A75C271DA6949516 /* HoverTooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverTooltip.swift; sourceTree = "<group>"; };
 		560C86F1B14D701B76A2729B /* ChatLayoutUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLayoutUITests.swift; sourceTree = "<group>"; };
 		5628FD310830D72267F65E3A /* LocalizationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizationManager.swift; sourceTree = "<group>"; };
+		58CB4F8CE9E5CC2BF6CB071E /* PopupHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupHeaderView.swift; sourceTree = "<group>"; };
 		5A08557F9C418E03078BED3C /* uk */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = uk; path = uk.lproj/Localizable.strings; sourceTree = "<group>"; };
 		5AFC923B9EB5C91F3B6660B3 /* MultumChatApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultumChatApp.swift; sourceTree = "<group>"; };
 		6331BBB2F164ABEB55FA91B0 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
@@ -138,6 +143,7 @@
 		841B1F8DEA5950BA9DE77205 /* MultumChat-macOS-UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "MultumChat-macOS-UITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		851736805D04FF0C9C7481A9 /* ChatSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSidebarView.swift; sourceTree = "<group>"; };
 		85C3DAD07240DB0E24354C4E /* MultumChat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MultumChat.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8A46859B801363652AF9D3A6 /* MultumSpinnerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultumSpinnerView.swift; sourceTree = "<group>"; };
 		8D140C9DB1034EFE6F170373 /* MultumChat.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MultumChat.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8D8D18F236E9D048D1F54E48 /* LocationAttachmentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationAttachmentView.swift; sourceTree = "<group>"; };
 		8F67F0955AEB1039BE39D2FB /* ChatRowMediaPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatRowMediaPreview.swift; sourceTree = "<group>"; };
@@ -229,6 +235,8 @@
 			children = (
 				4E852F43A75C271DA6949516 /* HoverTooltip.swift */,
 				AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */,
+				8A46859B801363652AF9D3A6 /* MultumSpinnerView.swift */,
+				58CB4F8CE9E5CC2BF6CB071E /* PopupHeaderView.swift */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -530,8 +538,10 @@
 				77BF8FE8768CFDDBABDADF3F /* MessageBubbleView.swift in Sources */,
 				ED5459B561B28F581CAF9D8B /* MessengerBadgeView.swift in Sources */,
 				DAA7ADD37DAB2931D70D743D /* MultumChatApp.swift in Sources */,
+				C254410673E266C6FC01F4EF /* MultumSpinnerView.swift in Sources */,
 				8C6FED29E0B5591E83C443DA /* NativeProtocolAuthSheet.swift in Sources */,
 				8D165D643192C9652A8CDCBE /* NativeProtocolManager.swift in Sources */,
+				671D6E6F451D717EF35F6B17 /* PopupHeaderView.swift in Sources */,
 				5E2E327BDC839A468DCE559F /* ReactionContextMenu.swift in Sources */,
 				0852A25C3CC2C26244A0C2C0 /* RootSplitView.swift in Sources */,
 				A596CD6BBD22245D51F6EB38 /* RoundVideoAttachmentView.swift in Sources */,
@@ -573,8 +583,10 @@
 				1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */,
 				2AC392CDAABA3332A91EDBB0 /* MessengerBadgeView.swift in Sources */,
 				D2D777434B18C6B7400A491D /* MultumChatApp.swift in Sources */,
+				16AFF8E3B12FE967E588761D /* MultumSpinnerView.swift in Sources */,
 				51AACB86DEBF3F4AE59C0A2B /* NativeProtocolAuthSheet.swift in Sources */,
 				7ADF3FE4E462AE1335C7F125 /* NativeProtocolManager.swift in Sources */,
+				2B440B90B57CDD1FE25F1601 /* PopupHeaderView.swift in Sources */,
 				FFFC961719EB5ED2ABCAF1BE /* ReactionContextMenu.swift in Sources */,
 				5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */,
 				3BC306C3001B4DF237083083 /* RoundVideoAttachmentView.swift in Sources */,

@@ -69,7 +69,7 @@ struct LocationAttachmentView: View {
                             Label(L("Map preview unavailable"), systemImage: "mappin.and.ellipse")
                                 .font(.caption)
                         } else {
-                            ProgressView()
+                            MultumSpinnerView(height: 18)
                         }
                     }
                 }

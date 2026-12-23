@@ -1140,7 +1140,7 @@ struct AttachmentBubbleCard: View {
 
                     VStack(spacing: 6) {
                         if isDownloading {
-                            ProgressView()
+                            MultumSpinnerView(height: 16)
                                 .tint(.white)
                         } else if hasRemotePayload {
                             Image(systemName: "arrow.down.circle.fill")
@@ -1265,7 +1265,7 @@ struct AttachmentBubbleCard: View {
                     Spacer(minLength: 4)
 
                     if isDownloading {
-                        ProgressView()
+                        MultumSpinnerView(height: 16)
                             .controlSize(.small)
                     } else if localURL == nil && hasRemotePayload {
                         Image(systemName: "arrow.down.circle")
@@ -1282,7 +1282,7 @@ struct AttachmentBubbleCard: View {
                         if !isDownloading { onDownload() }
                     } label: {
                         if isDownloading {
-                            ProgressView()
+                            MultumSpinnerView(height: 16)
                                 .controlSize(.small)
                         } else {
                             Label("Download", systemImage: "arrow.down.circle")
@@ -1813,7 +1813,7 @@ private struct VideoMessageAttachmentView: View {
 
                 VStack(spacing: 6) {
                     if isDownloading {
-                        ProgressView()
+                        MultumSpinnerView(height: 16)
                             .tint(.white)
                     } else if hasRemotePayload {
                         Image(systemName: "arrow.down.circle.fill")
@@ -2030,7 +2030,7 @@ private struct VoiceMessageAttachmentView: View {
                             .fill(playButtonFill)
                             .frame(width: 42, height: 42)
                         if isDownloading {
-                            ProgressView()
+                            MultumSpinnerView(height: 16)
                                 .controlSize(.small)
                                 .tint(.white)
                         } else {
@@ -2062,7 +2062,7 @@ private struct VoiceMessageAttachmentView: View {
                 }
 
                 if transcriber.transcribingIDs.contains(attachment.id) {
-                    ProgressView()
+                    MultumSpinnerView(height: 16)
                         .controlSize(.small)
                         .tint(isOutgoing ? .white : .accentColor)
                         .frame(width: 30, height: 30)
@@ -2489,7 +2489,7 @@ private struct MediaGalleryTileView: View {
                             .scaledToFill()
                     }
                 } else if isDownloading {
-                    ProgressView()
+                    MultumSpinnerView(height: 16)
                         .controlSize(.small)
                 } else {
                     VStack(spacing: 4) {

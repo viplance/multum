@@ -124,7 +124,7 @@ struct ConversationInformationView: View {
                         if details.participants.count > 10 && participantVisibleLimit < allFiltered.count {
                             HStack {
                                 Spacer()
-                                ProgressView().controlSize(.small)
+                                MultumSpinnerView(height: 12)
                                 Spacer()
                             }
                         }
@@ -134,7 +134,7 @@ struct ConversationInformationView: View {
                     } header: {
                         HStack {
                             Text(L("Participants"))
-                            if loading { ProgressView().controlSize(.small) }
+                            if loading { MultumSpinnerView(height: 12) }
                         }
                     }
                 }
@@ -145,28 +145,24 @@ struct ConversationInformationView: View {
                         Button(L("Try again")) { attempt += 1 }
                     }
                 } else if loading && !conversation.isGroup {
-                    Section { ProgressView() }
+                    Section { MultumSpinnerView(height: 18, showsTrack: true) }
                 }
             }
             #if os(macOS)
+            .toolbar(.hidden)
             .safeAreaInset(edge: .top, spacing: 0) {
-                HStack {
-                    Text(L(conversation.isGroup ? "Group info" : "Contact info"))
-                        .font(.headline)
-                    Spacer()
+                VStack(spacing: 0) {
+                    PopupHeaderView(title: L(conversation.isGroup ? "Group info" : "Contact info")) {
+                        dismiss()
+                    }
+                    Divider()
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.bar)
             }
             #else
             .navigationTitle(L(conversation.isGroup ? "Group info" : "Contact info"))
             #endif
             .navigationDestination(for: ContactInformation.self) { contact in
                 ContactInformationView(contact: contact, conversation: conversation, onMessage: message)
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(L("Close")) { dismiss() } }
             }
             .task(id: attempt) {
                 loading = true
@@ -220,7 +216,7 @@ private struct ContactInformationView: View {
             if !details.fields.isEmpty {
                 Section(L("Information")) { InformationFieldsView(fields: details.fields) }
             }
-            if loading { Section { ProgressView() } }
+            if loading { Section { MultumSpinnerView(height: 18, showsTrack: true) } }
             if let error {
                 Section {
                     Text(error).foregroundStyle(.secondary)

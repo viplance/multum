@@ -98,7 +98,7 @@ struct NativeProtocolAuthSheet: View {
                     }
                 } else {
                     VStack(spacing: 12) {
-                        ProgressView()
+                        MultumSpinnerView(height: 22, showsTrack: true)
                             .controlSize(.large)
                         Text(statusText)
                             .font(.subheadline)

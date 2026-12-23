@@ -166,7 +166,12 @@ public final class NativeProtocolManager {
                         try session.fetchHistory(chatRemoteID: conversation.remoteID, offsetMessageID: 0, limit: 100)
                     } catch {
                         let desc = error.localizedDescription
-                        if desc.contains("PEER_ID_INVALID") || desc.contains("CHANNEL_PRIVATE") || desc.contains("unknown Telegram peer") {
+                        if desc.contains("PEER_ID_INVALID")
+                            || desc.contains("CHANNEL_INVALID")
+                            || desc.contains("CHANNEL_PRIVATE")
+                            || desc.contains("CHAT_ID_INVALID")
+                            || desc.contains("USER_ID_INVALID")
+                            || desc.contains("unknown Telegram peer") {
                             protocolLogger.warning("Skipping Telegram history refresh for \(conversation.remoteID, privacy: .public): \(desc, privacy: .public)")
                             continue
                         }

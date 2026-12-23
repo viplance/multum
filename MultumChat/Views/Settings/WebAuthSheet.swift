@@ -71,7 +71,7 @@ struct WebAuthSheet: View {
             VStack(spacing: 0) {
                 if let recoverySession {
                     HStack(alignment: .top, spacing: 10) {
-                        if recoverySession.isWorking { ProgressView().controlSize(.small) }
+                        if recoverySession.isWorking { MultumSpinnerView(height: 12) }
                         Text(recoverySession.status)
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)
@@ -85,7 +85,7 @@ struct WebAuthSheet: View {
                     Divider()
                 }
                 if isPreparingWebSession {
-                    ProgressView()
+                    MultumSpinnerView(height: 18)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     IsolatedWebView(url: recoverySession?.url ?? loginURL, dataStore: dataStore, holder: webViewHolder, recoverySession: recoverySession)
@@ -97,7 +97,7 @@ struct WebAuthSheet: View {
                     ToolbarItem(placement: .status) {
                         HStack(spacing: 6) {
                             if signInError == nil && !isWaitingForManualCompletion {
-                                ProgressView()
+                                MultumSpinnerView(height: 18)
                                     .controlSize(.small)
                             }
                             Text(statusText)

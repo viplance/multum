@@ -115,7 +115,7 @@ struct AddAccountSheet: View {
                             Button {
                                 startBrowserSignIn(option)
                             } label: {
-                                if browserIsSigningIn { ProgressView().controlSize(.small) }
+                                if browserIsSigningIn { MultumSpinnerView(height: 12) }
                                 else { Label(L("Sign in through browser"), systemImage: "globe") }
                             }
                             .disabled(browserIsSigningIn)
