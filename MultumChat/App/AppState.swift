@@ -406,21 +406,28 @@ public final class AppState {
 
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
-                syncWebAccounts()
                 for account in accounts where !account.isDemo { startLiveReceiverIfNeeded(account: account) }
                 startActiveTeamsChatPolling()
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(3))
+                    self?.syncWebAccounts()
+                }
             }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(4))
                 self?.scheduleUnreadConversationsPrefetch()
             }
 
-            await syncCoordinator?.startPeriodicSync { [weak self] summary in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.applySyncSummaryConnectionStates(summary)
-                    if summary.newMessages > 0 || summary.updatedConversations > 0 {
-                        await self.reloadAll()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self else { return }
+                await self.syncCoordinator?.startPeriodicSync { [weak self] summary in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.applySyncSummaryConnectionStates(summary)
+                        if summary.newMessages > 0 || summary.updatedConversations > 0 {
+                            await self.reloadAll()
+                        }
                     }
                 }
             }
@@ -2430,11 +2437,13 @@ public final class AppState {
 
         var touchedSelected = false
         var selectedHasIncoming = false
+        var anyConversationChanged = false
         for (convRemoteID, items) in grouped where !convRemoteID.isEmpty {
             let conv: Conversation
             if let existing = existingByRemote[convRemoteID] {
                 conv = existing
             } else {
+                anyConversationChanged = true
                 let latest = items.max(by: { $0.timestamp < $1.timestamp })
                 let isGroup = convRemoteID.contains("@g.us") || convRemoteID.hasPrefix("tg-peer:-")
                 let accLabel = self.account(for: accountID)?.displayName ?? providerID.rawValue
@@ -2481,10 +2490,12 @@ public final class AppState {
                         isOutgoing: latest.isOutgoing,
                         isGroup: conv.isGroup
                     )
-                    if !formattedPreview.isEmpty {
+                    if !formattedPreview.isEmpty,
+                       latest.timestamp != conv.lastMessageAt || formattedPreview != conv.lastMessagePreview {
                         updatedConv.lastMessageAt = latest.timestamp
                         updatedConv.lastMessagePreview = formattedPreview
                         try? await store.upsertConversation(updatedConv)
+                        anyConversationChanged = true
                     }
                 }
                 // Native history batches can omit replies and newer live arrivals.
@@ -2498,7 +2509,7 @@ public final class AppState {
             }
         }
 
-        if let updated = try? await store.fetchConversations(), updated != conversations {
+        if anyConversationChanged, let updated = try? await store.fetchConversations(), updated != conversations {
             let previous = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             conversations = updated
             for conversation in updated where ConversationRefreshPolicy.shouldRefresh(conversation, previous: previous[conversation.id]) {
