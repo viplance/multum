@@ -101,6 +101,32 @@ struct ChatRowPreviewContent: View {
         return (prefix, isMediaPlaceholder)
     }
 
+    private var isVoiceMessagePreview: Bool {
+        let trimmed = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body: String
+        if let r = trimmed.range(of: ": ") {
+            body = String(trimmed[r.upperBound...])
+        } else {
+            body = trimmed
+        }
+        let normalized = body
+            .replacingOccurrences(of: "📎", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let matches: Set<String> = [
+            "voice message.ogg",
+            "voice_message.ogg",
+            "voice message",
+            "[voice message]",
+            "audio message",
+            "[audio]",
+            "🎤 voice message",
+            "голосовое сообщение"
+        ]
+        return matches.contains(normalized)
+            || (normalized.hasPrefix("voice") && (normalized.hasSuffix(".ogg") || normalized.hasSuffix(".opus") || normalized.hasSuffix(".m4a")))
+    }
+
     var body: some View {
         Group {
             if let media, !media.isEmpty {
@@ -123,6 +149,22 @@ struct ChatRowPreviewContent: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                }
+            } else if isVoiceMessagePreview {
+                HStack(spacing: 4) {
+                    if !split.prefix.isEmpty {
+                        Text(split.prefix)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Image(systemName: "waveform")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(L("Voice message"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             } else if split.isAttachment && (preview.lowercased().contains("photo") || preview.lowercased().contains("фото") || preview.lowercased().contains("video") || preview.lowercased().contains("видео")) {
                 Color.clear

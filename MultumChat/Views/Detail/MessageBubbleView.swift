@@ -1738,8 +1738,20 @@ private struct VideoMessageAttachmentView: View {
 
     @ViewBuilder
     private func downloadedPlayerView(url: URL) -> some View {
+        let isWebM = attachment.mimeType.lowercased().contains("webm")
+            || url.pathExtension.lowercased() == "webm"
+            || attachment.filename.lowercased().hasSuffix(".webm")
         Group {
-            if let player {
+            if isWebM {
+                WebMVideoPlayerView(
+                    fileURL: url,
+                    autoPlay: autoPlayVideosEnabled || playbackRequested,
+                    muted: !playVideosWithSound
+                )
+                .id(url)
+                .frame(width: 300, height: 190)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else if let player {
                 NativeVideoPlayerView(player: player)
                     .frame(width: 300, height: 190)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

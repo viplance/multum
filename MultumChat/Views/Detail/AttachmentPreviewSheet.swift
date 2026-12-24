@@ -1,6 +1,7 @@
 import AVKit
 import SwiftUI
 import PDFKit
+import WebKit
 import MultumCore
 #if os(macOS)
 import AppKit
@@ -361,6 +362,12 @@ struct AttachmentPreviewSheet: View {
         AttachmentPreviewItem.isVideoAttachment(item.attachment, url: item.fileURL)
     }
 
+    private var isWebMVideo: Bool {
+        item.attachment.mimeType.lowercased().contains("webm")
+            || item.fileURL.pathExtension.lowercased() == "webm"
+            || item.attachment.filename.lowercased().hasSuffix(".webm")
+    }
+
     private var isPDF: Bool {
         item.attachment.mimeType.localizedCaseInsensitiveContains("pdf")
             || item.fileURL.pathExtension.lowercased() == "pdf"
@@ -571,13 +578,14 @@ struct AttachmentPreviewSheet: View {
 
     private func syncVideoPlayer() {
         videoPlayer?.pause()
-        if isVideo {
+        if isVideo && !isWebMVideo {
             VideoPlaybackFocus.pauseActive()
             let player = AVPlayer(url: item.fileURL)
             player.isMuted = !playVideosWithSound
             videoPlayer = player
             if autoPlayVideosEnabled { VideoPlaybackFocus.claim(player); player.play() }
         } else {
+            if isWebMVideo { VideoPlaybackFocus.pauseActive() }
             videoPlayer = nil
         }
     }
@@ -783,7 +791,18 @@ struct AttachmentPreviewSheet: View {
 
     @ViewBuilder
     private var previewBody: some View {
-        if isVideo {
+        if isWebMVideo {
+            ZStack {
+                Color.black
+                WebMVideoPlayerView(
+                    fileURL: item.fileURL,
+                    autoPlay: autoPlayVideosEnabled,
+                    muted: !playVideosWithSound
+                )
+                .id(item.id)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if isVideo {
             ZStack {
                 Color.black
                 if let videoPlayer {
@@ -914,3 +933,74 @@ struct AttachmentPreviewSheet: View {
         #endif
     }
 }
+
+/// Plays `.webm` (VP8/VP9) videos such as Telegram video stickers via `WKWebView`,
+/// since macOS/iOS `AVPlayer` does not natively decode WebM.
+struct WebMVideoPlayerView {
+    let fileURL: URL
+    let autoPlay: Bool
+    let muted: Bool
+
+    private func htmlContent() -> String {
+        let autoplayAttr = autoPlay ? " autoplay" : ""
+        let mutedAttr = muted ? " muted" : ""
+        let safeName = fileURL.lastPathComponent
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+        return """
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <style>
+          html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+          video { max-width: 100%; max-height: 100%; object-fit: contain; }
+        </style>
+        </head>
+        <body>
+          <video src="\(safeName)" controls loop playsinline\(autoplayAttr)\(mutedAttr)></video>
+        </body>
+        </html>
+        """
+    }
+
+    private func configure(_ webView: WKWebView) {
+        let dir = fileURL.deletingLastPathComponent()
+        let htmlURL = dir.appendingPathComponent(".__multum_webm_\(fileURL.lastPathComponent).html")
+        try? htmlContent().write(to: htmlURL, atomically: true, encoding: .utf8)
+        webView.loadFileURL(htmlURL, allowingReadAccessTo: dir)
+    }
+}
+
+#if os(macOS)
+extension WebMVideoPlayerView: NSViewRepresentable {
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.setValue(false, forKey: "drawsBackground")
+        configure(webView)
+        return webView
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        // Reload only when the view identity changes (handled via `.id(item.id)`).
+    }
+}
+#else
+extension WebMVideoPlayerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = .black
+        configure(webView)
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        // Reload only when the view identity changes (handled via `.id(item.id)`).
+    }
+}
+#endif

@@ -14,6 +14,9 @@ struct ChatRowView: View {
     var joinedBadges: [JoinedMessengerBadgesView.Entry] = []
     var combinedPresence: UserPresence? = nil
     var isSwiped: Bool = false
+    var isFavorite: Bool = false
+    var onFavorite: (() -> Void)? = nil
+    var onPin: (() -> Void)? = nil
     var onArchive: (() -> Void)? = nil
     var onJoin: (() -> Void)? = nil
     var onSeparate: (() -> Void)? = nil
@@ -116,6 +119,34 @@ struct ChatRowView: View {
                 .allowsHitTesting(!isSwiped)
 
                 HStack(spacing: 6) {
+                    if let onFavorite {
+                        Button {
+                            onCloseSwipe?()
+                            onFavorite()
+                        } label: {
+                            Image(systemName: isFavorite ? "star.slash" : "star.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.yellow))
+                        }
+                        .buttonStyle(.plain)
+                        .help(L(isFavorite ? "Remove from Favorites" : "Add to Favorites"))
+                    }
+                    if let onPin {
+                        Button {
+                            onCloseSwipe?()
+                            onPin()
+                        } label: {
+                            Image(systemName: conversation.isPinned ? "pin.slash" : "pin")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.orange))
+                        }
+                        .buttonStyle(.plain)
+                        .help(L(conversation.isPinned ? "Unpin Chat" : "Pin Chat"))
+                    }
                     if let onJoin {
                         Button {
                             onCloseSwipe?()

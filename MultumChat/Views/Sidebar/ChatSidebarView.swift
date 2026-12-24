@@ -303,9 +303,14 @@ struct ChatSidebarView: View {
                 Divider()
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        let selectedFavID = appState.selectedConversationID
+                        let hasSelectedFavorite = selectedFavID.map { id in
+                            appState.favoriteConversations.contains(where: { $0.id == id })
+                        } ?? false
                         ForEach(appState.favoriteConversations) { fav in
                             let desc = appState.registry.descriptor(for: fav.providerID)
-                            let isSelected = appState.selectedConversationID == fav.id
+                            let isSelected = selectedFavID == fav.id
+                            let isDimmedBySelection = hasSelectedFavorite && !isSelected
                             let isDisconnected = appState.isAccountDisconnected(fav.accountID)
                             let presenceColor: Color? = {
                                 guard !isDisconnected, !fav.isGroup else { return nil }
@@ -326,15 +331,14 @@ struct ChatSidebarView: View {
                                     brandColorHex: desc?.brandColorHex ?? "#6E7781",
                                     size: 32
                                 )
+                                .saturation(isDimmedBySelection ? 0.0 : 1.0)
                                 .overlay {
                                     if let ringColor = presenceColor {
                                         Circle()
                                             .strokeBorder(ringColor, lineWidth: 2.5)
-                                    } else if isSelected {
-                                        Circle()
-                                            .strokeBorder(Color.accentColor, lineWidth: 2)
                                     }
                                 }
+                                .opacity(isDimmedBySelection ? 0.55 : 1.0)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(fav.title)
@@ -591,6 +595,13 @@ struct ChatSidebarView: View {
             joinedBadges: badges,
             combinedPresence: appState.joinedPresence(for: conv),
             isSwiped: swipedConversationID == conv.id,
+            isFavorite: appState.isFavoriteConversation(conv),
+            onFavorite: {
+                appState.toggleFavoriteConversation(conv)
+            },
+            onPin: {
+                Task { await appState.setConversationPinned(conv, pinned: !conv.isPinned) }
+            },
             onArchive: {
                 Task { await appState.setConversationArchived(conv, archived: !conv.isArchived) }
             },
