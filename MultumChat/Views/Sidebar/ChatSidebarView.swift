@@ -734,7 +734,7 @@ struct ChatSidebarView: View {
                 .fill(dropTargetedConversationID == conv.id ? Color.accentColor.opacity(0.12) : Color.clear)
         )
         #if os(macOS)
-        .onDrop(of: [UTType.text], delegate: ForwardChatDropDelegate(
+        .onDrop(of: [UTType.fileURL, UTType.text], delegate: ForwardChatDropDelegate(
             isTargeted: Binding(
                 get: { dropTargetedConversationID == conv.id },
                 set: { targeted in
@@ -749,6 +749,17 @@ struct ChatSidebarView: View {
                         attachmentRefs: payload.attachments,
                         into: conv,
                         sendImmediately: immediately
+                    )
+                }
+            },
+            onDropFiles: { urls in
+                guard !urls.isEmpty else { return }
+                Task {
+                    await appState.selectConversation(conv.id)
+                    appState.pendingStagedDraft = StagedForwardDraft(
+                        conversationID: conv.id,
+                        text: "",
+                        fileURLs: urls
                     )
                 }
             }
@@ -876,6 +887,7 @@ private struct FilterChip: View {
 private struct ForwardChatDropDelegate: DropDelegate {
     @Binding var isTargeted: Bool
     let onDrop: (ForwardDragPayload, Bool) -> Void
+    var onDropFiles: (([URL]) -> Void)? = nil
 
     private static let instantCursor: NSCursor = {
         let arrow = NSCursor.arrow
@@ -916,6 +928,35 @@ private struct ForwardChatDropDelegate: DropDelegate {
         isTargeted = false
         let immediately = NSEvent.modifierFlags.contains(.shift)
         NSCursor.arrow.set()
+        let fileProviders = info.itemProviders(for: [UTType.fileURL])
+        if !fileProviders.isEmpty, let onDropFiles {
+            let group = DispatchGroup()
+            var urls: [URL] = []
+            let lock = NSLock()
+            for provider in fileProviders {
+                group.enter()
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    defer { group.leave() }
+                    let url: URL?
+                    if let data = item as? Data {
+                        url = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let direct = item as? URL {
+                        url = direct
+                    } else {
+                        url = nil
+                    }
+                    if let url, url.isFileURL {
+                        lock.lock()
+                        urls.append(url)
+                        lock.unlock()
+                    }
+                }
+            }
+            group.notify(queue: .main) {
+                if !urls.isEmpty { onDropFiles(urls) }
+            }
+            return true
+        }
         guard let provider = info.itemProviders(for: [UTType.text]).first,
               provider.canLoadObject(ofClass: NSString.self) else { return false }
         provider.loadObject(ofClass: NSString.self) { value, _ in

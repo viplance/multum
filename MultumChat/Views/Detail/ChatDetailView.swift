@@ -707,6 +707,38 @@ struct ChatDetailView: View {
             .onChange(of: appState.messages) { _, _ in
                 rebuildMessageCaches()
             }
+            #if os(macOS)
+            .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
+                let group = DispatchGroup()
+                var urls: [URL] = []
+                let lock = NSLock()
+                for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                    group.enter()
+                    provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                        defer { group.leave() }
+                        let url: URL?
+                        if let data = item as? Data {
+                            url = URL(dataRepresentation: data, relativeTo: nil)
+                        } else if let direct = item as? URL {
+                            url = direct
+                        } else {
+                            url = nil
+                        }
+                        if let url, url.isFileURL {
+                            lock.lock()
+                            urls.append(url)
+                            lock.unlock()
+                        }
+                    }
+                }
+                group.notify(queue: .main) {
+                    guard !urls.isEmpty else { return }
+                    appendAttachments(from: urls)
+                    focusComposer()
+                }
+                return true
+            }
+            #endif
             .environment(\.chatIsScrolling, isMessageStreamScrolling)
             .onScrollPhaseChange { oldPhase, phase, context in
                 let wasUserScrolling = oldPhase == .tracking || oldPhase == .interacting || oldPhase == .decelerating
