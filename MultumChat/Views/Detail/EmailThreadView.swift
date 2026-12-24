@@ -220,6 +220,15 @@ struct EmailExpansionButton: View {
     }
 }
 
+/// Opaque card surface color used to fade out the bottom of collapsed email bodies.
+private var emailCardFadeColor: Color {
+    #if os(macOS)
+    Color(nsColor: .controlBackgroundColor)
+    #else
+    Color(uiColor: .secondarySystemBackground)
+    #endif
+}
+
 /// Renders plain-text bodies, collapsing only when full height exceeds collapsed height by >30%.
 struct EmailPlainTextBodyView: View {
     let text: String
@@ -242,6 +251,19 @@ struct EmailPlainTextBodyView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(maxHeight: (canToggle && !isExpanded) ? Self.collapsedHeight : nil, alignment: .top)
                 .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: (canToggle && !isExpanded)
+                            ? [
+                                .init(color: .black, location: 0.0),
+                                .init(color: .black, location: 0.72),
+                                .init(color: .clear, location: 1.0)
+                            ]
+                            : [.init(color: .black, location: 0.0), .init(color: .black, location: 1.0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
                 .background(
                     Text(text)
                         .font(.body)
@@ -258,13 +280,7 @@ struct EmailPlainTextBodyView: View {
                 )
 
             if canToggle && !isExpanded {
-                LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.28)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 44)
-                .allowsHitTesting(false)
+                EmptyView()
             }
         }
         .onChange(of: canToggle, initial: true) { _, value in
@@ -313,14 +329,7 @@ struct EmailHTMLBodyView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             if canToggle && !isExpanded {
-                LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.28)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .allowsHitTesting(false)
+                EmptyView()
             }
         }
         .onChange(of: canToggle, initial: true) { _, value in

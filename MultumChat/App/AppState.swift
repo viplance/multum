@@ -2742,17 +2742,37 @@ public final class AppState {
             let reactions = payloads.map { $0.toMessageReaction() }
             self.enqueueNativePersistence { [weak self] in
                 guard let self else { return }
+                let existingKeys: Set<String> = Set(
+                    self.recentMessagesCache.values
+                        .lazy
+                        .flatMap { $0 }
+                        .filter { $0.accountID == accountID && $0.remoteID == messageRemoteID }
+                        .flatMap(\.reactions)
+                        .map { "\($0.senderID)|\($0.emoji)" }
+                )
                 if let convID = try? await store.replaceReactions(
                     accountID: accountID,
                     targetMessageRemoteID: messageRemoteID,
                     reactions: reactions
-                ), convID == self.selectedConversationID {
-                    await self.refreshSelectedMessages(conversationID: convID)
-                    if self.isSelectedChatNearBottom,
-                       let conv = self.selectedConversation,
-                       let acc = self.account(for: conv.accountID),
-                       !acc.isDemo {
-                        self.nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: self.messages)
+                ) {
+                    if convID == self.selectedConversationID {
+                        await self.refreshSelectedMessages(conversationID: convID)
+                        if self.isSelectedChatNearBottom,
+                           let conv = self.selectedConversation,
+                           let acc = self.account(for: conv.accountID),
+                           !acc.isDemo {
+                            self.nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: self.messages)
+                        }
+                    } else if let added = reactions.last(where: { !$0.isFromMe && !existingKeys.contains("\($0.senderID)|\($0.emoji)") }),
+                              var conv = self.conversations.first(where: { $0.id == convID }) {
+                        let preview = conv.isGroup && !added.senderName.isEmpty
+                            ? "\(added.senderName): \(added.emoji)"
+                            : "\(added.emoji) Reacted to your message"
+                        conv.lastMessagePreview = preview
+                        conv.lastMessageAt = max(conv.lastMessageAt, added.timestamp)
+                        conv.unreadCount += 1
+                        try? await store.upsertConversation(conv, authoritativePreview: true)
+                        self.scheduleDebouncedReload()
                     }
                 }
             }
