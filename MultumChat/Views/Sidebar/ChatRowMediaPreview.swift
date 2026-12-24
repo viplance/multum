@@ -347,7 +347,18 @@ enum ChatRowThumbnailLoader {
             let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: maxPixel, height: maxPixel)
-            return try? gen.copyCGImage(at: .zero, actualTime: nil)
+            do {
+                return try gen.copyCGImage(at: .zero, actualTime: nil)
+            } catch {
+                let firstError = error.localizedDescription
+                do {
+                    return try gen.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil)
+                } catch {
+                    Logger(subsystem: "enotix.MultumChat", category: "ChatRowMediaPreview")
+                        .error("Video thumbnail decode failed path=\(url.lastPathComponent, privacy: .public) t0=\(firstError, privacy: .public) t01=\(error.localizedDescription, privacy: .public)")
+                    return nil
+                }
+            }
         }
     }
 

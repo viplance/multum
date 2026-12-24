@@ -151,6 +151,9 @@ struct ChatSidebarView: View {
             .onChange(of: appState.visibleSyncingNotices.isEmpty) { _, isEmpty in
                 updateSyncSpinnerVisibility(isSyncing: !isEmpty)
             }
+            .onChange(of: appState.selectedConversationID) { _, _ in
+                dropTargetedConversationID = nil
+            }
             .onChange(of: appState.archivedConversations.count) { _, newCount in
                 if newCount == 0 && showingArchivedChats && appState.searchText.isEmpty && appState.selectedProviderFilter == nil && !appState.showOnlyUnread {
                     showingArchivedChats = false
