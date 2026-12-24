@@ -13,6 +13,11 @@ struct ChatRowView: View {
     var isDisconnected: Bool = false
     var joinedBadges: [JoinedMessengerBadgesView.Entry] = []
     var combinedPresence: UserPresence? = nil
+    var isSwiped: Bool = false
+    var onArchive: (() -> Void)? = nil
+    var onJoin: (() -> Void)? = nil
+    var onSeparate: (() -> Void)? = nil
+    var onCloseSwipe: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -58,53 +63,108 @@ struct ChatRowView: View {
             }
             .zIndex(1)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    if conversation.isPinned {
-                        Image(systemName: "pin.fill")
+            ZStack(alignment: .trailing) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        if conversation.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                        Text(conversation.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        Text(ConversationDateFormatter.format(conversation.lastMessageAt))
                             .font(.caption2)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.secondary)
                     }
-                    Text(conversation.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Spacer()
-                    Text(ConversationDateFormatter.format(conversation.lastMessageAt))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
 
-                if let accountLabel, conversation.providerID != .email {
-                    Text(accountLabel)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                        .foregroundStyle(.secondary)
-                }
-
-                let previewLeadingInset: CGFloat = joinedBadges.count > 1
-                    ? CGFloat(joinedBadges.count - 1) * (17 - 17.0 / 3.0) + 2
-                    : 0
-                HStack(alignment: .top, spacing: 4) {
-                    ChatRowPreviewContent(conversation: conversation)
-                        .padding(.leading, previewLeadingInset)
-                    Spacer()
-                    if conversation.unreadCount > 0 {
-                        Text("\(conversation.unreadCount)")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.white)
+                    if let accountLabel, conversation.providerID != .email {
+                        Text(accountLabel)
+                            .font(.caption2.weight(.medium))
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.accentColor))
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                            .foregroundStyle(.secondary)
                     }
-                    if conversation.hasSubchats {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+
+                    let previewLeadingInset: CGFloat = joinedBadges.count > 1
+                        ? CGFloat(joinedBadges.count - 1) * (17 - 17.0 / 3.0) + 2
+                        : 0
+                    HStack(alignment: .top, spacing: 4) {
+                        ChatRowPreviewContent(conversation: conversation)
+                            .padding(.leading, previewLeadingInset)
+                        Spacer()
+                        if conversation.unreadCount > 0 {
+                            Text("\(conversation.unreadCount)")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.accentColor))
+                        }
+                        if conversation.hasSubchats {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
+                .offset(x: isSwiped ? -16 : 0)
+                .opacity(isSwiped ? 0 : 1)
+                .allowsHitTesting(!isSwiped)
+
+                HStack(spacing: 6) {
+                    if let onJoin {
+                        Button {
+                            onCloseSwipe?()
+                            onJoin()
+                        } label: {
+                            Image(systemName: "person.2.badge.plus")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor))
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("Join"))
+                    }
+                    if let onSeparate {
+                        Button {
+                            onCloseSwipe?()
+                            onSeparate()
+                        } label: {
+                            Image(systemName: "link.badge.plus")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.red))
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("Separate Chats"))
+                    }
+                    if let onArchive {
+                        Button {
+                            onCloseSwipe?()
+                            onArchive()
+                        } label: {
+                            Image(systemName: conversation.isArchived ? "tray.and.arrow.up" : "archivebox")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.indigo))
+                        }
+                        .buttonStyle(.plain)
+                        .help(L(conversation.isArchived ? "Unarchive" : "Archive"))
+                    }
+                }
+                .offset(x: isSwiped ? 0 : 88)
+                .opacity(isSwiped ? 1 : 0)
+                .allowsHitTesting(isSwiped)
             }
+            .clipped()
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isSwiped)
         }
         .frame(height: 50, alignment: .center)
         .padding(.vertical, 2)

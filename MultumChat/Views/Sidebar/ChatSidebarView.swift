@@ -20,6 +20,9 @@ struct ChatSidebarView: View {
     @State private var isSearchExpanded = false
     @State private var showingCalendar = false
     @State private var dropTargetedConversationID: UUID? = nil
+    @State private var swipedConversationID: UUID? = nil
+    @State private var hoveredConversationID: UUID? = nil
+    @State private var swipeScrollMonitor: Any? = nil
     @State private var showSyncSpinner = false
     @State private var syncSpinnerShownAt: Date? = nil
     @State private var syncSpinnerHideTask: Task<Void, Never>? = nil
@@ -114,6 +117,36 @@ struct ChatSidebarView: View {
             }
             .onAppear {
                 updateSyncSpinnerVisibility(isSyncing: !appState.visibleSyncingNotices.isEmpty)
+                #if os(macOS)
+                if swipeScrollMonitor == nil {
+                    swipeScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+                        guard let rowID = hoveredConversationID else { return event }
+                        let dx = event.scrollingDeltaX
+                        let dy = event.scrollingDeltaY
+                        guard abs(dx) > abs(dy) * 0.9, abs(dx) > 4 else { return event }
+                        if dx < 0, swipedConversationID != rowID {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                swipedConversationID = rowID
+                            }
+                            return nil
+                        } else if dx > 0, swipedConversationID == rowID {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                swipedConversationID = nil
+                            }
+                            return nil
+                        }
+                        return event
+                    }
+                }
+                #endif
+            }
+            .onDisappear {
+                #if os(macOS)
+                if let monitor = swipeScrollMonitor {
+                    NSEvent.removeMonitor(monitor)
+                    swipeScrollMonitor = nil
+                }
+                #endif
             }
             .onChange(of: appState.visibleSyncingNotices.isEmpty) { _, isEmpty in
                 updateSyncSpinnerVisibility(isSyncing: !isEmpty)
@@ -505,7 +538,22 @@ struct ChatSidebarView: View {
                 : nil,
             isDisconnected: appState.isAccountDisconnected(conv.accountID),
             joinedBadges: badges,
-            combinedPresence: appState.joinedPresence(for: conv)
+            combinedPresence: appState.joinedPresence(for: conv),
+            isSwiped: swipedConversationID == conv.id,
+            onArchive: {
+                Task { await appState.setConversationArchived(conv, archived: !conv.isArchived) }
+            },
+            onJoin: {
+                joinTargetConversation = conv
+            },
+            onSeparate: appState.isJoinedConversation(conv) ? {
+                Task { await appState.separateJoinedGroup(containing: conv) }
+            } : nil,
+            onCloseSwipe: {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    if swipedConversationID == conv.id { swipedConversationID = nil }
+                }
+            }
         )
 
         // Give List a constant row count without inspecting every row body.
@@ -562,33 +610,28 @@ struct ChatSidebarView: View {
                 )
             }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button {
-                joinTargetConversation = conv
-            } label: {
-                Label(L("Join"), systemImage: "person.2.badge.plus")
+        .onHover { hovering in
+            if hovering {
+                hoveredConversationID = conv.id
+            } else if hoveredConversationID == conv.id {
+                hoveredConversationID = nil
             }
-
-            if appState.isJoinedConversation(conv) {
-                Button(role: .destructive) {
-                    Task { await appState.separateJoinedGroup(containing: conv) }
-                } label: {
-                    Label(L("Separate Chats"), systemImage: "link.badge.plus")
-                }
-            }
-
-            Divider()
-
-            Button {
-                Task { await appState.setConversationArchived(conv, archived: !conv.isArchived) }
-            } label: {
-                Label(
-                    conv.isArchived ? "Unarchive" : "Archive",
-                    systemImage: conv.isArchived ? "tray.and.arrow.up" : "archivebox"
-                )
-            }
-            .tint(conv.isArchived ? .blue : .indigo)
         }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 18)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy) * 1.5, abs(dx) > 28 else { return }
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        if dx < 0 {
+                            swipedConversationID = conv.id
+                        } else if swipedConversationID == conv.id {
+                            swipedConversationID = nil
+                        }
+                    }
+                }
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
