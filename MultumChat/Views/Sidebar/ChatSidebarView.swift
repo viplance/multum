@@ -299,6 +299,54 @@ struct ChatSidebarView: View {
                 .accessibilityIdentifier("sidebarFilterBar")
             }
 
+            if !appState.favoriteConversations.isEmpty {
+                Divider()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(appState.favoriteConversations) { fav in
+                            let desc = appState.registry.descriptor(for: fav.providerID)
+                            let isSelected = appState.selectedConversationID == fav.id
+                            let isDisconnected = appState.isAccountDisconnected(fav.accountID)
+                            let presenceColor: Color? = {
+                                guard !isDisconnected, !fav.isGroup else { return nil }
+                                switch appState.joinedPresence(for: fav) {
+                                case .online: return .green
+                                case .away: return .yellow
+                                case .busy: return Color(.sRGB, red: 1, green: 0, blue: 0, opacity: 1)
+                                case .offline, .unknown: return nil
+                                }
+                            }()
+                            Button {
+                                Task { await appState.selectConversation(fav.id) }
+                            } label: {
+                                ConversationAvatarView(
+                                    avatarURL: fav.avatarURL,
+                                    title: fav.title,
+                                    isGroup: fav.isGroup,
+                                    brandColorHex: desc?.brandColorHex ?? "#6E7781",
+                                    size: 32
+                                )
+                                .overlay {
+                                    if let ringColor = presenceColor {
+                                        Circle()
+                                            .strokeBorder(ringColor, lineWidth: 2.5)
+                                    } else if isSelected {
+                                        Circle()
+                                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(fav.title)
+                            .hoverTooltip(fav.title)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                }
+                .accessibilityIdentifier("sidebarFavoritesBar")
+            }
+
             Divider()
 
             if let note = appState.lastSyncBanner {
@@ -579,6 +627,15 @@ struct ChatSidebarView: View {
         }
         .tag(selectionID)
         .contextMenu {
+            Button {
+                appState.toggleFavoriteConversation(conv)
+            } label: {
+                Label(
+                    appState.isFavoriteConversation(conv) ? L("Remove from Favorites") : L("Add to Favorites"),
+                    systemImage: appState.isFavoriteConversation(conv) ? "star.slash" : "star"
+                )
+            }
+
             Button {
                 Task { await appState.setConversationPinned(conv, pinned: !conv.isPinned) }
             } label: {

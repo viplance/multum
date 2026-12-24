@@ -263,6 +263,31 @@ public final class AppState {
         disconnectedAccountIDs.contains(accountID)
     }
 
+    public let favoriteChats = FavoriteChatsStore.shared
+
+    public func favoriteKey(for conversation: Conversation) -> String {
+        "\(conversation.providerID.rawValue):\(conversation.remoteID)"
+    }
+
+    public func isFavoriteConversation(_ conversation: Conversation) -> Bool {
+        favoriteChats.isFavorite(key: favoriteKey(for: conversation))
+    }
+
+    public func toggleFavoriteConversation(_ conversation: Conversation) {
+        favoriteChats.toggle(key: favoriteKey(for: conversation))
+    }
+
+    public var favoriteConversations: [Conversation] {
+        var byKey: [String: Conversation] = [:]
+        for conv in conversations {
+            let key = favoriteKey(for: conv)
+            if byKey[key] == nil {
+                byKey[key] = conv
+            }
+        }
+        return favoriteChats.keys.compactMap { byKey[$0] }
+    }
+
     public func isProviderDisconnected(_ providerID: ProviderID) -> Bool {
         accounts.contains { !$0.isDemo && $0.providerID == providerID && disconnectedAccountIDs.contains($0.id) }
     }
