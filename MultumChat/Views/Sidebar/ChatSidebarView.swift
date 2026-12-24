@@ -21,6 +21,7 @@ struct ChatSidebarView: View {
     @State private var showingCalendar = false
     @State private var dropTargetedConversationID: UUID? = nil
     @State private var swipedConversationID: UUID? = nil
+    @State private var visibleChatLimit = 80
     @State private var hoveredConversationID: UUID? = nil
     @State private var swipeScrollMonitor: Any? = nil
     @State private var showSyncSpinner = false
@@ -106,8 +107,15 @@ struct ChatSidebarView: View {
                         .hoverTooltip("Open Archived chats (\(appState.archivedConversations.count))")
                     }
 
-                    ForEach(appState.activeConversations) { conv in
+                    let active = appState.activeConversations
+                    let visibleActive = Array(active.prefix(visibleChatLimit))
+                    ForEach(visibleActive) { conv in
                         chatRow(for: conv)
+                            .onAppear {
+                                if conv.id == visibleActive.last?.id, visibleChatLimit < active.count {
+                                    visibleChatLimit += 50
+                                }
+                            }
                     }
                 }
             }

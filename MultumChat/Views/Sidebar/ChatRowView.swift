@@ -195,7 +195,6 @@ struct ChatRowView: View {
                 .allowsHitTesting(isSwiped)
             }
             .clipped()
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isSwiped)
         }
         .frame(height: 50, alignment: .center)
         .padding(.vertical, 2)
@@ -295,18 +294,7 @@ struct ConversationAvatarView: View {
     var body: some View {
         Group {
             if let raw = avatarURL, !raw.isEmpty {
-                if raw.hasPrefix("http://") || raw.hasPrefix("https://"), let url = URL(string: raw) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .scaledToFill()
-                        default:
-                            fallbackAvatar
-                        }
-                    }
-                } else if let platformImage = localAvatar?.image {
+                if let platformImage = localAvatar?.image {
                     #if os(macOS)
                     Image(nsImage: platformImage)
                         .resizable()
@@ -327,8 +315,27 @@ struct ConversationAvatarView: View {
         .clipShape(Circle())
         .task(id: avatarURL) {
             localAvatar = nil
-            guard let raw = avatarURL, !raw.isEmpty,
-                  !raw.hasPrefix("http://"), !raw.hasPrefix("https://") else { return }
+            guard let raw = avatarURL, !raw.isEmpty else { return }
+            if let cached = AvatarImageCache.cache.object(forKey: raw as NSString) {
+                localAvatar = LoadedAvatar(image: cached)
+                return
+            }
+            if raw.hasPrefix("http://") || raw.hasPrefix("https://"), let url = URL(string: raw) {
+                guard let (data, _) = try? await URLSession.shared.data(from: url),
+                      !Task.isCancelled else { return }
+                #if os(macOS)
+                if let img = NSImage(data: data) {
+                    AvatarImageCache.cache.setObject(img, forKey: raw as NSString)
+                    localAvatar = LoadedAvatar(image: img)
+                }
+                #else
+                if let img = UIImage(data: data) {
+                    AvatarImageCache.cache.setObject(img, forKey: raw as NSString)
+                    localAvatar = LoadedAvatar(image: img)
+                }
+                #endif
+                return
+            }
             let loaded = await Task.detached(priority: .utility) {
                 AvatarImageCache.loadLocalOrData(raw).map { LoadedAvatar(image: $0) }
             }.value

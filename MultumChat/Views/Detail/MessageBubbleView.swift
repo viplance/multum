@@ -1742,15 +1742,37 @@ private struct VideoMessageAttachmentView: View {
             || url.pathExtension.lowercased() == "webm"
             || attachment.filename.lowercased().hasSuffix(".webm")
         Group {
-            if isWebM {
+            if isWebM && playbackRequested {
                 WebMVideoPlayerView(
                     fileURL: url,
-                    autoPlay: autoPlayVideosEnabled || playbackRequested,
+                    autoPlay: true,
                     muted: !playVideosWithSound
                 )
                 .id(url)
                 .frame(width: 300, height: 190)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else if isWebM {
+                Button {
+                    playbackRequested = true
+                } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.black.opacity(0.75))
+                        Circle()
+                            .fill(Color.black.opacity(0.55))
+                            .frame(width: 48, height: 48)
+                            .overlay(
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .offset(x: 1.5)
+                            )
+                    }
+                    .frame(width: 300, height: 190)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Play \(attachment.filename)")
             } else if let player {
                 NativeVideoPlayerView(player: player)
                     .frame(width: 300, height: 190)
