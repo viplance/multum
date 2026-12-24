@@ -56,7 +56,7 @@
 "Loading messages..." = "Загрузка сообщений...";
 "Load earlier messages" = "Загрузить ранние сообщения";
 "Loading earlier messages..." = "Загрузка ранних сообщений...";
-"Write a message..." = "Написать сообщение...";
+"Write a message" = "Написать сообщение";
 "Email Subject (optional for new thread)" = "Тема письма (необязательно)";
 "Replying to %@" = "Ответ %@";
 "Editing message" = "Редактирование сообщения";

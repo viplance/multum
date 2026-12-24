@@ -56,7 +56,7 @@
 "Loading messages..." = "Mesajlar yükleniyor...";
 "Load earlier messages" = "Eski mesajları yükle";
 "Loading earlier messages..." = "Eski mesajlar yükleniyor...";
-"Write a message..." = "Bir mesaj yazın...";
+"Write a message" = "Bir mesaj yazın";
 "Email Subject (optional for new thread)" = "E-posta Konusu (isteğe bağlı)";
 "Replying to %@" = "%@ kişisine yanıt";
 "Editing message" = "Mesaj düzenleniyor";

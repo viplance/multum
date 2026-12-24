@@ -26,6 +26,7 @@ struct ChatDetailView: View {
     @State private var previewItem: AttachmentPreviewItem?
     @State private var isEmojiPickerPresented: Bool = false
     @State private var isStickerPickerPresented: Bool = false
+    @State private var isHoveringSendButton: Bool = false
     @State private var telegramStickers: [TelegramNativeSession.StickerItem] = []
     @State private var isLoadingTelegramStickers: Bool = false
     @State private var telegramStickersError: String? = nil
@@ -1057,16 +1058,22 @@ struct ChatDetailView: View {
                 Button {
                     sendCurrentDraft(targetConversation: joinedSendTargets.count > 1 ? activeSendTarget : nil)
                 } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSendDisabled ? Color.accentColor.opacity(0.4) : Color.accentColor)
-                        )
+                    if joinedSendTargets.count > 1 && isHoveringSendButton {
+                        let activeDesc = appState.registry.descriptor(for: activeSendTarget.providerID)
+                        MessengerBadgeView(descriptor: activeDesc, fallbackID: activeSendTarget.providerID, size: 32)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSendDisabled ? Color.accentColor.opacity(0.4) : Color.accentColor)
+                            )
+                    }
                 }
                 .buttonStyle(.plain)
+                .onHover { isHoveringSendButton = $0 }
                 .accessibilityIdentifier("composerSendButton")
                 .disabled(isSendDisabled)
                 .simultaneousGesture(
@@ -1077,12 +1084,7 @@ struct ChatDetailView: View {
                     }
                 )
                 .popover(isPresented: $isSendProviderMenuPresented, arrowEdge: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L("Send via"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.top, 4)
+                    HStack(spacing: 6) {
                         ForEach(joinedSendTargets) { target in
                             let targetDesc = appState.registry.descriptor(for: target.providerID)
                             Button {
@@ -1090,24 +1092,17 @@ struct ChatDetailView: View {
                                 isSendProviderMenuPresented = false
                                 sendCurrentDraft(targetConversation: target)
                             } label: {
-                                HStack(spacing: 8) {
-                                    MessengerBadgeView(descriptor: targetDesc, fallbackID: target.providerID, size: 16)
-                                    Text(targetDesc?.displayName ?? target.providerID.rawValue)
-                                        .font(.subheadline)
-                                    Spacer()
-                                    if target.id == activeSendTarget.id {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(Color.accentColor)
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .contentShape(Rectangle())
+                                MessengerBadgeView(descriptor: targetDesc, fallbackID: target.providerID, size: 32)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(target.id == activeSendTarget.id ? Color.accentColor : Color.clear, lineWidth: 2)
+                                    )
                             }
                             .buttonStyle(.plain)
+                            .help(targetDesc?.displayName ?? target.providerID.rawValue)
                         }
                     }
+                    .padding(8)
                     .padding(6)
                     .frame(minWidth: 190)
                 }
@@ -1127,7 +1122,7 @@ struct ChatDetailView: View {
         #if os(macOS)
         ComposerTextView(
             text: $draftText,
-            placeholder: L("Write a message..."),
+            placeholder: L("Write a message"),
             focusTick: composerFocusTick,
             onSubmit: { sendCurrentDraft() }
         )
@@ -1137,7 +1132,7 @@ struct ChatDetailView: View {
                 .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
         )
         #else
-        TextField(L("Write a message..."), text: $draftText, axis: .vertical)
+        TextField(L("Write a message"), text: $draftText, axis: .vertical)
             .accessibilityIdentifier("composerTextField")
             .focused($isComposerFocused)
             .lineLimit(1...4)

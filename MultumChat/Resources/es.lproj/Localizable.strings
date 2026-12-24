@@ -56,7 +56,7 @@
 "Loading messages..." = "Cargando mensajes...";
 "Load earlier messages" = "Cargar mensajes anteriores";
 "Loading earlier messages..." = "Cargando mensajes anteriores...";
-"Write a message..." = "Escribe un mensaje...";
+"Write a message" = "Escribe un mensaje";
 "Email Subject (optional for new thread)" = "Asunto del correo (opcional)";
 "Replying to %@" = "Respondiendo a %@";
 "Editing message" = "Editando mensaje";
