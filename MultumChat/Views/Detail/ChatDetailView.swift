@@ -642,6 +642,14 @@ struct ChatDetailView: View {
             .onChange(of: sendScrollRequest) { _, _ in
                 scheduleStickyBottomScroll(proxy: proxy, animated: true)
             }
+            .onChange(of: appState.messages.first?.id) { oldFirstID, newFirstID in
+                guard let oldFirstID, let newFirstID, oldFirstID != newFirstID,
+                      loadedStreamConversationID == conversation.id,
+                      !isNavigatingQuote,
+                      !appState.isSelectedChatNearBottom,
+                      appState.messages.contains(where: { $0.id == oldFirstID }) else { return }
+                scroll(to: oldFirstID, anchor: .top, proxy: proxy, animated: false)
+            }
             .onChange(of: appState.messages.last) { previous, current in
                 guard current != nil, !isNavigatingQuote else { return }
                 let isIncrementalUpdate = loadedStreamConversationID == conversation.id && previous != nil
@@ -765,9 +773,6 @@ struct ChatDetailView: View {
                     } else {
                         Color.clear
                             .frame(height: 1)
-                            .onAppear {
-                                requestOlderHistoryAtTop(true)
-                            }
                     }
                 }
                 .padding(.bottom, 6)

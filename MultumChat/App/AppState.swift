@@ -474,8 +474,16 @@ public final class AppState {
                     continue
                 }
                 try? await store.upsertMessages(fetched)
-                if let updated = try? await store.fetchConversations(), updated != self.conversations {
-                    self.conversations = updated
+                let currentConversations = self.conversations
+                let changedConversations = await Task.detached(priority: .utility) { () -> [Conversation]? in
+                    guard let updated = try? await store.fetchConversations(),
+                          updated != currentConversations else {
+                        return nil
+                    }
+                    return updated
+                }.value
+                if let changedConversations {
+                    self.conversations = changedConversations
                 }
                 await self.refreshSelectedMessages(conversationID: conv.id)
             }
