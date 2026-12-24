@@ -51,6 +51,10 @@ struct ForwardPickerSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if os(macOS)
+            PopupHeaderView(title: L("Forward to")) { dismiss() }
+            Divider()
+            #endif
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Forward to")

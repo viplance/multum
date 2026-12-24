@@ -69,6 +69,10 @@ struct WebAuthSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                #if os(macOS)
+                PopupHeaderView(title: descriptor.displayName) { dismiss() }
+                Divider()
+                #endif
                 if let recoverySession {
                     HStack(alignment: .top, spacing: 10) {
                         if recoverySession.isWorking { MultumSpinnerView(height: 12) }

@@ -66,14 +66,12 @@ struct ConversationInformationView: View {
                                 brandColorHex: appState.registry.descriptor(for: activeConversation.providerID)?.brandColorHex ?? "#3B82F6", size: 80)
                         }
                         Text(details.title).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-                        if let name = appState.registry.descriptor(for: activeConversation.providerID)?.displayName {
-                            Text(name).foregroundStyle(.secondary)
-                        }
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 12)
-                }
-                if !details.fields.isEmpty {
-                    Section(L("Information")) { InformationFieldsView(fields: details.fields) }
+                    .frame(maxWidth: .infinity).padding(.top, 4)
+                    .listRowSeparator(.hidden)
+                    if !details.fields.isEmpty {
+                        InformationFieldsView(fields: details.fields)
+                    }
                 }
                 if conversation.isGroup {
                     Section {
@@ -149,7 +147,6 @@ struct ConversationInformationView: View {
                 }
             }
             #if os(macOS)
-            .toolbar(.hidden)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     PopupHeaderView(title: L(conversation.isGroup ? "Group info" : "Contact info")) {
@@ -162,13 +159,13 @@ struct ConversationInformationView: View {
             .navigationTitle(L(conversation.isGroup ? "Group info" : "Contact info"))
             #endif
             .navigationDestination(for: ContactInformation.self) { contact in
-                ContactInformationView(contact: contact, conversation: conversation, onMessage: message)
+                ContactInformationView(contact: contact, conversation: activeConversation, onMessage: message)
             }
             .task(id: attempt) {
                 loading = true
                 error = nil
                 do {
-                    let loaded = try await appState.loadConversationInformation(conversation)
+                    let loaded = try await appState.loadConversationInformation(activeConversation)
                     guard !Task.isCancelled else { return }
                     information = loaded
                 } catch {
@@ -186,7 +183,7 @@ struct ConversationInformationView: View {
 
     private func message(_ contact: ContactInformation) {
         dismiss()
-        Task { await appState.selectConversation(with: contact, from: conversation) }
+        Task { await appState.selectConversation(with: contact, from: activeConversation) }
     }
 }
 
@@ -267,7 +264,7 @@ private struct ContactInformationAvatar: View {
     let size: CGFloat
     @State private var resolved: String?
     var body: some View {
-        ConversationAvatarView(avatarURL: resolved, title: contact.name, isGroup: false,
+        ConversationAvatarView(avatarURL: resolved ?? contact.avatarURL, title: contact.name, isGroup: false,
             brandColorHex: appState.registry.descriptor(for: conversation.providerID)?.brandColorHex ?? "#3B82F6", size: size)
             .task(id: contact.id + (contact.avatarURL ?? "")) {
                 let avatar = await appState.loadContactAvatar(contact, in: conversation)

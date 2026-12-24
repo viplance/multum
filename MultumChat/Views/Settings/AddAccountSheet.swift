@@ -63,7 +63,14 @@ struct AddAccountSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            VStack(spacing: 0) {
+                #if os(macOS)
+                PopupHeaderView(title: editingAccount == nil ? L("Add Account") : L("Edit Account")) {
+                    dismiss()
+                }
+                Divider()
+                #endif
+                Form {
                 Section(L("Messenger Platform")) {
                     Picker(L("Service"), selection: $selectedProviderID) {
                         ForEach(descriptors) { desc in
@@ -215,6 +222,7 @@ struct AddAccountSheet: View {
 
             }
             .formStyle(.grouped)
+            }
             .navigationTitle(editingAccount == nil ? "Add Account" : "Edit Account")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -4,6 +4,7 @@ import MultumCore
 struct CalendarAgendaView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @State private var isHoveringClose = false
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -33,11 +34,18 @@ struct CalendarAgendaView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Button { dismiss() } label: {
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.37, blue: 0.34))
-                            .frame(width: 14, height: 14)
+                        ZStack {
+                            Circle()
+                                .fill(Color(red: 1.0, green: 0.37, blue: 0.34))
+                                .frame(width: 14, height: 14)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 7.5, weight: .bold))
+                                .foregroundStyle(Color.black.opacity(isHoveringClose ? 0.65 : 0.0))
+                        }
+                        .contentShape(Rectangle().size(width: 22, height: 22))
                     }
                     .buttonStyle(.plain)
+                    .onHover { isHoveringClose = $0 }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityLabel(L("Close"))
                     Text(L("Calendar")).font(.title3.bold())
@@ -194,6 +202,7 @@ private struct CalendarEventDetailView: View {
     let event: CalendarEvent
     let sourceLabel: String
     @Environment(\.dismiss) private var dismiss
+    @State private var isHoveringClose = false
 
     var body: some View {
         NavigationStack {

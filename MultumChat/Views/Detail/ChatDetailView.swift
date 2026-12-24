@@ -203,10 +203,12 @@ struct ChatDetailView: View {
             installPasteMonitorIfNeeded()
             #endif
         }
+        #if os(iOS)
         .sheet(isPresented: $isConversationInformationPresented) {
             ConversationInformationView(conversation: conversation)
                 .environment(appState)
         }
+        #endif
         .onChange(of: conversation.id) { _, _ in
             visibleReactionMessageIDs.removeAll()
             reactionRevealRequest = nil
@@ -301,6 +303,12 @@ struct ChatDetailView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-header-info")
         .help(L(conversation.isGroup ? "Group info" : "Contact info"))
+        #if os(macOS)
+        .popover(isPresented: $isConversationInformationPresented, arrowEdge: .bottom) {
+            ConversationInformationView(conversation: conversation)
+                .environment(appState)
+        }
+        #endif
     }
 
     private var headerIdentityLabel: some View {

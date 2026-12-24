@@ -43,7 +43,12 @@ struct NativeProtocolAuthSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 18) {
+            VStack(spacing: 0) {
+                #if os(macOS)
+                PopupHeaderView(title: descriptor.displayName) { dismiss() }
+                Divider()
+                #endif
+                VStack(spacing: 18) {
                 if needsTelegramAPISetup {
                     telegramAPISetupView
                 } else if let connectedID {
@@ -128,6 +133,7 @@ struct NativeProtocolAuthSheet: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             .navigationTitle("\(descriptor.displayName) Sign In")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

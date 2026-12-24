@@ -19,13 +19,12 @@ struct RootSplitView: View {
             navigationContent
             #endif
         }
+        #if os(iOS)
         .sheet(isPresented: $state.isSettingsPresented) {
             SettingsView()
                 .environment(appState)
-                #if os(macOS)
-                .frame(minWidth: 544, idealWidth: 544, minHeight: 520)
-                #endif
         }
+        #endif
         #if os(iOS)
         .sheet(item: Binding(
             get: { appState.callCoordinator.activeSession },

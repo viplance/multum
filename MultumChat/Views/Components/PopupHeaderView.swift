@@ -36,3 +36,18 @@ struct PopupHeaderView: View {
         .background(.bar)
     }
 }
+
+extension View {
+    /// Prepends the unified macOS popup header and divider above the view.
+    func popupHeader(title: String, onClose: @escaping () -> Void) -> some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            PopupHeaderView(title: title, onClose: onClose)
+            Divider()
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}

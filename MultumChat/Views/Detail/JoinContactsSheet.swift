@@ -35,6 +35,10 @@ struct JoinContactsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if os(macOS)
+            PopupHeaderView(title: L("Join Contacts")) { dismiss() }
+            Divider()
+            #endif
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("Join Contacts"))

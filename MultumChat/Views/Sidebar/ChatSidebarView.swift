@@ -434,6 +434,13 @@ struct ChatSidebarView: View {
             }
             .buttonStyle(.borderless)
             .fixedSize()
+            #if os(macOS)
+            .popover(isPresented: Bindable(appState).isSettingsPresented, arrowEdge: .bottom) {
+                SettingsView()
+                    .environment(appState)
+                    .frame(width: 544, height: 560)
+            }
+            #endif
             .accessibilityIdentifier("sidebarSettingsButton")
             .hoverTooltip(L("Accounts & Settings"))
         }
