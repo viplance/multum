@@ -2705,13 +2705,25 @@ public final class AppState {
                     accountID: accountID,
                     targetMessageRemoteID: payload.targetMessageRemoteID,
                     reaction: reaction
-                ), convID == self.selectedConversationID {
-                    await self.refreshSelectedMessages(conversationID: convID)
-                    if self.isSelectedChatNearBottom,
-                       let conv = self.selectedConversation,
-                       let acc = self.account(for: conv.accountID),
-                       !acc.isDemo {
-                        self.nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: self.messages)
+                ) {
+                    if convID == self.selectedConversationID {
+                        await self.refreshSelectedMessages(conversationID: convID)
+                        if self.isSelectedChatNearBottom,
+                           let conv = self.selectedConversation,
+                           let acc = self.account(for: conv.accountID),
+                           !acc.isDemo {
+                            self.nativeProtocols.markConversationRead(account: acc, conversation: conv, messages: self.messages)
+                        }
+                    } else if !reaction.isFromMe,
+                              var conv = self.conversations.first(where: { $0.id == convID }) {
+                        let preview = conv.isGroup && !reaction.senderName.isEmpty
+                            ? "\(reaction.senderName): \(reaction.emoji)"
+                            : "\(reaction.emoji) Reacted to your message"
+                        conv.lastMessagePreview = preview
+                        conv.lastMessageAt = max(conv.lastMessageAt, reaction.timestamp)
+                        conv.unreadCount += 1
+                        try? await store.upsertConversation(conv, authoritativePreview: true)
+                        self.scheduleDebouncedReload()
                     }
                 }
             }
@@ -3383,7 +3395,10 @@ public final class AppState {
                         )
                     } catch {
                         let msg = error.localizedDescription
-                        guard msg.contains("graphShare=401") || msg.contains("mtBearer=401") else { throw error }
+                        let isAuthError = msg.contains("401") || msg.contains("403")
+                            || msg.localizedCaseInsensitiveContains("unauthorized")
+                            || msg.localizedCaseInsensitiveContains("authentication")
+                        guard isAuthError else { throw error }
                         let renewed = try await TeamsSessionRenewal.shared.credentials(
                             account: acc, supplied: creds, force: true, keychain: keychain
                         )
@@ -3868,8 +3883,30 @@ public final class AppState {
     /// Attachments of the conversation's newest message (or latest photo/video gallery group) for chat list thumbnails.
     func latestMediaOnlyAttachments(conversationID: UUID) async -> [MessageAttachment] {
         guard let store else { return [] }
-        if let recent = try? await store.fetchMessages(conversationID: conversationID, limit: 25),
-           let lastGroup = MediaGalleryGrouper.groupMessages(recent).last,
+        let recent = (try? await store.fetchMessages(conversationID: conversationID, limit: 25)) ?? []
+        let targetMessages: [Message]
+        if let lastGroup = MediaGalleryGrouper.groupMessages(recent).last,
+           lastGroup.isGallery {
+            targetMessages = lastGroup.messages
+        } else {
+            targetMessages = recent.last.map { [$0] } ?? []
+        }
+        let missing = targetMessages.flatMap { msg in
+            msg.attachments.compactMap { att -> (Message, MessageAttachment)? in
+                let hasLocal = att.localPath.map { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) } ?? false
+                let hasPayload = att.remotePayload.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+                return (!hasLocal && hasPayload) ? (msg, att) : nil
+            }
+        }
+        if !missing.isEmpty {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for (msg, att) in missing.prefix(5) {
+                    _ = await self.downloadAttachment(message: msg, attachment: att)
+                }
+            }
+        }
+        if let lastGroup = MediaGalleryGrouper.groupMessages(recent).last,
            lastGroup.isGallery {
             return lastGroup.messages.flatMap(\.attachments)
         }

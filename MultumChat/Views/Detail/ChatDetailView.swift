@@ -765,6 +765,9 @@ struct ChatDetailView: View {
                     } else {
                         Color.clear
                             .frame(height: 1)
+                            .onAppear {
+                                requestOlderHistoryAtTop(true)
+                            }
                     }
                 }
                 .padding(.bottom, 6)
