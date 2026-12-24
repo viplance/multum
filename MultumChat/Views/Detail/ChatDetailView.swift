@@ -51,6 +51,8 @@ struct ChatDetailView: View {
     @State private var composerFocusTick = 0
     @State private var overrideSendConversationID: UUID?
     @State private var isSendProviderMenuPresented = false
+    @State private var cachedDisplayGroups: [MessageDisplayGroup] = []
+    @State private var cachedQuoteMap: [String: Message] = [:]
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
     @State private var pasteKeyMonitor: Any?
@@ -98,6 +100,11 @@ struct ChatDetailView: View {
         appState.pendingStagedDraft = nil
         clearSelection()
         focusComposer()
+    }
+
+    private func rebuildMessageCaches() {
+        cachedQuoteMap = messagesByRemoteID
+        cachedDisplayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
     }
 
     private var messagesByRemoteID: [String: Message] {
@@ -671,15 +678,19 @@ struct ChatDetailView: View {
                 VStack(spacing: 0) {
                     LazyVStack(spacing: 10) {
                         if !appState.messages.isEmpty { topHistoryLoader }
-                        let quoteMap = messagesByRemoteID
-                        let displayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
-                        ForEach(displayGroups) { group in
-                            messageGroupRow(group: group, quoteMap: quoteMap, proxy: proxy)
+                        ForEach(cachedDisplayGroups) { group in
+                            messageGroupRow(group: group, quoteMap: cachedQuoteMap, proxy: proxy)
                         }
                     }
                     .padding(16)
                     Color.clear.frame(height: 1).id("chat-bottom-anchor")
                 }
+            }
+            .onAppear {
+                rebuildMessageCaches()
+            }
+            .onChange(of: appState.messages) { _, _ in
+                rebuildMessageCaches()
             }
             .environment(\.chatIsScrolling, isMessageStreamScrolling)
             .onScrollPhaseChange { oldPhase, phase, context in

@@ -193,23 +193,18 @@ struct SettingsView: View {
             Spacer()
 
             // Temporarily enable/disable the account while preserving its authorization
-            HStack(spacing: 6) {
-                Text(L("Active"))
-                    .font(.caption)
-                    .foregroundStyle(account.isActive ? .primary : .secondary)
-                Toggle(L("Active"), isOn: Binding(
-                    get: { account.isActive },
-                    set: { newValue in
-                        Task {
-                            await appState.setAccountActive(accountID: account.id, active: newValue)
-                        }
+            Toggle(L("Active"), isOn: Binding(
+                get: { account.isActive },
+                set: { newValue in
+                    Task {
+                        await appState.setAccountActive(accountID: account.id, active: newValue)
                     }
-                ))
-                #if os(macOS)
-                .toggleStyle(.switch)
-                #endif
-                .labelsHidden()
-            }
+                }
+            ))
+            #if os(macOS)
+            .toggleStyle(.switch)
+            #endif
+            .labelsHidden()
             .hoverTooltip(account.isActive ? "Temporarily disable \(account.displayName) (keeps authorization)" : "Enable \(account.displayName)")
 
             if descriptor?.authStrategy == .qrOrPhone {
