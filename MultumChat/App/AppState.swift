@@ -277,7 +277,19 @@ public final class AppState {
         favoriteChats.toggle(key: favoriteKey(for: conversation))
     }
 
+    @ObservationIgnored
+    private var cachedFavoriteKeys: [String] = []
+    @ObservationIgnored
+    private var cachedConversationsSnapshotCount: Int = -1
+    @ObservationIgnored
+    private var cachedFavoriteConversations: [Conversation] = []
+
     public var favoriteConversations: [Conversation] {
+        let currentKeys = favoriteChats.keys
+        if currentKeys.isEmpty { return [] }
+        if currentKeys == cachedFavoriteKeys, conversations.count == cachedConversationsSnapshotCount {
+            return cachedFavoriteConversations
+        }
         var byKey: [String: Conversation] = [:]
         for conv in conversations {
             let key = favoriteKey(for: conv)
@@ -285,7 +297,11 @@ public final class AppState {
                 byKey[key] = conv
             }
         }
-        return favoriteChats.keys.compactMap { byKey[$0] }
+        let resolved = currentKeys.compactMap { byKey[$0] }
+        cachedFavoriteKeys = currentKeys
+        cachedConversationsSnapshotCount = conversations.count
+        cachedFavoriteConversations = resolved
+        return resolved
     }
 
     public func isProviderDisconnected(_ providerID: ProviderID) -> Bool {

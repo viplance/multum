@@ -29,12 +29,26 @@ struct ChatRowPreviewContent: View {
         return raw
     }
 
+    private static let htmlPreviewCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 400
+        return cache
+    }()
+
     private static func stripHTMLPreview(_ raw: String) -> String {
+        let cacheKey = raw as NSString
+        if let cached = htmlPreviewCache.object(forKey: cacheKey) {
+            return cached as String
+        }
         let lower = raw.prefix(1000).lowercased()
         let looksHTML = lower.contains("<!doctype") || lower.contains("<html") || lower.contains("<head")
             || lower.contains("<style") || lower.contains("<body") || lower.contains("<table")
             || lower.contains("<div") || lower.contains("<p>") || lower.contains("<br")
-        guard looksHTML else { return raw.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard looksHTML else {
+            let plain = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            htmlPreviewCache.setObject(plain as NSString, forKey: cacheKey)
+            return plain
+        }
 
         var text = raw
         // Drop comments, style, script, and head blocks.
@@ -56,6 +70,7 @@ struct ChatRowPreviewContent: View {
             || trimmedLower.hasPrefix("<head") || trimmedLower.hasPrefix("<style")
             || trimmedLower.hasPrefix("body{") || trimmedLower.hasPrefix("body {")
             || trimmed.contains("font-family:") {
+            htmlPreviewCache.setObject("" as NSString, forKey: cacheKey)
             return ""
         }
         let entities: [(String, String)] = [
@@ -65,16 +80,16 @@ struct ChatRowPreviewContent: View {
         for (entity, replacement) in entities {
             text = text.replacingOccurrences(of: entity, with: replacement)
         }
-        return text
+        let result = text
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+        htmlPreviewCache.setObject(result as NSString, forKey: cacheKey)
+        return result
     }
 
     private var mediaRefreshID: String {
-        let attachments = appState.selectedConversationID == conversation.id
-            ? appState.messages.last?.attachments : nil
-        return "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)|\(preview)|\(attachments?.hashValue ?? 0)|\(appState.mediaDownloadRevision)"
+        "\(conversation.id)|\(conversation.lastMessageAt.timeIntervalSince1970)|\(conversation.lastMessagePreview)|\(appState.mediaDownloadRevision)"
     }
 
     /// Sender prefix ("Name: ") and whether the remainder is an attachment label.
