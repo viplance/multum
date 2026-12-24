@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "author": "Dzmitry Sharko",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "generate": "xcodegen generate",
     "build:protocols": "node ./scripts/build-protocols.mjs",

@@ -2,6 +2,18 @@
 
 **Multum Chat** is a native, local-first **macOS & iOS** unified messenger and email client designed for speed, low energy consumption, on-device Apple Silicon AI, and modular extensibility.
 
+## License
+
+Original author-owned materials are governed by the [Multum Chat Proprietary
+License](LICENSE). Forks hosted within GitHub are permitted under its terms
+and repository access controls. Forks outside GitHub and reuse of any part of
+those materials in other free or commercial software require the author's
+prior written approval. These restrictions also apply to AI agents and
+AI-assisted reuse in other products.
+Third-party licenses, previously granted rights, and applicable hosting-platform
+permissions remain effective; see [third-party notices](docs/THIRD_PARTY_NOTICES.md)
+and the exceptions in the license.
+
 ## Supported Platforms & Messengers
 
 - **Apple Platforms**: macOS 15+ (Apple Silicon & Intel) and iOS 18+

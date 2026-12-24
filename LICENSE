@@ -1,0 +1,81 @@
+MULTUM CHAT PROPRIETARY LICENSE
+Version 1.0 — 24 December 2026
+
+Copyright (c) 2026 Dzmitry Sharko. All rights reserved.
+
+1. Scope
+
+This license applies only to original Multum Chat source code, documentation,
+assets, and other copyrightable materials for which Dzmitry Sharko (the
+"Author") holds the necessary rights and that are provided under this license
+(the "Materials"). It is a proprietary license, not an open-source license.
+
+2. Author approval required
+
+Except for permissions expressly granted here and rights preserved by section 5,
+no permission is granted to copy,
+modify, distribute, publish, sublicense, or create derivative works from the
+Materials without the Author's prior written approval. Approval must expressly
+identify the permitted activities and scope. Public availability, access to
+this repository, silence, or attribution alone does not constitute approval.
+
+The Author may authorize contributors, contractors, or AI-assisted development
+to maintain, build, test, and improve Multum Chat. Such authorization is limited
+to the approved work and does not permit reuse in another product.
+
+3. No unauthorized forks or reuse
+
+Without the Author's prior written approval, you must not:
+
+(a) Create or maintain a public or private fork, derivative repository, or
+    independently maintained copy of the Materials outside GitHub. Creating
+    and maintaining forks within GitHub is permitted, subject to GitHub's
+    terms and repository access controls. This permission does not authorize
+    use of a fork as another product, reuse of its code in another product,
+    or redistribution outside GitHub.
+
+(b) Use, copy, incorporate, adapt, translate, port, redistribute, or otherwise
+    reuse all or any part of the Materials in another product, application,
+    library, service, or codebase. This prohibition applies equally to free,
+    open-source, noncommercial, internal, and commercial software, regardless
+    of whether money is charged or the source code is published.
+
+4. AI agents and automated systems
+
+The restrictions above apply equally to human users, organizations, AI agents,
+coding assistants, automated systems, and the persons operating them.
+
+Without the Author's prior written approval, an AI agent or its operator must
+not extract, copy, reproduce, adapt, translate, port, incorporate, or generate
+derivative code from the Materials, in whole or in part, for use in any other
+product or codebase. Using an intermediary, automated transformation, or
+AI-generated output does not grant permission to reuse protected Materials.
+
+5. Third-party materials, existing rights, and mandatory exceptions
+
+Third-party components and contributions that the Author does not have the
+right to relicense are excluded. They remain governed by their respective
+licenses, copyright notices, and permissions. See docs/THIRD_PARTY_NOTICES.md
+and the applicable upstream notices. This license does not replace or restrict
+rights granted under those licenses, including GPL, AGPL, or MPL licenses.
+
+This license does not retroactively revoke rights validly granted for earlier
+versions under another license. It does not limit rights that cannot lawfully
+be excluded, rights granted by a separate applicable agreement with the Author,
+or rights the Author has granted under binding hosting-platform terms.
+Forks within GitHub are expressly permitted as described in section 3(a).
+
+No ownership of general ideas or other material outside the protection of
+applicable intellectual-property law is claimed by this license.
+
+6. Disclaimer
+
+TO THE EXTENT PERMITTED BY APPLICABLE LAW, THE MATERIALS ARE PROVIDED "AS IS",
+WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED. THE AUTHOR SHALL NOT BE
+LIABLE FOR DAMAGES ARISING FROM ACCESS TO OR USE OF THE MATERIALS, EXCEPT WHERE
+SUCH LIABILITY CANNOT LAWFULLY BE EXCLUDED.
+
+7. Permission requests
+
+Request written approval from Dzmitry Sharko through the repository owner's
+published contact channels at https://github.com/viplance.
