@@ -252,6 +252,52 @@ public final class TelegramNativeSession: @unchecked Sendable {
         try client.refreshReactions(chatRemoteID, messageIDsJSON: json)
     }
 
+    public struct StickerItem: Identifiable, Codable, Sendable, Hashable {
+        public let id: String
+        public let accessHash: String
+        public let fileReference: String
+        public let emoji: String
+        public let mimeType: String
+    }
+
+    public func listRecentStickers() throws -> [StickerItem] {
+        var listErr: NSError?
+        let json = client.listRecentStickers(&listErr)
+        if let listErr { throw listErr }
+        guard let data = json.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([StickerItem].self, from: data)) ?? []
+    }
+
+    public func downloadSticker(_ sticker: StickerItem) throws -> String {
+        var dlErr: NSError?
+        let path = client.downloadSticker(
+            sticker.id,
+            accessHashStr: sticker.accessHash,
+            fileRefB64: sticker.fileReference,
+            mimeType: sticker.mimeType,
+            error: &dlErr
+        )
+        if let dlErr { throw dlErr }
+        return path
+    }
+
+    public func sendSticker(
+        chatRemoteID: String,
+        sticker: StickerItem,
+        replyToMessageID: Int = 0
+    ) throws -> Int {
+        var msgID: Int = 0
+        try client.sendSticker(
+            chatRemoteID,
+            docIDStr: sticker.id,
+            accessHashStr: sticker.accessHash,
+            fileRefB64: sticker.fileReference,
+            replyToMessageID: replyToMessageID,
+            ret0_: &msgID
+        )
+        return msgID
+    }
+
     public func sendReaction(chatRemoteID: String, messageRemoteID: String, emoji: String) throws {
         let trimmedID = messageRemoteID.hasPrefix("tg-")
             ? String(messageRemoteID.dropFirst(3))

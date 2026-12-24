@@ -1023,6 +1023,161 @@ func reactionMessageIDs(ids []int) []int {
 }
 
 // SendReaction adds or removes (when emoji is empty) a reaction on a Telegram message.
+func (t *TelegramClient) ListRecentStickers() (string, error) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return "", errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	res, err := t.client.API().MessagesGetRecentStickers(ctx, &tg.MessagesGetRecentStickersRequest{})
+	if err != nil {
+		return "", err
+	}
+	type stickerDTO struct {
+		ID            string `json:"id"`
+		AccessHash    string `json:"accessHash"`
+		FileReference string `json:"fileReference"`
+		Emoji         string `json:"emoji"`
+		MimeType      string `json:"mimeType"`
+	}
+	out := make([]stickerDTO, 0)
+	if recent, ok := res.(*tg.MessagesRecentStickers); ok {
+		for _, docClass := range recent.Stickers {
+			doc, ok := docClass.(*tg.Document)
+			if !ok {
+				continue
+			}
+			emoji := ""
+			for _, attr := range doc.Attributes {
+				if st, ok := attr.(*tg.DocumentAttributeSticker); ok && st.Alt != "" {
+					emoji = st.Alt
+					break
+				}
+			}
+			out = append(out, stickerDTO{
+				ID:            strconv.FormatInt(doc.ID, 10),
+				AccessHash:    strconv.FormatInt(doc.AccessHash, 10),
+				FileReference: base64.StdEncoding.EncodeToString(doc.FileReference),
+				Emoji:         emoji,
+				MimeType:      doc.MimeType,
+			})
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// SendSticker sends an existing Telegram sticker document to a chat.
+func (t *TelegramClient) SendSticker(chatRemoteID, docIDStr, accessHashStr, fileRefB64 string, replyToMessageID int) (int, error) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return 0, errors.New("telegram client is not running")
+	}
+	docID, err := strconv.ParseInt(docIDStr, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid sticker doc id: %w", err)
+	}
+	accessHash, err := strconv.ParseInt(accessHashStr, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid sticker access hash: %w", err)
+	}
+	fileRef, err := base64.StdEncoding.DecodeString(fileRefB64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid sticker file reference: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return 0, fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	req := &tg.MessagesSendMediaRequest{
+		Peer: peer,
+		Media: &tg.InputMediaDocument{
+			ID: &tg.InputDocument{
+				ID:            docID,
+				AccessHash:    accessHash,
+				FileReference: fileRef,
+			},
+		},
+		RandomID: time.Now().UnixNano(),
+	}
+	if replyToMessageID > 0 {
+		req.ReplyTo = &tg.InputReplyToMessage{ReplyToMsgID: replyToMessageID}
+	}
+	updates, err := t.client.API().MessagesSendMedia(ctx, req)
+	if err != nil {
+		return 0, err
+	}
+	return extractSentMessageID(updates), nil
+}
+
+// DownloadSticker downloads a Telegram sticker document to a local cache directory and returns its path.
+func (t *TelegramClient) DownloadSticker(docIDStr, accessHashStr, fileRefB64, mimeType string) (string, error) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return "", errors.New("telegram client is not running")
+	}
+	ext := ".webp"
+	switch strings.ToLower(mimeType) {
+	case "application/x-tgsticker":
+		ext = ".tgs"
+	case "video/webm":
+		ext = ".webm"
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		cacheDir = os.TempDir()
+	}
+	dir := filepath.Join(cacheDir, "MultumChat", "stickers")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	outPath := filepath.Join(dir, docIDStr+ext)
+	if st, err := os.Stat(outPath); err == nil && st.Size() > 0 {
+		return outPath, nil
+	}
+
+	docID, err := strconv.ParseInt(docIDStr, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("invalid sticker doc id: %w", err)
+	}
+	accessHash, err := strconv.ParseInt(accessHashStr, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("invalid sticker access hash: %w", err)
+	}
+	fileRef, err := base64.StdEncoding.DecodeString(fileRefB64)
+	if err != nil {
+		return "", fmt.Errorf("invalid sticker file reference: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+	defer cancel()
+
+	loc := &tg.InputDocumentFileLocation{
+		ID:            docID,
+		AccessHash:    accessHash,
+		FileReference: fileRef,
+	}
+	if _, err := downloader.NewDownloader().Download(t.client.API(), loc).ToPath(ctx, outPath); err != nil {
+		_ = os.Remove(outPath)
+		return "", err
+	}
+	return outPath, nil
+}
+
+// SendReaction adds or removes (when emoji is empty) a reaction on a Telegram message.
 func (t *TelegramClient) SendReaction(chatRemoteID string, messageID int, emoji string) error {
 	baseCtx := t.currentRunCtx()
 	if baseCtx == nil {

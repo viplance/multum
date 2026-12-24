@@ -668,7 +668,7 @@ public final class AppState {
 
     /// Refresh metadata without changing the loaded history window or publishing
     /// a suspended fetch into a different conversation selection.
-    private func refreshSelectedMessages(conversationID: UUID) async {
+    func refreshSelectedMessages(conversationID: UUID) async {
         guard let store, selectedConversationID == conversationID else { return }
         let generation = conversationSelectionGeneration
         let snapshot = storedMessages

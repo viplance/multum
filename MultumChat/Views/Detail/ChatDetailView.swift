@@ -25,6 +25,10 @@ struct ChatDetailView: View {
     @State private var draftSubject: String = ""
     @State private var previewItem: AttachmentPreviewItem?
     @State private var isEmojiPickerPresented: Bool = false
+    @State private var isStickerPickerPresented: Bool = false
+    @State private var telegramStickers: [TelegramNativeSession.StickerItem] = []
+    @State private var isLoadingTelegramStickers: Bool = false
+    @State private var telegramStickersError: String? = nil
     @State private var isFileImporterPresented: Bool = false
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
@@ -959,6 +963,88 @@ struct ChatDetailView: View {
                     .padding(12)
                 }
 
+                if conversation.providerID == .telegram || appState.joinedConversations(for: conversation).contains(where: { $0.providerID == .telegram }) {
+                    Button {
+                        isStickerPickerPresented.toggle()
+                    } label: {
+                        Image(systemName: "face.dashed")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 32)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.12)))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("Stickers"))
+                    .popover(isPresented: $isStickerPickerPresented, arrowEdge: .top) {
+                        let target = appState.joinedConversations(for: conversation).first(where: { $0.providerID == .telegram }) ?? conversation
+                        VStack(spacing: 8) {
+                            if isLoadingTelegramStickers {
+                                MultumSpinnerView(height: 20, showsTrack: true)
+                                    .padding(20)
+                            } else if let err = telegramStickersError {
+                                Text(err)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                            } else if telegramStickers.isEmpty {
+                                Text(L("No recent Telegram stickers"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ScrollView {
+                                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 6), count: 5), spacing: 6) {
+                                        ForEach(telegramStickers) { sticker in
+                                            Button {
+                                                isStickerPickerPresented = false
+                                                guard let acc = appState.account(for: target.accountID) else { return }
+                                                Task {
+                                                    if let msgID = try? await appState.nativeProtocols.sendTelegramSticker(
+                                                        account: acc,
+                                                        conversation: target,
+                                                        sticker: sticker
+                                                    ), msgID > 0 {
+                                                        try? await appState.nativeProtocols.refreshMessages(account: acc, conversation: target)
+                                                        await appState.refreshSelectedMessages(conversationID: target.id)
+                                                        await appState.reloadAll()
+                                                    }
+                                                }
+                                            } label: {
+                                                TelegramStickerCellView(
+                                                    sticker: sticker,
+                                                    targetAccount: appState.account(for: target.accountID)
+                                                )
+                                                .frame(width: 44, height: 44)
+                                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.10)))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .help(sticker.emoji)
+                                        }
+                                    }
+                                }
+                                .frame(maxHeight: 220)
+                            }
+                        }
+                        .padding(12)
+                        .frame(width: 268, height: 244)
+                        .task {
+                            guard telegramStickers.isEmpty,
+                                  let acc = appState.account(for: target.accountID) else { return }
+                            isLoadingTelegramStickers = true
+                            telegramStickersError = nil
+                            do {
+                                telegramStickers = try await appState.nativeProtocols.listTelegramStickers(account: acc)
+                            } catch {
+                                telegramStickersError = error.localizedDescription
+                            }
+                            isLoadingTelegramStickers = false
+                        }
+                    }
+                }
+
                 composerField
 
                 let joinedSendTargets = appState.joinedConversations(for: conversation)
@@ -971,8 +1057,8 @@ struct ChatDetailView: View {
                 Button {
                     sendCurrentDraft(targetConversation: joinedSendTargets.count > 1 ? activeSendTarget : nil)
                 } label: {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 32, height: 32)
                         .background(
@@ -1721,3 +1807,55 @@ private struct ComposerPasteModifier: ViewModifier {
     }
 }
 
+
+private struct TelegramStickerCellView: View {
+    @Environment(AppState.self) private var appState
+    let sticker: TelegramNativeSession.StickerItem
+    let targetAccount: Account?
+    @State private var localPath: String?
+
+    var body: some View {
+        ZStack {
+            if let path = localPath {
+                if sticker.mimeType.lowercased() == "application/x-tgsticker" {
+                    TGSAnimatedStickerPlayer(url: URL(fileURLWithPath: path), size: 38)
+                        .frame(width: 38, height: 38)
+                } else {
+                    #if os(macOS)
+                    if let nsImage = NSImage(contentsOfFile: path) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 38, height: 38)
+                    } else {
+                        fallbackEmoji
+                    }
+                    #else
+                    if let uiImage = UIImage(contentsOfFile: path) {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 38, height: 38)
+                    } else {
+                        fallbackEmoji
+                    }
+                    #endif
+                }
+            } else {
+                fallbackEmoji
+            }
+        }
+        .task(id: sticker.id) {
+            guard localPath == nil, let account = targetAccount else { return }
+            localPath = try? await appState.nativeProtocols.downloadTelegramSticker(
+                account: account,
+                sticker: sticker
+            )
+        }
+    }
+
+    private var fallbackEmoji: some View {
+        Text(sticker.emoji.isEmpty ? "🏷️" : sticker.emoji)
+            .font(.title2)
+    }
+}

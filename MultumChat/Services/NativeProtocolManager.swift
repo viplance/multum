@@ -458,6 +458,55 @@ public final class NativeProtocolManager {
         }
     }
 
+    private var telegramStickersCache: [UUID: [TelegramNativeSession.StickerItem]] = [:]
+    private var telegramStickerPathCache: [String: String] = [:]
+
+    public func downloadTelegramSticker(
+        account: Account,
+        sticker: TelegramNativeSession.StickerItem
+    ) async throws -> String {
+        if let cached = telegramStickerPathCache[sticker.id],
+           FileManager.default.fileExists(atPath: cached) {
+            return cached
+        }
+        guard let session = telegramSessions[account.id], session.isConnected else {
+            throw ProviderError.networkFailure("Telegram session is not connected yet.")
+        }
+        let path = try await Task.detached(priority: .utility) {
+            try session.downloadSticker(sticker)
+        }.value
+        telegramStickerPathCache[sticker.id] = path
+        return path
+    }
+
+    public func listTelegramStickers(account: Account) async throws -> [TelegramNativeSession.StickerItem] {
+        if let cached = telegramStickersCache[account.id], !cached.isEmpty {
+            return cached
+        }
+        guard let session = telegramSessions[account.id], session.isConnected else {
+            throw ProviderError.networkFailure("Telegram session is not connected yet.")
+        }
+        let items = try await Task.detached(priority: .userInitiated) {
+            try session.listRecentStickers()
+        }.value
+        telegramStickersCache[account.id] = items
+        return items
+    }
+
+    public func sendTelegramSticker(
+        account: Account,
+        conversation: Conversation,
+        sticker: TelegramNativeSession.StickerItem
+    ) async throws -> Int {
+        guard let session = telegramSessions[account.id], session.isConnected else {
+            throw ProviderError.networkFailure("Telegram session is not connected yet.")
+        }
+        let remoteID = conversation.remoteID
+        return try await Task.detached(priority: .userInitiated) {
+            try session.sendSticker(chatRemoteID: remoteID, sticker: sticker)
+        }.value
+    }
+
     public func sendReaction(
         account: Account,
         conversation: Conversation,
