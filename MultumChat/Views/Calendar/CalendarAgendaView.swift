@@ -182,7 +182,7 @@ struct CalendarAgendaView: View {
     private func sourceLabel(_ event: CalendarEvent) -> String {
         let provider = appState.registry.descriptor(for: event.providerID)?.displayName ?? event.providerID.rawValue
         if let account = appState.accounts.first(where: { $0.id == event.accountID }) {
-            return "\(provider) · \(account.displayName)"
+            return CalendarAgendaModel.formattedAccountLabel(provider: provider, account: account)
         }
         return provider
     }

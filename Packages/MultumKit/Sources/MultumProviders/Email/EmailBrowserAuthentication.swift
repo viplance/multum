@@ -62,7 +62,7 @@ public struct BrowserSignInRequest: Sendable {
         var url = URLComponents(string: service == "google" ? "https://accounts.google.com/o/oauth2/v2/auth" : "https://login.microsoftonline.com/common/oauth2/v2.0/authorize")!
         var fields = ["client_id": clientID, "redirect_uri": redirectURI.absoluteString, "response_type": "code", "state": state,
                       "code_challenge": Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncoded, "code_challenge_method": "S256",
-                      "scope": service == "google" ? "https://www.googleapis.com/auth/gmail.modify" : "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send"]
+                      "scope": service == "google" ? "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.readonly" : "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/Calendars.Read"]
         if service == "google" { fields["access_type"] = "offline"; fields["prompt"] = "consent select_account" }
         else { fields["prompt"] = "select_account" }
         url.queryItems = fields.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }

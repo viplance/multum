@@ -16,6 +16,20 @@ final class CalendarAgendaModel {
         let error: String?
     }
 
+    static func formattedAccountLabel(provider: String, account: Account) -> String {
+        let trimmedDisplay = account.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedIdentifier = account.accountIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail: String
+        if !trimmedDisplay.isEmpty && trimmedDisplay.caseInsensitiveCompare(provider) != .orderedSame {
+            detail = trimmedDisplay
+        } else if !trimmedIdentifier.isEmpty && trimmedIdentifier.caseInsensitiveCompare(provider) != .orderedSame {
+            detail = trimmedIdentifier
+        } else {
+            return provider
+        }
+        return "\(provider) · \(detail)"
+    }
+
     private(set) var events: [CalendarEvent] = []
     private(set) var issues: [SourceIssue] = []
     private(set) var isLoading = false
@@ -66,7 +80,7 @@ final class CalendarAgendaModel {
                 } else if let error = result.error {
                     let provider = registry.descriptor(for: result.account.providerID)?.displayName ?? result.account.providerID.rawValue
                     issues.append(SourceIssue(id: result.account.id,
-                                              accountLabel: "\(provider) · \(result.account.displayName)",
+                                              accountLabel: Self.formattedAccountLabel(provider: provider, account: result.account),
                                               message: error))
                 }
                 events.sort { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
