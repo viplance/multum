@@ -558,11 +558,21 @@ public final class AppState {
     public private(set) var mediaDownloadRevision: Int = 0
     public var activeConversations: [Conversation] = []
     public private(set) var archivedConversations: [Conversation] = []
+    public var isSearchingArchived: Bool = false {
+        didSet {
+            guard isSearchingArchived != oldValue else { return }
+            rebuildSidebarConversations()
+        }
+    }
 
     // Build once when the data or filters change, never for each List row update.
+    // Search uses staged ranking: 1) contact names, 2) group names, 3) today's
+    // messages, 4) background full-history FTS matches. Archived chats are
+    // excluded unless `isSearchingArchived` is true (and then only archived match).
     private func rebuildSidebarConversations() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let matcher = query.isEmpty ? nil : ChatSearchMatcher(query: query)
+        let fts = ftsMatchIDs ?? []
         var filtered: [Conversation] = []
         var active: [Conversation] = []
         var archived: [Conversation] = []
@@ -575,6 +585,13 @@ public final class AppState {
                 hiddenByJoin.insert(conv.id)
             }
         }
+
+        var contactMatches: [Conversation] = []
+        var groupMatches: [Conversation] = []
+        var todayMessageMatches: [Conversation] = []
+        var historyMatches: [Conversation] = []
+        let calendar = Calendar.current
+
         for conversation in conversations {
             if hiddenByJoin.contains(conversation.id) { continue }
             if let filter = selectedProviderFilter {
@@ -585,21 +602,59 @@ public final class AppState {
                 let unreadTotal = joinedConversations(for: conversation).reduce(0) { $0 + $1.unreadCount }
                 if unreadTotal == 0 { continue }
             }
-            if let matcher,
-               !matcher.matches(title: conversation.title, preview: conversation.lastMessagePreview),
-               !matcher.matches(conversation.senderAddress ?? ""),
-               !matcher.matches(conversation.subtitle ?? ""),
-               !matcher.matches(account(for: conversation.accountID)?.displayName ?? ""),
-               !(ftsMatchIDs?.contains(conversation.id) ?? false) { continue }
+
+            if let matcher {
+                // Scope search strictly to Archived when inside Archived, otherwise exclude Archived.
+                if isSearchingArchived != conversation.isArchived {
+                    if !conversation.isArchived && conversation.parentRemoteID == nil && !isSearchingArchived {
+                        active.append(conversation)
+                    } else if conversation.isArchived && conversation.parentRemoteID == nil && isSearchingArchived {
+                        archived.append(conversation)
+                    }
+                    continue
+                }
+                let matchesTitle = matcher.matches(conversation.title)
+                let matchesSenderOrSub = matcher.matches(conversation.senderAddress ?? "")
+                    || matcher.matches(conversation.subtitle ?? "")
+                    || matcher.matches(account(for: conversation.accountID)?.displayName ?? "")
+                let matchesPreview = matcher.matches(conversation.lastMessagePreview)
+                let matchesToday = matchesPreview && calendar.isDateInToday(conversation.lastMessageAt)
+                let matchesHistory = matchesPreview || fts.contains(conversation.id)
+
+                if !conversation.isGroup && (matchesTitle || matchesSenderOrSub) {
+                    contactMatches.append(conversation)
+                } else if conversation.isGroup && matchesTitle {
+                    groupMatches.append(conversation)
+                } else if matchesToday {
+                    todayMessageMatches.append(conversation)
+                } else if matchesHistory {
+                    historyMatches.append(conversation)
+                }
+                continue
+            }
+
             filtered.append(conversation)
             if conversation.parentRemoteID == nil {
                 if conversation.isArchived { archived.append(conversation) }
                 else { active.append(conversation) }
             }
         }
-        filteredConversations = filtered
-        activeConversations = active
-        archivedConversations = archived
+
+        if matcher != nil {
+            let ranked = contactMatches + groupMatches + todayMessageMatches + historyMatches
+            filteredConversations = ranked
+            if isSearchingArchived {
+                archivedConversations = ranked.filter { $0.parentRemoteID == nil }
+                activeConversations = []
+            } else {
+                activeConversations = ranked.filter { $0.parentRemoteID == nil }
+                archivedConversations = conversations.filter { $0.isArchived && $0.parentRemoteID == nil && !hiddenByJoin.contains($0.id) }
+            }
+        } else {
+            filteredConversations = filtered
+            activeConversations = active
+            archivedConversations = archived
+        }
     }
 
     public func subchats(for parent: Conversation) -> [Conversation] {
@@ -4046,10 +4101,22 @@ public final class AppState {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty {
             ftsMatchIDs = nil
+            rebuildSidebarConversations()
             return
         }
+        // Stage 1-3: show immediate in-memory matches (contacts, groups, today's messages)
+        // without blocking on SQLite FTS.
+        ftsMatchIDs = nil
+        rebuildSidebarConversations()
         let matcher = ChatSearchMatcher(query: q)
-        ftsMatchIDs = try? await store.searchConversationIDs(queries: matcher.expandedQueries)
+        let queries = matcher.expandedQueries
+        // Stage 4: run full-history FTS lookup in the background.
+        let ids = await Task.detached(priority: .utility) {
+            try? await store.searchConversationIDs(queries: queries)
+        }.value
+        guard !Task.isCancelled, searchText.trimmingCharacters(in: .whitespacesAndNewlines) == q else { return }
+        ftsMatchIDs = ids
+        rebuildSidebarConversations()
     }
 
     private static func formatGroupPreview(

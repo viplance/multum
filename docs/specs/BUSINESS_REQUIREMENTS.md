@@ -119,6 +119,16 @@ Multum Chat consolidates personal and work communications across major messaging
 
 ## 3. Non-Functional Requirements
 
+### Search Flow & Scoping
+- Search executes **non-blocking** so typing never stalls the main thread.
+- Matches are staged and ranked in order:
+  1. Direct contact names (`!isGroup`: title, sender address, subtitle, account display name).
+  2. Group chat names (`isGroup`: title).
+  3. Today's messages (matching preview with `lastMessageAt` on the current day).
+  4. Background full-history SQLite FTS5 matches (executed in a detached `.utility` task and merged in once complete).
+- **Archived scoping**: Archived chats are excluded from main search. Only when the user opens the **Archived** section does search run inside Archived using the same staged flow.
+- **Filter scoping**: When `All`, `Unread`, or a specific provider filter is selected, search is restricted strictly to chats matching that active filter.
+
 ### NFR-1: Resource Efficiency
 - Idle memory footprint target: < 120 MB on macOS, < 60 MB on iOS when web sessions are suspended.
 - Native Go socket/protocol sessions for WhatsApp, Telegram and Facebook Messenger, direct `NWConnection` for Email, and lazy-loaded `WKWebView` bridges (`WebSessionBridge`) for web-only providers rather than keeping headless browser tabs open for all platforms.
