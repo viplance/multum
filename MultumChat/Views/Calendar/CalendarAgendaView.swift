@@ -273,9 +273,6 @@ private struct CalendarEventDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             }
-            #if os(macOS)
-            .toolbar(.hidden)
-            #endif
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     PopupHeaderView(title: event.title) { dismiss() }
