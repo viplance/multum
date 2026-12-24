@@ -1049,6 +1049,18 @@ public final class AppState {
             }
             return local
         }
+        if conversation.providerID == .whatsapp, conversation.isGroup {
+            let participants = try await nativeProtocols.whatsappParticipants(account: account, chatRemoteID: conversation.remoteID)
+            if !participants.isEmpty {
+                return ConversationInformation(
+                    title: local.title,
+                    avatarURL: local.avatarURL,
+                    fields: local.fields,
+                    participants: participants
+                )
+            }
+            return local
+        }
         guard let provider = registry.provider(for: conversation.providerID) as? any ConversationInformationProviding else { return local }
         let vault = keychain
         let credentials = await Task.detached { vault.load(for: account.id) }.value
@@ -2144,6 +2156,32 @@ public final class AppState {
             }
         } catch {
             lastSyncBanner = "Add account error: \(error.localizedDescription)"
+        }
+    }
+
+    public func setAccountActive(accountID: UUID, active: Bool) async {
+        guard let store, let idx = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        var updated = accounts[idx]
+        updated.isActive = active
+        updated.notificationsEnabled = true
+        updated.status = active ? .connected : .disconnected
+        do {
+            try await store.upsertAccount(updated)
+            accounts[idx] = updated
+            if active {
+                markAccountConnected(accountID)
+                await syncNow()
+            } else {
+                endAccountSync(accountID: accountID)
+                liveReceiverTasks.removeValue(forKey: accountID)?.cancel()
+                clearBufferedNativeEvents(for: accountID)
+                if let provider = registry.provider(for: updated.providerID) {
+                    await provider.disconnect(account: updated)
+                }
+                markAccountDisconnected(accountID)
+            }
+        } catch {
+            lastSyncBanner = error.localizedDescription
         }
     }
 

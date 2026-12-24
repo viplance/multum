@@ -270,18 +270,81 @@ struct ChatDetailView: View {
             }
             .sharedBackgroundVisibility(.hidden)
 
+            if appState.isLoadingMessages || appState.isLoadingOlderMessages {
+                ToolbarItem(placement: .primaryAction) {
+                    MultumSpinnerView(height: 19)
+                        .padding(.trailing, 2)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+
+            if descriptor?.capabilities.contains(.audioCalls) == true {
+                ToolbarItem(placement: .primaryAction) {
+                    audioCallToolbarButton
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+
+            if descriptor?.capabilities.contains(.videoCalls) == true {
+                ToolbarItem(placement: .primaryAction) {
+                    videoCallToolbarButton
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+
             ToolbarItem(placement: .primaryAction) {
-                headerActions
+                archiveToolbarButton
             }
             .sharedBackgroundVisibility(.hidden)
+
+            ToolbarItem(placement: .primaryAction) {
+                summaryToolbarButton
+            }
+            .sharedBackgroundVisibility(.hidden)
+
+            if !smartRepliesEnabled {
+                ToolbarItem(placement: .primaryAction) {
+                    smartRepliesToolbarButton
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
         } else {
             ToolbarItem(placement: .navigation) {
                 headerIdentity
                     .padding(.leading, 12)
             }
 
+            if appState.isLoadingMessages || appState.isLoadingOlderMessages {
+                ToolbarItem(placement: .primaryAction) {
+                    MultumSpinnerView(height: 19)
+                        .padding(.trailing, 2)
+                }
+            }
+
+            if descriptor?.capabilities.contains(.audioCalls) == true {
+                ToolbarItem(placement: .primaryAction) {
+                    audioCallToolbarButton
+                }
+            }
+
+            if descriptor?.capabilities.contains(.videoCalls) == true {
+                ToolbarItem(placement: .primaryAction) {
+                    videoCallToolbarButton
+                }
+            }
+
             ToolbarItem(placement: .primaryAction) {
-                headerActions
+                archiveToolbarButton
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                summaryToolbarButton
+            }
+
+            if !smartRepliesEnabled {
+                ToolbarItem(placement: .primaryAction) {
+                    smartRepliesToolbarButton
+                }
             }
         }
     }
@@ -368,6 +431,89 @@ struct ChatDetailView: View {
         }
     }
 
+    private var audioCallToolbarButton: some View {
+        Button {
+            Task { await appState.startCall(mediaKind: .audio) }
+        } label: {
+            Label("Audio call", systemImage: "phone.fill")
+                .font(.system(size: 14))
+                .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Audio call")
+        .hoverTooltip("Start audio call")
+    }
+
+    private var videoCallToolbarButton: some View {
+        Button {
+            Task { await appState.startCall(mediaKind: .video) }
+        } label: {
+            Label("Video call", systemImage: "video.fill")
+                .font(.system(size: 14))
+                .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Video call")
+        .hoverTooltip("Start video call")
+    }
+
+    private var archiveToolbarButton: some View {
+        Button {
+            Task { await appState.setConversationArchived(conversation, archived: !conversation.isArchived) }
+        } label: {
+            Label(conversation.isArchived ? "Unarchive" : "Move to Archive",
+                  systemImage: conversation.isArchived ? "tray.and.arrow.up" : "archivebox")
+                .font(.system(size: 14))
+                .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel(conversation.isArchived ? "Unarchive" : "Move to Archive")
+        .hoverTooltip(conversation.isArchived ? "Unarchive chat" : "Move to Archive")
+    }
+
+    private var summaryToolbarButton: some View {
+        Button {
+            Task { await appState.summarizeSelectedConversation() }
+        } label: {
+            Group {
+                if appState.isSummarizing {
+                    MultumSpinnerView(height: 14)
+                } else {
+                    Label("Summary", systemImage: "apple.intelligence")
+                        .font(.system(size: 14))
+                }
+            }
+            .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(.purple)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Summary")
+        .hoverTooltip("Summary")
+        .disabled(appState.isSummarizing)
+    }
+
+    private var smartRepliesToolbarButton: some View {
+        Button {
+            smartRepliesEnabled = true
+        } label: {
+            Label(L("Show chat suggestions"), systemImage: "sparkles")
+                .frame(width: 16, height: 16)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel(L("Show chat suggestions"))
+        .hoverTooltip(L("Show chat suggestions"))
+    }
+
     private var headerActions: some View {
         HStack(spacing: 8) {
             if appState.isLoadingMessages || appState.isLoadingOlderMessages {
@@ -375,81 +521,15 @@ struct ChatDetailView: View {
                     .padding(.trailing, 2)
             }
             if descriptor?.capabilities.contains(.audioCalls) == true {
-                Button {
-                    Task { await appState.startCall(mediaKind: .audio) }
-                } label: {
-                    Image(systemName: "phone.fill")
-                        .font(.system(size: 14))
-                        .frame(width: 20, height: 20)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel("Audio call")
-                .hoverTooltip("Start audio call")
+                audioCallToolbarButton
             }
-
             if descriptor?.capabilities.contains(.videoCalls) == true {
-                Button {
-                    Task { await appState.startCall(mediaKind: .video) }
-                } label: {
-                    Image(systemName: "video.fill")
-                        .font(.system(size: 14))
-                        .frame(width: 20, height: 20)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel("Video call")
-                .hoverTooltip("Start video call")
+                videoCallToolbarButton
             }
-
-            Button {
-                Task { await appState.setConversationArchived(conversation, archived: !conversation.isArchived) }
-            } label: {
-                Image(systemName: conversation.isArchived ? "tray.and.arrow.up" : "archivebox")
-                    .font(.system(size: 14))
-                    .frame(width: 20, height: 20)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .fixedSize()
-            .accessibilityLabel(conversation.isArchived ? "Unarchive" : "Move to Archive")
-            .hoverTooltip(conversation.isArchived ? "Unarchive chat" : "Move to Archive")
-
-            Button {
-                Task { await appState.summarizeSelectedConversation() }
-            } label: {
-                Group {
-                    if appState.isSummarizing {
-                        MultumSpinnerView(height: 14)
-                    } else {
-                        Image(systemName: "apple.intelligence")
-                            .font(.system(size: 14))
-                    }
-                }
-                .frame(width: 20, height: 20)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.purple)
-            .controlSize(.small)
-            .fixedSize()
-            .accessibilityLabel("Summary")
-            .hoverTooltip("Summary")
-            .disabled(appState.isSummarizing)
-
+            archiveToolbarButton
+            summaryToolbarButton
             if !smartRepliesEnabled {
-                Button {
-                    smartRepliesEnabled = true
-                } label: {
-                    Image(systemName: "sparkles")
-                        .frame(width: 16, height: 16)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel(L("Show chat suggestions"))
-                .hoverTooltip(L("Show chat suggestions"))
+                smartRepliesToolbarButton
             }
         }
         .labelStyle(.iconOnly)

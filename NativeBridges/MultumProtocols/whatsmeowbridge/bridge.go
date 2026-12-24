@@ -1743,3 +1743,111 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
+
+// GetGroupParticipants returns the full participant list of a WhatsApp group as JSON.
+func (w *WhatsMeowClient) GetGroupParticipants(chatRemoteID string) (string, error) {
+	if w.client == nil || !w.client.IsConnected() {
+		return "", errors.New("whatsapp client is not connected")
+	}
+	groupJID, err := types.ParseJID(strings.TrimSpace(chatRemoteID))
+	if err != nil {
+		return "", fmt.Errorf("invalid group JID %q: %w", chatRemoteID, err)
+	}
+	if groupJID.Server != types.GroupServer {
+		return "[]", nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	info, err := w.client.GetGroupInfo(ctx, groupJID)
+	if err != nil {
+		return "", err
+	}
+
+	type participantDTO struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Role   string `json:"role,omitempty"`
+		Phone  string `json:"phone,omitempty"`
+		IsSelf bool   `json:"isSelf,omitempty"`
+	}
+
+	var selfID, selfLID string
+	if w.client.Store != nil {
+		if w.client.Store.ID != nil {
+			selfID = w.client.Store.ID.ToNonAD().String()
+		}
+		selfLID = w.client.Store.LID.ToNonAD().String()
+	}
+
+	lookupName := func(jid types.JID) string {
+		if jid.IsEmpty() || w.client.Store == nil || w.client.Store.Contacts == nil {
+			return ""
+		}
+		contact, err := w.client.Store.Contacts.GetContact(ctx, jid)
+		if err != nil || !contact.Found {
+			return ""
+		}
+		return firstNonEmpty(contact.FullName, contact.PushName, contact.BusinessName, contact.FirstName)
+	}
+
+	out := make([]participantDTO, 0, len(info.Participants))
+	for _, p := range info.Participants {
+		jid := p.JID.ToNonAD()
+		phoneJID := p.PhoneNumber.ToNonAD()
+		if phoneJID.IsEmpty() && jid.Server == types.DefaultUserServer {
+			phoneJID = jid
+		}
+
+		name := lookupName(jid)
+		if name == "" && !phoneJID.IsEmpty() && phoneJID != jid {
+			name = lookupName(phoneJID)
+		}
+		if name == "" && strings.TrimSpace(p.DisplayName) != "" {
+			name = strings.TrimSpace(p.DisplayName)
+		}
+
+		phone := ""
+		if !phoneJID.IsEmpty() && phoneJID.Server == types.DefaultUserServer && phoneJID.User != "" {
+			phone = "+" + phoneJID.User
+		}
+		if name == "" {
+			if phone != "" {
+				name = phone
+			} else if jid.User != "" {
+				name = jid.User
+			} else {
+				name = jid.String()
+			}
+		}
+
+		role := ""
+		if p.IsSuperAdmin {
+			role = "Owner"
+		} else if p.IsAdmin {
+			role = "Admin"
+		}
+
+		id := jid.String()
+		if !phoneJID.IsEmpty() {
+			id = phoneJID.String()
+		}
+		selfMatch := (selfID != "" && (jid.String() == selfID || (!phoneJID.IsEmpty() && phoneJID.String() == selfID))) ||
+			(selfLID != "" && jid.String() == selfLID)
+
+		out = append(out, participantDTO{
+			ID:     id,
+			Name:   name,
+			Role:   role,
+			Phone:  phone,
+			IsSelf: selfMatch,
+		})
+	}
+
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}

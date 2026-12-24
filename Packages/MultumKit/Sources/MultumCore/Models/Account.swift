@@ -19,6 +19,12 @@ public struct Account: Identifiable, Hashable, Codable, Sendable {
     public var config: [String: String]
     public var createdAt: Date
 
+    /// Whether the account is temporarily active. Disabling keeps Keychain auth intact.
+    public var isActive: Bool {
+        get { config["isActive"] != "false" }
+        set { config["isActive"] = newValue ? "true" : "false" }
+    }
+
     public init(
         id: UUID = UUID(),
         providerID: ProviderID,

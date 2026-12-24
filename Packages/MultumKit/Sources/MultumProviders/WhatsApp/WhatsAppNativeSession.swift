@@ -324,6 +324,31 @@ public final class WhatsAppNativeSession: @unchecked Sendable {
         try client.rejectCall(chatRemoteID, callID: callID)
     }
 
+    public func getGroupParticipants(chatRemoteID: String) throws -> [ContactInformation] {
+        var callErr: NSError?
+        let rawJSON = client.getGroupParticipants(chatRemoteID, error: &callErr)
+        if let callErr {
+            throw callErr
+        }
+        guard let data = rawJSON.data(using: .utf8),
+              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return items.compactMap { item in
+            guard let id = item["id"] as? String,
+                  let name = item["name"] as? String else { return nil }
+            var fields: [InformationField] = []
+            if let role = item["role"] as? String, !role.isEmpty {
+                fields.append(InformationField("Role", role))
+            }
+            if let phone = item["phone"] as? String, !phone.isEmpty {
+                fields.append(InformationField("Phone", phone))
+            }
+            let isSelf = (item["isSelf"] as? Bool) ?? false
+            return ContactInformation(id: id, name: name, fields: fields, isSelf: isSelf)
+        }
+    }
+
     public static func convertMessages(
         _ payloads: [NativeMessagePayload],
         accountID: UUID,

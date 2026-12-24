@@ -177,7 +177,7 @@ struct ConversationInformationView: View {
         }
         .accessibilityIdentifier("conversation-information")
         #if os(macOS)
-        .frame(minWidth: 440, idealWidth: 500, minHeight: activeConversation.isGroup ? 420 : 280, idealHeight: activeConversation.isGroup ? 540 : 340, maxHeight: 640)
+        .frame(minWidth: 374, idealWidth: 425, minHeight: activeConversation.isGroup ? 420 : 280, idealHeight: activeConversation.isGroup ? 540 : 340, maxHeight: 640)
         #endif
     }
 

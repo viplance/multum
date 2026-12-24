@@ -168,7 +168,7 @@ struct SettingsView: View {
                 descriptor: descriptor,
                 fallbackID: account.providerID,
                 size: 32,
-                isDimmed: appState.isAccountDisconnected(account.id)
+                isDimmed: !account.isActive || appState.isAccountDisconnected(account.id)
             )
                 .hoverTooltip(descriptor?.displayName ?? account.providerID.rawValue)
 
@@ -192,25 +192,25 @@ struct SettingsView: View {
 
             Spacer()
 
-            // Per-account notification toggle directly in the accounts list
-            Toggle("Notifications", isOn: Binding(
-                get: { account.notificationsEnabled },
-                set: { newValue in
-                    Task {
-                        await appState.setNotificationsEnabled(accountID: account.id, enabled: newValue)
+            // Temporarily enable/disable the account while preserving its authorization
+            HStack(spacing: 6) {
+                Text(L("Active"))
+                    .font(.caption)
+                    .foregroundStyle(account.isActive ? .primary : .secondary)
+                Toggle(L("Active"), isOn: Binding(
+                    get: { account.isActive },
+                    set: { newValue in
+                        Task {
+                            await appState.setAccountActive(accountID: account.id, active: newValue)
+                        }
                     }
-                }
-            ))
-            #if os(macOS)
-            .toggleStyle(.switch)
-            #endif
-            .labelsHidden()
-            .hoverTooltip(account.notificationsEnabled ? "Mute notifications for \(account.displayName)" : "Enable notifications for \(account.displayName)")
-
-            Image(systemName: account.notificationsEnabled ? "bell.fill" : "bell.slash.fill")
-                .foregroundStyle(account.notificationsEnabled ? Color.accentColor : Color.secondary)
-                .font(.caption)
-                .hoverTooltip(account.notificationsEnabled ? "Notifications active for \(account.displayName)" : "Notifications muted for \(account.displayName)")
+                ))
+                #if os(macOS)
+                .toggleStyle(.switch)
+                #endif
+                .labelsHidden()
+            }
+            .hoverTooltip(account.isActive ? "Temporarily disable \(account.displayName) (keeps authorization)" : "Enable \(account.displayName)")
 
             if descriptor?.authStrategy == .qrOrPhone {
                 Button {

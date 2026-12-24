@@ -699,6 +699,18 @@ public final class NativeProtocolManager {
         }.value
     }
 
+    public func whatsappParticipants(
+        account: Account,
+        chatRemoteID: String
+    ) async throws -> [ContactInformation] {
+        guard let session = whatsappSessions[account.id], session.isLoggedIn else {
+            throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try session.getGroupParticipants(chatRemoteID: chatRemoteID)
+        }.value
+    }
+
     public func markConversationRead(
         account: Account,
         conversation: Conversation,
