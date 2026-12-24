@@ -10,6 +10,49 @@ import AppKit
 import UIKit
 #endif
 
+private struct QuoteMediaThumbnailView: View {
+    let attachment: MessageAttachment
+    let isVideo: Bool
+    @State private var thumb: Image?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(Color.black.opacity(0.35))
+            if let thumb {
+                thumb
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: isVideo ? "play.rectangle.fill" : "photo")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            if isVideo && thumb != nil {
+                Circle()
+                    .fill(Color.black.opacity(0.5))
+                    .frame(width: 16, height: 16)
+                    .overlay(
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(.white)
+                            .offset(x: 0.5)
+                    )
+            }
+        }
+        .frame(width: 28, height: 28)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .task(id: attachment.localPath ?? attachment.id.uuidString) {
+            guard let path = attachment.localPath, !path.isEmpty else { return }
+            let url = URL(fileURLWithPath: path)
+            if let cg = await ChatMediaPreviewCache.shared.image(for: url, isVideo: isVideo),
+               !Task.isCancelled {
+                thumb = Image(decorative: cg, scale: 1.0)
+            }
+        }
+    }
+}
+
 struct MessageBubbleView: View {
     let message: Message
     let brandHex: String
@@ -226,6 +269,95 @@ struct MessageBubbleView: View {
         return "Quoted message"
     }
 
+    @ViewBuilder
+    private var quoteContentPreview: some View {
+        let fg: Color = message.isOutgoing ? .white.opacity(0.88) : .secondary
+        if let q = quotedMessage, let att = q.attachments.first {
+            let caption = q.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if AttachmentBubbleCard.isAudioFile(att) {
+                HStack(spacing: 4) {
+                    Image(systemName: "waveform")
+                        .font(.caption2)
+                    Text(caption.isEmpty ? L("Voice message") : caption)
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(fg)
+            } else if Self.isQuoteVideoAttachment(att) || Self.isQuoteImageAttachment(att) {
+                let isVid = Self.isQuoteVideoAttachment(att)
+                HStack(spacing: 6) {
+                    QuoteMediaThumbnailView(attachment: att, isVideo: isVid)
+                    if !caption.isEmpty {
+                        Text(caption)
+                            .font(.caption2)
+                            .foregroundStyle(fg)
+                            .lineLimit(2)
+                    } else {
+                        Text(L(isVid ? "Video" : "Photo"))
+                            .font(.caption2)
+                            .foregroundStyle(fg)
+                            .lineLimit(1)
+                    }
+                }
+            } else {
+                Text(quoteSnippetDisplay)
+                    .font(.caption2)
+                    .foregroundStyle(fg)
+                    .lineLimit(2)
+            }
+        } else {
+            let raw = quoteSnippetDisplay
+            let cleaned = raw.replacingOccurrences(of: "📎", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if cleaned == "voice message.ogg" || cleaned == "voice_message.ogg" || cleaned == "voice message" || cleaned == "[voice message]" || (cleaned.hasPrefix("voice") && (cleaned.hasSuffix(".ogg") || cleaned.hasSuffix(".opus") || cleaned.hasSuffix(".m4a"))) {
+                HStack(spacing: 4) {
+                    Image(systemName: "waveform")
+                        .font(.caption2)
+                    Text(L("Voice message"))
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(fg)
+            } else if cleaned.hasSuffix(".mp4") || cleaned.hasSuffix(".mov") || cleaned.hasSuffix(".m4v") || cleaned.hasSuffix(".webm") || cleaned.hasSuffix(".avi") || cleaned.hasSuffix(".mkv") {
+                HStack(spacing: 4) {
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.caption2)
+                    Text(L("Video"))
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(fg)
+            } else if cleaned.hasSuffix(".jpg") || cleaned.hasSuffix(".jpeg") || cleaned.hasSuffix(".png") || cleaned.hasSuffix(".heic") || cleaned.hasSuffix(".gif") || cleaned.hasSuffix(".webp") {
+                HStack(spacing: 4) {
+                    Image(systemName: "photo")
+                        .font(.caption2)
+                    Text(L("Photo"))
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(fg)
+            } else {
+                Text(raw)
+                    .font(.caption2)
+                    .foregroundStyle(fg)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private static func isQuoteVideoAttachment(_ att: MessageAttachment) -> Bool {
+        if att.mimeType.lowercased().hasPrefix("video/") { return true }
+        let ext = (att.filename as NSString).pathExtension.lowercased()
+        return ["mp4", "mov", "m4v", "webm", "avi", "mkv"].contains(ext)
+    }
+
+    private static func isQuoteImageAttachment(_ att: MessageAttachment) -> Bool {
+        if att.mimeType.lowercased().hasPrefix("image/") { return true }
+        let ext = (att.filename as NSString).pathExtension.lowercased()
+        return ["jpg", "jpeg", "png", "heic", "gif", "webp"].contains(ext)
+    }
+
     private var quoteSnippetDisplay: String {
         if let q = quotedMessage {
             let trimmed = q.body.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -387,10 +519,7 @@ struct MessageBubbleView: View {
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(message.isOutgoing ? Color.white : Color(hex: brandHex))
                                         .lineLimit(1)
-                                    Text(quoteSnippetDisplay)
-                                        .font(.caption2)
-                                        .foregroundStyle(message.isOutgoing ? .white.opacity(0.88) : .secondary)
-                                        .lineLimit(2)
+                                    quoteContentPreview
                                 }
                             }
                             .padding(.horizontal, 8)
