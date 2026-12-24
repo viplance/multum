@@ -258,6 +258,9 @@ struct ChatDetailView: View {
         .toolbar {
             macOSHeaderToolbar
         }
+        // The chat identity is the title. An empty native window title still
+        // reserves toolbar space and can push every trailing action to overflow.
+        .toolbar(removing: .title)
         .onDisappear {
             if let monitor = pasteKeyMonitor {
                 NSEvent.removeMonitor(monitor)
@@ -435,9 +438,7 @@ struct ChatDetailView: View {
             .font(.headline)
             .lineLimit(1)
             .truncationMode(.tail)
-            #if os(macOS)
-            .frame(minWidth: 0, maxWidth: max(80, chatAreaWidth - 300), alignment: .leading)
-            #endif
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -449,6 +450,7 @@ struct ChatDetailView: View {
                 .font(.system(size: 14))
                 .frame(width: 20, height: 20)
         }
+        .labelStyle(.iconOnly)
         .buttonStyle(.bordered)
         .controlSize(.small)
         .fixedSize()
@@ -464,6 +466,7 @@ struct ChatDetailView: View {
                 .font(.system(size: 14))
                 .frame(width: 20, height: 20)
         }
+        .labelStyle(.iconOnly)
         .buttonStyle(.bordered)
         .controlSize(.small)
         .fixedSize()
@@ -480,6 +483,7 @@ struct ChatDetailView: View {
                 .font(.system(size: 14))
                 .frame(width: 20, height: 20)
         }
+        .labelStyle(.iconOnly)
         .buttonStyle(.bordered)
         .controlSize(.small)
         .fixedSize()
@@ -501,6 +505,7 @@ struct ChatDetailView: View {
             }
             .frame(width: 20, height: 20)
         }
+        .labelStyle(.iconOnly)
         .buttonStyle(.borderedProminent)
         .tint(.purple)
         .controlSize(.small)
@@ -517,6 +522,7 @@ struct ChatDetailView: View {
             Label(L("Show chat suggestions"), systemImage: "sparkles")
                 .frame(width: 16, height: 16)
         }
+        .labelStyle(.iconOnly)
         .buttonStyle(.bordered)
         .controlSize(.small)
         .fixedSize()
