@@ -20,6 +20,9 @@ struct ChatSidebarView: View {
     @State private var isSearchExpanded = false
     @State private var showingCalendar = false
     @State private var dropTargetedConversationID: UUID? = nil
+    @State private var showSyncSpinner = false
+    @State private var syncSpinnerShownAt: Date? = nil
+    @State private var syncSpinnerHideTask: Task<Void, Never>? = nil
     @FocusState private var isSearchFocused: Bool
 
     private var connectedDescriptors: [ProviderDescriptor] {
@@ -108,6 +111,12 @@ struct ChatSidebarView: View {
             .listStyle(.sidebar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 sidebarHeaderControls
+            }
+            .onAppear {
+                updateSyncSpinnerVisibility(isSyncing: !appState.visibleSyncingNotices.isEmpty)
+            }
+            .onChange(of: appState.visibleSyncingNotices.isEmpty) { _, isEmpty in
+                updateSyncSpinnerVisibility(isSyncing: !isEmpty)
             }
             .onChange(of: appState.archivedConversations.count) { _, newCount in
                 if newCount == 0 && showingArchivedChats && appState.searchText.isEmpty && appState.selectedProviderFilter == nil && !appState.showOnlyUnread {
@@ -350,7 +359,7 @@ struct ChatSidebarView: View {
     private var syncToolbarContent: some ToolbarContent {
         #if os(macOS)
         if #available(macOS 26.0, *) {
-            if !appState.visibleSyncingNotices.isEmpty {
+            if showSyncSpinner {
                 ToolbarItem(placement: .automatic) {
                     syncActivityBadge
                 }
@@ -361,7 +370,7 @@ struct ChatSidebarView: View {
             }
             .sharedBackgroundVisibility(.hidden)
         } else {
-            if !appState.visibleSyncingNotices.isEmpty {
+            if showSyncSpinner {
                 ToolbarItem(placement: .automatic) {
                     syncActivityBadge
                 }
@@ -372,7 +381,7 @@ struct ChatSidebarView: View {
         }
         #else
         if #available(iOS 26.0, *) {
-            if !appState.visibleSyncingNotices.isEmpty {
+            if showSyncSpinner {
                 ToolbarItem(placement: .topBarTrailing) {
                     syncActivityBadge
                 }
@@ -383,7 +392,7 @@ struct ChatSidebarView: View {
             }
             .sharedBackgroundVisibility(.hidden)
         } else {
-            if !appState.visibleSyncingNotices.isEmpty {
+            if showSyncSpinner {
                 ToolbarItem(placement: .topBarTrailing) {
                     syncActivityBadge
                 }
@@ -402,6 +411,32 @@ struct ChatSidebarView: View {
         return MultumSpinnerView(height: 17)
             .frame(height: 20)
             .hoverTooltip(tooltip)
+    }
+
+    private func updateSyncSpinnerVisibility(isSyncing: Bool) {
+        if isSyncing {
+            syncSpinnerHideTask?.cancel()
+            syncSpinnerHideTask = nil
+            if !showSyncSpinner {
+                showSyncSpinner = true
+                syncSpinnerShownAt = Date()
+            }
+        } else if showSyncSpinner, syncSpinnerHideTask == nil {
+            let cycleDuration: TimeInterval = 2.4
+            let elapsed = Date().timeIntervalSince(syncSpinnerShownAt ?? Date())
+            let remainder = elapsed.truncatingRemainder(dividingBy: cycleDuration)
+            // Land in the blank gap (0.90..1.0 of the cycle) so the next loop never peeks through.
+            let delay = max(0, cycleDuration * 0.95 - remainder)
+            syncSpinnerHideTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled else { return }
+                if appState.visibleSyncingNotices.isEmpty {
+                    showSyncSpinner = false
+                    syncSpinnerShownAt = nil
+                }
+                syncSpinnerHideTask = nil
+            }
+        }
     }
 
     private var actionToolbarButtons: some View {

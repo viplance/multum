@@ -7,6 +7,9 @@ import AppKit
 struct RootSplitView: View {
     @Environment(AppState.self) private var appState
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var showInitialSpinner = false
+    @State private var initialSpinnerShownAt: Date?
+    @State private var initialSpinnerHideTask: Task<Void, Never>?
 
     var body: some View {
         @Bindable var state = appState
@@ -88,9 +91,28 @@ struct RootSplitView: View {
                 } else if let conversation = appState.selectedConversation {
                     ChatDetailView(conversation: conversation)
                         .id(conversation.id)
-                } else if !appState.hasCompletedInitialLoad {
+                } else if !appState.hasCompletedInitialLoad || showInitialSpinner {
                     MultumSpinnerView(height: 36, showsTrack: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onAppear {
+                            if initialSpinnerShownAt == nil {
+                                showInitialSpinner = true
+                                initialSpinnerShownAt = Date()
+                            }
+                        }
+                        .onChange(of: appState.hasCompletedInitialLoad) { _, completed in
+                            guard completed, initialSpinnerHideTask == nil else { return }
+                            let cycle = MultumSpinnerView.cycleDuration
+                            let elapsed = Date().timeIntervalSince(initialSpinnerShownAt ?? Date())
+                            let remainder = elapsed.truncatingRemainder(dividingBy: cycle)
+                            let delay = max(0, cycle * 0.95 - remainder)
+                            initialSpinnerHideTask = Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(delay))
+                                guard !Task.isCancelled else { return }
+                                showInitialSpinner = false
+                                initialSpinnerHideTask = nil
+                            }
+                        }
                 } else if appState.accounts.isEmpty {
                     ContentUnavailableView {
                         Label("No Accounts Connected", systemImage: "person.crop.circle.badge.plus")

@@ -75,7 +75,7 @@ struct WebAuthSheet: View {
                 #endif
                 if let recoverySession {
                     HStack(alignment: .top, spacing: 10) {
-                        if recoverySession.isWorking { MultumSpinnerView(height: 12) }
+                        DebouncedMultumSpinner(isActive: recoverySession.isWorking, height: 12)
                         Text(recoverySession.status)
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)

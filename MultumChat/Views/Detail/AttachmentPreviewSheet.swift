@@ -485,7 +485,7 @@ struct AttachmentPreviewSheet: View {
             .tint(.red)
             .disabled(isDeleting)
             .accessibilityIdentifier("previewDeleteMedia")
-            if isDeleting { MultumSpinnerView(height: 12) }
+            DebouncedMultumSpinner(isActive: isDeleting, height: 12)
             Spacer(minLength: 8)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {

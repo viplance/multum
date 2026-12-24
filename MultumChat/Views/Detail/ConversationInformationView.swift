@@ -132,7 +132,7 @@ struct ConversationInformationView: View {
                     } header: {
                         HStack {
                             Text(L("Participants"))
-                            if loading { MultumSpinnerView(height: 12) }
+                            DebouncedMultumSpinner(isActive: loading, height: 12)
                         }
                     }
                 }
@@ -213,7 +213,7 @@ private struct ContactInformationView: View {
             if !details.fields.isEmpty {
                 Section(L("Information")) { InformationFieldsView(fields: details.fields) }
             }
-            if loading { Section { MultumSpinnerView(height: 18, showsTrack: true) } }
+            if loading { Section { DebouncedMultumSpinner(isActive: loading, height: 18, showsTrack: true) } }
             if let error {
                 Section {
                     Text(error).foregroundStyle(.secondary)

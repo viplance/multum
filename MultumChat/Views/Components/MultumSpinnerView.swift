@@ -5,6 +5,8 @@ import QuartzCore
 /// Driven by Core Animation (`CAShapeLayer` + `CAKeyframeAnimation`) so it animates smoothly
 /// in the system Render Server even when the main thread is busy syncing or laying out UI.
 struct MultumSpinnerView: View {
+    static let cycleDuration: TimeInterval = 2.4
+
     var height: CGFloat = 18
     var showsTrack: Bool = false
 
@@ -14,6 +16,57 @@ struct MultumSpinnerView: View {
         MultumSpinnerRepresentable(height: height, showsTrack: showsTrack)
             .frame(width: width, height: height)
             .accessibilityLabel("Loading")
+    }
+}
+
+/// Wrapper that keeps `MultumSpinnerView` visible until the current full animation cycle
+/// reaches its blank gap (`0.97 * cycleDuration`), preventing abrupt mid-stroke cuts or flicker.
+struct DebouncedMultumSpinner: View {
+    let isActive: Bool
+    var height: CGFloat = 18
+    var showsTrack: Bool = false
+
+    @State private var isVisible = false
+    @State private var shownAt: Date?
+    @State private var hideTask: Task<Void, Never>?
+
+    var body: some View {
+        Group {
+            if isVisible {
+                MultumSpinnerView(height: height, showsTrack: showsTrack)
+            }
+        }
+        .onAppear { updateVisibility(active: isActive) }
+        .onChange(of: isActive) { _, active in updateVisibility(active: active) }
+        .onDisappear {
+            hideTask?.cancel()
+            hideTask = nil
+        }
+    }
+
+    private func updateVisibility(active: Bool) {
+        if active {
+            hideTask?.cancel()
+            hideTask = nil
+            if !isVisible {
+                isVisible = true
+                shownAt = Date()
+            }
+        } else if isVisible, hideTask == nil {
+            let cycle = MultumSpinnerView.cycleDuration
+            let elapsed = Date().timeIntervalSince(shownAt ?? Date())
+            let remainder = elapsed.truncatingRemainder(dividingBy: cycle)
+            let delay = max(0, cycle * 0.95 - remainder)
+            hideTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled else { return }
+                if !isActive {
+                    isVisible = false
+                    shownAt = nil
+                }
+                hideTask = nil
+            }
+        }
     }
 }
 
@@ -201,50 +254,50 @@ private final class MultumSpinnerLayerRenderer {
         let ease = CAMediaTimingFunction(controlPoints: 0.42, 0.0, 0.58, 1.0)
         let linear = CAMediaTimingFunction(name: .linear)
 
-        // Arch 1: draws 0..0.19, holds 0.19..0.60, erases 0.60..0.74
+        // Arch 1: draws 0..0.19, holds 0.19..0.56, erases 0.56..0.69
         addStrokeAnimation(
             to: arch1Layer,
             keyPath: "strokeEnd",
-            keyTimes: [0.0, 0.19, 0.97, 1.0],
+            keyTimes: [0.0, 0.19, 0.90, 1.0],
             values: [0.0, 1.0, 1.0, 0.0],
             timingFunctions: [ease, linear, linear]
         )
         addStrokeAnimation(
             to: arch1Layer,
             keyPath: "strokeStart",
-            keyTimes: [0.0, 0.60, 0.74, 0.97, 1.0],
+            keyTimes: [0.0, 0.56, 0.69, 0.90, 1.0],
             values: [0.0, 0.0, 1.0, 1.0, 0.0],
             timingFunctions: [linear, ease, linear, linear]
         )
 
-        // Arch 2: draws 0.19..0.38, holds 0.38..0.74, erases 0.74..0.88
+        // Arch 2: draws 0.19..0.37, holds 0.37..0.69, erases 0.69..0.81
         addStrokeAnimation(
             to: arch2Layer,
             keyPath: "strokeEnd",
-            keyTimes: [0.0, 0.19, 0.38, 0.97, 1.0],
+            keyTimes: [0.0, 0.19, 0.37, 0.90, 1.0],
             values: [0.0, 0.0, 1.0, 1.0, 0.0],
             timingFunctions: [linear, ease, linear, linear]
         )
         addStrokeAnimation(
             to: arch2Layer,
             keyPath: "strokeStart",
-            keyTimes: [0.0, 0.74, 0.88, 0.97, 1.0],
+            keyTimes: [0.0, 0.69, 0.81, 0.90, 1.0],
             values: [0.0, 0.0, 1.0, 1.0, 0.0],
             timingFunctions: [linear, ease, linear, linear]
         )
 
-        // Tail: draws 0.38..0.52, holds 0.52..0.88, erases 0.88..0.97
+        // Tail: draws 0.37..0.50, holds 0.50..0.81, erases 0.81..0.90
         addStrokeAnimation(
             to: tailLayer,
             keyPath: "strokeEnd",
-            keyTimes: [0.0, 0.38, 0.52, 0.97, 1.0],
+            keyTimes: [0.0, 0.37, 0.50, 0.90, 1.0],
             values: [0.0, 0.0, 1.0, 1.0, 0.0],
             timingFunctions: [linear, ease, linear, linear]
         )
         addStrokeAnimation(
             to: tailLayer,
             keyPath: "strokeStart",
-            keyTimes: [0.0, 0.88, 0.97, 1.0],
+            keyTimes: [0.0, 0.81, 0.90, 1.0],
             values: [0.0, 0.0, 1.0, 0.0],
             timingFunctions: [linear, ease, linear]
         )

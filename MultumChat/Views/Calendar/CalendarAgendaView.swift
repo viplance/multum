@@ -5,6 +5,9 @@ struct CalendarAgendaView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     @State private var isHoveringClose = false
+    @State private var showRefreshSpinner = false
+    @State private var refreshSpinnerShownAt: Date?
+    @State private var refreshSpinnerHideTask: Task<Void, Never>?
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -25,6 +28,37 @@ struct CalendarAgendaView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             agenda(now: context.date)
+        }
+        .onAppear {
+            updateRefreshSpinner(isLoading: appState.calendarAgenda.isLoading)
+        }
+        .onChange(of: appState.calendarAgenda.isLoading) { _, isLoading in
+            updateRefreshSpinner(isLoading: isLoading)
+        }
+    }
+
+    private func updateRefreshSpinner(isLoading: Bool) {
+        if isLoading {
+            refreshSpinnerHideTask?.cancel()
+            refreshSpinnerHideTask = nil
+            if !showRefreshSpinner {
+                showRefreshSpinner = true
+                refreshSpinnerShownAt = Date()
+            }
+        } else if showRefreshSpinner, refreshSpinnerHideTask == nil {
+            let cycleDuration: TimeInterval = 2.4
+            let elapsed = Date().timeIntervalSince(refreshSpinnerShownAt ?? Date())
+            let remainder = elapsed.truncatingRemainder(dividingBy: cycleDuration)
+            let delay = max(0, cycleDuration * 0.95 - remainder)
+            refreshSpinnerHideTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled else { return }
+                if !appState.calendarAgenda.isLoading {
+                    showRefreshSpinner = false
+                    refreshSpinnerShownAt = nil
+                }
+                refreshSpinnerHideTask = nil
+            }
         }
     }
 
@@ -50,7 +84,7 @@ struct CalendarAgendaView: View {
                     .accessibilityLabel(L("Close"))
                     Text(L("Calendar")).font(.title3.bold())
                     Spacer()
-                    if appState.calendarAgenda.isLoading {
+                    if showRefreshSpinner {
                         MultumSpinnerView(height: 12)
                     }
                     Button {
@@ -203,6 +237,9 @@ private struct CalendarEventDetailView: View {
     let sourceLabel: String
     @Environment(\.dismiss) private var dismiss
     @State private var isHoveringClose = false
+    @State private var showRefreshSpinner = false
+    @State private var refreshSpinnerShownAt: Date?
+    @State private var refreshSpinnerHideTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
