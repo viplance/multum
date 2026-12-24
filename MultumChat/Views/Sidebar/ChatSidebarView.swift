@@ -104,7 +104,6 @@ struct ChatSidebarView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .hoverTooltip("Open Archived chats (\(appState.archivedConversations.count))")
                     }
 
                     let active = appState.activeConversations
@@ -791,7 +790,7 @@ private struct ArchivedFolderRowView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text("Archived")
+                    Text(archivedCount > 1 ? "Archived (\(archivedCount))" : "Archived")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                     if unreadCount > 0 {
@@ -801,10 +800,6 @@ private struct ArchivedFolderRowView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color.gray.opacity(0.6)))
-                    } else {
-                        Text("\(archivedCount)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
                     }
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
