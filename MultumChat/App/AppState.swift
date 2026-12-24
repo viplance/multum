@@ -338,6 +338,8 @@ public final class AppState {
     public var messageRecoveryConversationID: UUID?
     private var lastOlderLoadByConversation: [UUID: Date] = [:]
     private var activeOlderLoadToken: UUID?
+    private var activeOlderHistoryRequest: (conversationID: UUID, oldest: Date, limit: Int)?
+    @ObservationIgnored private var pendingOlderNativePersistence: Task<Void, Never>?
     private var pendingNativePersistence: Task<Void, Never>?
     private var reloadDebounceTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
@@ -747,6 +749,8 @@ public final class AppState {
         activeSummary = nil
         isLoadingMessages = id != nil && messages.isEmpty
         isLoadingOlderMessages = false
+        activeOlderLoadToken = nil
+        activeOlderHistoryRequest = nil
         isGeneratingSmartReplies = false
         // The temporary selection has no provider address or persisted history.
         // Resolution below will replace it with a real, sendable conversation.
@@ -1171,8 +1175,8 @@ public final class AppState {
 
     public func loadOlderMessagesForSelectedConversation(force: Bool = false) {
         guard !isLoadingOlderMessages,
-              !isLoadingMessages,
               let id = selectedConversationID,
+              force || historyEndNoteByConversation[id] == nil,
               let store,
               let conv = conversations.first(where: { $0.id == id }),
               let acc = account(for: conv.accountID) else {
@@ -1184,7 +1188,8 @@ public final class AppState {
             isLoadingOlderMessages = true
             let token = UUID()
             activeOlderLoadToken = token
-            Task { @MainActor [weak self] in
+            let reader = messageReader ?? store
+            Task(priority: .userInitiated) { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
                     if self.activeOlderLoadToken == token {
@@ -1192,7 +1197,7 @@ public final class AppState {
                         self.activeOlderLoadToken = nil
                     }
                 }
-                if let localOlder = try? await store.fetchMessages(
+                if let localOlder = try? await reader.fetchMessages(
                     conversationID: id,
                     limit: self.olderMessagePageSize,
                     beforeTimestamp: oldest.timestamp
@@ -1225,20 +1230,10 @@ public final class AppState {
             return
         }
 
-        if !force, let lastAttempt = lastOlderLoadByConversation[id],
-           Date().timeIntervalSince(lastAttempt) < 2.5 {
-            return
-        }
         lastOlderLoadByConversation[id] = Date()
         isLoadingOlderMessages = true
         let token = UUID()
         activeOlderLoadToken = token
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
-            guard let self, self.activeOlderLoadToken == token else { return }
-            self.isLoadingOlderMessages = false
-            self.activeOlderLoadToken = nil
-        }
 
         if registry.provider(for: acc.providerID) is any LocalClientProvider {
             let previousCount = messages.count
@@ -1280,11 +1275,52 @@ public final class AppState {
         }
 
         if desc.authStrategy == .qrOrPhone {
-            let dispatched = nativeProtocols.loadOlderMessages(account: acc, conversation: conv, oldestMessage: messages.first)
-            if !dispatched {
-                isLoadingOlderMessages = false
-                activeOlderLoadToken = nil
-                historyEndNoteByConversation[id] = "Beginning of synced history or native session not linked yet."
+            let oldest = messages.first
+            let requestedLimit = messages.count + olderMessagePageSize
+            activeOlderHistoryRequest = (id, oldest?.timestamp ?? .distantFuture, requestedLimit)
+            Task(priority: .userInitiated) { @MainActor [weak self] in
+                guard let self else { return }
+                var awaitingPush = false
+                defer {
+                    if !awaitingPush, self.activeOlderLoadToken == token {
+                        self.isLoadingOlderMessages = false
+                        self.activeOlderLoadToken = nil
+                        self.activeOlderHistoryRequest = nil
+                    }
+                }
+                do {
+                    let result = try await self.nativeProtocols.loadOlderMessages(account: acc, conversation: conv, oldestMessage: oldest)
+                    await Task.yield()
+                    await self.pendingOlderNativePersistence?.value
+                    guard self.selectedConversationID == id, self.activeOlderLoadToken == token else { return }
+                    switch result {
+                    case .completed:
+                        let reader = self.messageReader ?? store
+                        let loaded = try await self.fetchMergedMessages(for: id, limit: max(requestedLimit, self.messages.count), using: reader)
+                        guard self.selectedConversationID == id, self.activeOlderLoadToken == token else { return }
+                        self.messages = loaded
+                        self.cacheMessages(loaded, for: id)
+                        if let oldest, loaded.first?.timestamp == oldest.timestamp {
+                            self.historyEndNoteByConversation[id] = "Beginning of synced history."
+                        }
+                    case .requested:
+                        awaitingPush = true
+                        // Phone-delivered history arrives through the native callback.
+                        Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .seconds(30))
+                            guard let self, self.activeOlderLoadToken == token else { return }
+                            self.isLoadingOlderMessages = false
+                            self.activeOlderLoadToken = nil
+                            self.activeOlderHistoryRequest = nil
+                            self.lastSyncBanner = "History request timed out. Scroll up to retry."
+                        }
+                    case .unavailable:
+                        self.historyEndNoteByConversation[id] = "Beginning of synced history."
+                    }
+                } catch {
+                    guard self.selectedConversationID == id, self.activeOlderLoadToken == token else { return }
+                    self.lastSyncBanner = "History: \(error.localizedDescription)"
+                }
             }
             return
         }
@@ -2519,9 +2555,9 @@ public final class AppState {
 
         if touchedSelected, let selID = self.selectedConversationID {
             self.isLoadingMessages = false
-            self.isLoadingOlderMessages = false
-            self.activeOlderLoadToken = nil
-            let fetchLimit = max(self.messages.count, self.initialMessagePageSize)
+            let olderRequest = self.activeOlderHistoryRequest
+            let olderLimit = olderRequest?.conversationID == selID ? olderRequest?.limit ?? 0 : 0
+            let fetchLimit = max(self.messages.count, self.initialMessagePageSize, olderLimit)
             let updated = (try? await fetchMergedMessages(for: selID, limit: fetchLimit, using: store)) ?? self.messages
             let latestTS = updated.last?.timestamp.timeIntervalSince1970 ?? 0
             Logger(subsystem: "enotix.MultumChat", category: "TelegramDiag").info("persistNativeMessages selected=\(selID.uuidString, privacy: .public) incomingPayloads=\(payloads.count) mergedCount=\(updated.count) latestTS=\(latestTS) latestOut=\(updated.last?.isOutgoing ?? false) latestBodyLen=\(updated.last?.body.count ?? 0)")
@@ -2533,8 +2569,17 @@ public final class AppState {
                 self.cacheMessages(updated, for: selID)
                 self.hasMoreLocalMessagesByConversation[selID] = updated.count >= fetchLimit
             }
+            if let request = olderRequest, request.conversationID == selID,
+               let first = updated.first, first.timestamp < request.oldest {
+                self.isLoadingOlderMessages = false
+                self.activeOlderLoadToken = nil
+                self.activeOlderHistoryRequest = nil
+            }
             self.scheduleMediaPrefetch(for: selID)
-            await self.updateSmartReplies(for: updated, conversationID: selID)
+            Task { @MainActor [weak self] in
+                guard let self, self.selectedConversationID == selID else { return }
+                await self.updateSmartReplies(for: updated, conversationID: selID)
+            }
             guard selectedConversationID == selID else { return }
             if self.isSelectedChatNearBottom,
                let conv = self.selectedConversation,
@@ -2632,9 +2677,22 @@ public final class AppState {
                 self.bufferedMessagesByAccount[accountID, default: []].append((providerID, payloads))
                 return
             }
-            self.enqueueNativePersistence { [weak self] in
-                guard let self else { return }
-                await self.persistNativeMessages(accountID: accountID, providerID: providerID, payloads: payloads, store: store)
+            if let request = self.activeOlderHistoryRequest,
+               self.selectedConversationID == request.conversationID,
+               let selected = self.selectedConversation, selected.accountID == accountID,
+               payloads.contains(where: { $0.conversationRemoteID == selected.remoteID
+                   && TimeInterval($0.timestamp) < request.oldest.timeIntervalSince1970 }) {
+                let previous = self.pendingOlderNativePersistence
+                self.pendingOlderNativePersistence = Task(priority: .userInitiated) { @MainActor [weak self] in
+                    await previous?.value
+                    guard let self else { return }
+                    await self.persistNativeMessages(accountID: accountID, providerID: providerID, payloads: payloads, store: store)
+                }
+            } else {
+                self.enqueueNativePersistence { [weak self] in
+                    guard let self else { return }
+                    await self.persistNativeMessages(accountID: accountID, providerID: providerID, payloads: payloads, store: store)
+                }
             }
         }
 
@@ -3660,14 +3718,18 @@ public final class AppState {
 
     /// Load media as rows appear, including older messages outside the recent prefetch window.
     public func prefetchVisibleMedia(in message: Message) async {
+        guard let selected = selectedConversation,
+              joinedConversations(for: selected).contains(where: { $0.id == message.conversationID }) else { return }
         let maxVideoMB = UserDefaults.standard.object(forKey: "multum.videoPrefetchMaxMB") as? Int ?? 50
         let maxVideoBytes = Int64(max(0, maxVideoMB)) * 1_048_576
         for attachment in message.attachments {
-            guard !Task.isCancelled, selectedConversationID == message.conversationID else { return }
+            guard !Task.isCancelled, selectedConversationID == selected.id else { return }
             let isImage = AttachmentBubbleCard.isImageFile(attachment)
+            let isAnimatedSticker = TGSStickerDecoder.isAnimatedSticker(filename: attachment.filename, mimeType: attachment.mimeType)
+                && (attachment.byteSize == 0 || attachment.byteSize <= 2_000_000)
             let isVideo = AttachmentBubbleCard.isVideoFile(attachment)
                 && maxVideoBytes > 0 && attachment.byteSize > 0 && attachment.byteSize <= maxVideoBytes
-            guard isImage || isVideo,
+            guard isImage || isAnimatedSticker || isVideo,
                   attachment.remotePayload?.isEmpty == false,
                   attachmentErrorByID[attachment.id] == nil else { continue }
             _ = await downloadAttachment(message: message, attachment: attachment)

@@ -291,53 +291,36 @@ public final class NativeProtocolManager {
         }
     }
 
-    public func loadOlderMessages(account: Account, conversation: Conversation, oldestMessage: Message?) -> Bool {
+    public enum OlderHistoryResult { case completed, requested, unavailable }
+
+    /// User-driven history has its own high-priority task, independent of inbox jobs.
+    public func loadOlderMessages(account: Account, conversation: Conversation, oldestMessage: Message?) async throws -> OlderHistoryResult {
         switch account.providerID {
         case .telegram:
-            guard let session = telegramSessions[account.id], session.isConnected else { return false }
-            let offsetID: Int
-            if let oldest = oldestMessage {
-                let raw = oldest.remoteID.hasPrefix("tg-")
-                    ? String(oldest.remoteID.dropFirst(3))
-                    : oldest.remoteID
-                offsetID = Int(raw) ?? 0
-            } else {
-                offsetID = 0
+            guard let session = telegramSessions[account.id], session.isConnected else {
+                throw ProviderError.networkFailure("Telegram session is not connected yet.")
             }
-            guard offsetID > 0 else { return false }
+            guard let oldestMessage,
+                  let offsetID = Int(oldestMessage.remoteID.replacingOccurrences(of: "tg-", with: "")),
+                  offsetID > 0 else { return .unavailable }
             let remoteID = conversation.remoteID
-            Task.detached(priority: .userInitiated) {
-                do {
-                    try session.fetchHistory(chatRemoteID: remoteID, offsetMessageID: offsetID, limit: 50)
-                } catch {
-                    protocolLogger.error("Telegram older history failed: \(error.localizedDescription, privacy: .public)")
-                }
-            }
-            return true
-
+            try await Task.detached(priority: .userInitiated) {
+                try session.fetchHistory(chatRemoteID: remoteID, offsetMessageID: offsetID, limit: 50)
+            }.value
+            return .completed
         case .whatsapp:
-            guard let session = whatsappSessions[account.id], session.isLoggedIn, let oldest = oldestMessage else {
-                return false
+            guard let session = whatsappSessions[account.id], session.isLoggedIn, let oldestMessage else {
+                throw ProviderError.networkFailure("WhatsApp session is not connected yet.")
             }
-            let chatRemoteID = conversation.remoteID
-            Task.detached(priority: .userInitiated) {
-                do {
-                    try session.requestOlderHistory(
-                        chatRemoteID: chatRemoteID,
-                        oldestMessageID: oldest.remoteID,
-                        oldestSenderID: oldest.senderID,
-                        oldestIsFromMe: oldest.isOutgoing,
-                        oldestTimestamp: oldest.timestamp,
-                        count: 50
-                    )
-                } catch {
-                    protocolLogger.error("WhatsApp older history request failed: \(error.localizedDescription, privacy: .public)")
-                }
-            }
-            return true
-
+            let remoteID = conversation.remoteID
+            try await Task.detached(priority: .userInitiated) {
+                try session.requestOlderHistory(chatRemoteID: remoteID,
+                    oldestMessageID: oldestMessage.remoteID, oldestSenderID: oldestMessage.senderID,
+                    oldestIsFromMe: oldestMessage.isOutgoing, oldestTimestamp: oldestMessage.timestamp, count: 50)
+            }.value
+            return .requested
         default:
-            return false
+            return .unavailable
         }
     }
 

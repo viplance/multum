@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import MultumCore
+import MultumProviders
 #if os(macOS)
 import AppKit
 #else
@@ -356,7 +357,7 @@ struct ChatDetailView: View {
 
     private var headerActions: some View {
         HStack(spacing: 8) {
-            if appState.isLoadingMessages {
+            if appState.isLoadingMessages || appState.isLoadingOlderMessages {
                 MultumSpinnerView(height: 19)
                     .padding(.trailing, 2)
             }
@@ -600,6 +601,7 @@ struct ChatDetailView: View {
                     let geometry = context.geometry
                     let nearBottom = geometry.contentSize.height - (geometry.contentOffset.y + geometry.containerSize.height) <= 140
                     appState.setSelectedChatNearBottom(nearBottom)
+                    requestOlderHistoryAtTop(geometry.contentOffset.y + geometry.contentInsets.top <= 80)
                 }
             }
             .defaultScrollAnchor(.bottom)
@@ -622,6 +624,12 @@ struct ChatDetailView: View {
                 if appState.isSelectedChatNearBottom != nearBottom {
                     appState.setSelectedChatNearBottom(nearBottom)
                 }
+            }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top <= 80
+            } action: { _, nearTop in
+                guard isMessageStreamScrolling else { return }
+                requestOlderHistoryAtTop(nearTop)
             }
             .onAppear {
                 if appState.messages.last?.id != nil {
@@ -721,10 +729,20 @@ struct ChatDetailView: View {
         }
     }
 
+    private func requestOlderHistoryAtTop(_ nearTop: Bool) {
+        guard nearTop, loadedStreamConversationID == conversation.id,
+              !isNavigatingQuote, !appState.messages.isEmpty else { return }
+        appState.setSelectedChatNearBottom(false)
+        appState.loadOlderMessagesForSelectedConversation()
+    }
+
     @ViewBuilder
     private var topHistoryLoader: some View {
         let hasMoreLocal = appState.hasMoreLocalMessagesByConversation[conversation.id] == true
-        let canLoadOlder = hasMoreLocal || (descriptor?.webLoginURL != nil && account?.isDemo == false)
+        let canLoadOlder = hasMoreLocal || (account?.isDemo == false && (
+            descriptor?.authStrategy == .qrOrPhone || descriptor?.webLoginURL != nil
+                || appState.registry.provider(for: conversation.providerID) is any LocalClientProvider
+        ))
         if canLoadOlder {
             if let endNote = appState.historyEndNoteByConversation[conversation.id] {
                 Label(endNote, systemImage: "checkmark.circle")
@@ -742,21 +760,14 @@ struct ChatDetailView: View {
                                 .monospaced()
                                 .frame(minWidth: 28)
                         }
+                        .accessibilityLabel(L("Loading earlier messages..."))
+                        .accessibilityIdentifier("chat-older-history-loading")
                     } else {
                         Color.clear
                             .frame(height: 1)
                     }
                 }
                 .padding(.bottom, 6)
-                .onAppear {
-                    guard loadedStreamConversationID == conversation.id,
-                          !isNavigatingQuote,
-                          !appState.isLoadingMessages,
-                          !appState.isLoadingOlderMessages else {
-                        return
-                    }
-                    appState.loadOlderMessagesForSelectedConversation()
-                }
             }
         }
     }
