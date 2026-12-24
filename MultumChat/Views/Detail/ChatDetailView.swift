@@ -280,6 +280,8 @@ struct ChatDetailView: View {
             }
             .sharedBackgroundVisibility(.hidden)
 
+            ToolbarSpacer(.flexible, placement: .primaryAction)
+
             if appState.isLoadingMessages || appState.isLoadingOlderMessages {
                 ToolbarItem(placement: .primaryAction) {
                     MultumSpinnerView(height: 19)
@@ -322,6 +324,10 @@ struct ChatDetailView: View {
             ToolbarItem(placement: .navigation) {
                 headerIdentity
                     .padding(.leading, 12)
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                Spacer(minLength: 0)
             }
 
             if appState.isLoadingMessages || appState.isLoadingOlderMessages {
