@@ -266,7 +266,7 @@ struct MessageBubbleView: View {
         if !fromLocal.isEmpty { return fromLocal }
         let fromPayload = message.replyToSenderName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !fromPayload.isEmpty { return fromPayload }
-        return "Quoted message"
+        return ""
     }
 
     @ViewBuilder
@@ -515,10 +515,12 @@ struct MessageBubbleView: View {
                                     .fill(message.isOutgoing ? Color.white.opacity(0.85) : Color(hex: brandHex))
                                     .frame(width: 3)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(quoteSenderDisplay)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(message.isOutgoing ? Color.white : Color(hex: brandHex))
-                                        .lineLimit(1)
+                                    if !quoteSenderDisplay.isEmpty {
+                                        Text(quoteSenderDisplay)
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(message.isOutgoing ? Color.white : Color(hex: brandHex))
+                                            .lineLimit(1)
+                                    }
                                     quoteContentPreview
                                 }
                             }

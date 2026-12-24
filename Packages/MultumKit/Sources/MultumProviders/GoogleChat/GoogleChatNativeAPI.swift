@@ -395,8 +395,48 @@ public actor GoogleChatNativeAPI {
                 }
             }
         }
-        let result = Self.applyingReadReceipts(root, to: Array(merged.values), selfID: ownID)
+        var result = Self.applyingReadReceipts(root, to: Array(merged.values), selfID: ownID)
             .sorted { $0.timestamp < $1.timestamp }
+        let missingSenderIDs = Array(Set(
+            result.compactMap { msg -> String? in
+                guard !msg.isOutgoing, msg.senderName.isEmpty, !msg.senderID.isEmpty else { return nil }
+                return msg.senderID
+            }
+        ))
+        if !missingSenderIDs.isEmpty,
+           let names = try? await memberNames(missingSenderIDs, account: account, cookies: cookies),
+           !names.isEmpty {
+            result = result.map { msg in
+                guard !msg.isOutgoing, msg.senderName.isEmpty, let resolved = names[msg.senderID], !resolved.isEmpty else {
+                    return msg
+                }
+                return Message(
+                    id: msg.id,
+                    conversationID: msg.conversationID,
+                    accountID: msg.accountID,
+                    providerID: msg.providerID,
+                    remoteID: msg.remoteID,
+                    senderID: msg.senderID,
+                    senderName: resolved,
+                    body: msg.body,
+                    subject: msg.subject,
+                    timestamp: msg.timestamp,
+                    isOutgoing: msg.isOutgoing,
+                    deliveryStatus: msg.deliveryStatus,
+                    replyToMessageID: msg.replyToMessageID,
+                    replyToSenderName: msg.replyToSenderName,
+                    replyToPreview: msg.replyToPreview,
+                    inReplyToHeader: msg.inReplyToHeader,
+                    referencesHeader: msg.referencesHeader,
+                    threadID: msg.threadID,
+                    attachments: msg.attachments,
+                    reactions: msg.reactions,
+                    isPinned: msg.isPinned,
+                    isEdited: msg.isEdited,
+                    mentions: msg.mentions
+                )
+            }
+        }
         logger.info("Google Chat history decoded messages=\(result.count, privacy: .public)")
         return result
     }
@@ -583,7 +623,11 @@ public actor GoogleChatNativeAPI {
     static func parseMessages(_ root: [Any], account: Account, conversation: Conversation, selfID: String, allowEmptyBody: Bool = false) -> [Message] {
         var messages: [Message] = [], seen: Set<String> = []
         for topic in GoogleChatWire.array(root,1).compactMap({ $0 as? [Any] }) {
-            for fields in GoogleChatWire.array(topic,7).compactMap({ $0 as? [Any] }) {
+            let topicMessages = GoogleChatWire.array(topic,7).compactMap { $0 as? [Any] }
+            var topicRootID: String?
+            var topicRootSender: String?
+            var topicRootPreview: String?
+            for fields in topicMessages {
                 let id = GoogleChatWire.string(GoogleChatWire.array(fields,1),2)
                 let rawBody = GoogleChatWire.string(fields,10)
                 let annotations = GoogleChatWire.array(fields,11).compactMap { $0 as? [Any] }
@@ -592,10 +636,113 @@ public actor GoogleChatNativeAPI {
                 let senderID = GoogleChatWire.string(GoogleChatWire.array(sender,1),1)
                 let time = GoogleChatWire.integer(fields,3)
                 guard !id.isEmpty, (!body.isEmpty || allowEmptyBody), time > 0, seen.insert(id).inserted else { continue }
-                messages.append(Message(conversationID: conversation.id, accountID: account.id, providerID: .googleChat, remoteID: "gchat-\(id)", senderID: senderID, senderName: senderID == selfID ? "You" : GoogleChatWire.string(sender,2), body: body, timestamp: Date(timeIntervalSince1970: Double(time)/1_000_000), isOutgoing: senderID == selfID, threadID: Self.messageThreadID(fields, topic: topic)))
+                let rawSenderName = GoogleChatWire.string(sender, 2).trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallbackSender = GoogleChatWire.string(sender, 3).trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedSenderName = senderID == selfID ? "You" : (!rawSenderName.isEmpty ? rawSenderName : fallbackSender)
+                let mentions = Self.extractMentions(from: body, annotations: annotations)
+                let reactions = Self.extractReactions(from: fields, selfID: selfID)
+                let replyToID: String?
+                let replyToSender: String?
+                let replyToPreview: String?
+                if let rootID = topicRootID, rootID != id {
+                    replyToID = "gchat-\(rootID)"
+                    replyToSender = topicRootSender
+                    replyToPreview = topicRootPreview
+                } else {
+                    replyToID = nil
+                    replyToSender = nil
+                    replyToPreview = nil
+                    topicRootID = id
+                    topicRootSender = resolvedSenderName.isEmpty ? nil : resolvedSenderName
+                    topicRootPreview = body.isEmpty ? nil : String(body.prefix(120))
+                }
+                messages.append(
+                    Message(
+                        conversationID: conversation.id,
+                        accountID: account.id,
+                        providerID: .googleChat,
+                        remoteID: "gchat-\(id)",
+                        senderID: senderID,
+                        senderName: resolvedSenderName,
+                        body: body,
+                        timestamp: Date(timeIntervalSince1970: Double(time)/1_000_000),
+                        isOutgoing: senderID == selfID,
+                        replyToMessageID: replyToID,
+                        replyToSenderName: replyToSender,
+                        replyToPreview: replyToPreview,
+                        threadID: Self.messageThreadID(fields, topic: topic),
+                        reactions: reactions,
+                        mentions: mentions
+                    )
+                )
             }
         }
         return applyingReadReceipts(root, to: messages, selfID: selfID).sorted { $0.timestamp < $1.timestamp }
+    }
+
+    private static func extractReactions(from fields: [Any], selfID: String) -> [MessageReaction] {
+        let summaries = GoogleChatWire.array(fields, 21).compactMap { $0 as? [Any] }
+        guard !summaries.isEmpty else { return [] }
+        var result: [MessageReaction] = []
+        for summary in summaries {
+            let emojiMsg = GoogleChatWire.array(summary, 1)
+            let emoji = GoogleChatWire.string(emojiMsg, 1).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !emoji.isEmpty else { continue }
+            let count = max(1, Int(GoogleChatWire.integer(summary, 2)))
+            let isMine = GoogleChatWire.integer(summary, 3) != 0
+            let micros = GoogleChatWire.integer(summary, 4)
+            let ts = micros > 0 ? Date(timeIntervalSince1970: Double(micros) / 1_000_000) : Date()
+            for index in 0..<count {
+                let fromMe = isMine && index == 0
+                result.append(MessageReaction(
+                    emoji: emoji,
+                    senderID: fromMe ? selfID : "gchat-rx-\(emoji)-\(index)",
+                    senderName: fromMe ? "You" : "",
+                    isFromMe: fromMe,
+                    timestamp: ts
+                ))
+            }
+        }
+        return result
+    }
+
+    private static func extractMentions(from body: String, annotations: [[Any]]) -> [MessageMention] {
+        var result: [MessageMention] = []
+        let nsBody = body as NSString
+        // Extract structured mention annotations when present (field 5 = user mention metadata).
+        for ann in annotations {
+            let start = Int(GoogleChatWire.integer(ann, 2))
+            let length = Int(GoogleChatWire.integer(ann, 3))
+            let userMention = GoogleChatWire.array(ann, 5)
+            let userID = GoogleChatWire.string(GoogleChatWire.array(userMention, 1), 1)
+            guard !userID.isEmpty, start >= 0, length > 0, start + length <= nsBody.length else { continue }
+            let display = nsBody.substring(with: NSRange(location: start, length: length))
+            result.append(MessageMention(
+                kind: .person,
+                participantID: userID,
+                displayName: display.hasPrefix("@") ? String(display.dropFirst()) : display,
+                offset: start,
+                length: length
+            ))
+        }
+        if !result.isEmpty { return result }
+        // Fallback: match plain "@First Last" tokens so contacts remain clickable.
+        let pattern = "@([A-Z][a-zA-Z0-9._-]+(?:\\s+[A-Z][a-zA-Z0-9._-]+)?)"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        for match in regex.matches(in: body, range: NSRange(location: 0, length: nsBody.length)) {
+            let fullRange = match.range
+            let nameRange = match.range(at: 1)
+            guard nameRange.location != NSNotFound else { continue }
+            let name = nsBody.substring(with: nameRange)
+            result.append(MessageMention(
+                kind: .person,
+                participantID: name,
+                displayName: name,
+                offset: fullRange.location,
+                length: fullRange.length
+            ))
+        }
+        return result
     }
 
     private static func applyingReadReceipts(_ root: [Any], to input: [Message], selfID: String) -> [Message] {

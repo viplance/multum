@@ -436,7 +436,7 @@ struct ChatDetailView: View {
             .lineLimit(1)
             .truncationMode(.tail)
             #if os(macOS)
-            .frame(maxWidth: max(120, chatAreaWidth - 230), alignment: .leading)
+            .frame(minWidth: 0, maxWidth: max(80, chatAreaWidth - 300), alignment: .leading)
             #endif
         }
     }
