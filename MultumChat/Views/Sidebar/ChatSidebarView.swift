@@ -30,7 +30,11 @@ struct ChatSidebarView: View {
     @FocusState private var isSearchFocused: Bool
 
     private var connectedDescriptors: [ProviderDescriptor] {
-        let connectedIDs = Set(appState.accounts.map(\.providerID))
+        let connectedIDs = Set(
+            appState.accounts
+                .filter { $0.isActive && !appState.isAccountDisconnected($0.id) }
+                .map(\.providerID)
+        )
         return appState.registeredDescriptors.filter { connectedIDs.contains($0.id) }
     }
 
@@ -95,6 +99,7 @@ struct ChatSidebarView: View {
                         Button {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 showingArchivedChats = true
+                                appState.isSearchingArchived = true
                             }
                         } label: {
                             ArchivedFolderRowView(
@@ -110,7 +115,10 @@ struct ChatSidebarView: View {
                     let visibleActive = Array(active.prefix(visibleChatLimit))
                     ForEach(visibleActive) { conv in
                         chatRow(for: conv)
-                            .onAppear {
+                            .onChange(of: showingArchivedChats) { _, isArchived in
+                appState.isSearchingArchived = isArchived
+            }
+            .onAppear {
                                 if conv.id == visibleActive.last?.id, visibleChatLimit < active.count {
                                     visibleChatLimit += 50
                                 }
@@ -122,7 +130,11 @@ struct ChatSidebarView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 sidebarHeaderControls
             }
+            .onChange(of: showingArchivedChats) { _, isArchived in
+                appState.isSearchingArchived = isArchived
+            }
             .onAppear {
+                appState.isSearchingArchived = showingArchivedChats
                 updateSyncSpinnerVisibility(isSyncing: !appState.visibleSyncingNotices.isEmpty)
                 #if os(macOS)
                 if swipeScrollMonitor == nil {
