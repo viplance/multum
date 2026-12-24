@@ -7,6 +7,7 @@ import MultumCore
 import MultumProviders
 
 private let outgoingLogger = Logger(subsystem: "enotix.MultumChat", category: "OutgoingMessages")
+private let reactionLogger = Logger(subsystem: "enotix.MultumChat", category: "Reactions")
 
 public struct ForwardAttachmentRef: Hashable, Codable, Sendable {
     public let messageID: UUID
@@ -3553,6 +3554,8 @@ public final class AppState {
                 try await store.finishReaction(accountID: message.accountID, remoteID: message.remoteID, operationID: operationID)
                 confirmedOwnReactions[message.id] = reaction.emoji.isEmpty ? nil : reaction
             } catch {
+                let scalars = reaction.emoji.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
+                reactionLogger.error("\(acc.providerID.rawValue, privacy: .public) reaction failed msg=\(message.remoteID, privacy: .public) conv=\(conv.remoteID, privacy: .public) emoji=\(reaction.emoji, privacy: .public) [\(scalars, privacy: .public)]: \(error.localizedDescription, privacy: .public)")
                 try? await store.finishReaction(accountID: message.accountID, remoteID: message.remoteID,
                                                 operationID: operationID, rollback: baseline)
                 lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Reaction failed: \(error.localizedDescription)"

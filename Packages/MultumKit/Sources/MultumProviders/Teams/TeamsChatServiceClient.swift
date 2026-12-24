@@ -838,7 +838,7 @@ public enum TeamsChatServiceClient: Sendable {
         return results.sorted { $0.conversation.lastMessageAt > $1.conversation.lastMessageAt }
     }
 
-    private static func extractForwardMetadata(from props: [String: Any]?) -> (author: String, timestamp: Date?)? {
+    private static func extractForwardMetadata(from props: [String: Any]?) -> (author: String, timestamp: Date?, originalMessageID: String?)? {
         guard let props else { return nil }
         let rawMeta: Any? = props["forwardMetadata"] ?? props["forwardedFrom"] ?? props["forwardmetadata"]
         let metaDict: [String: Any]?
@@ -866,7 +866,16 @@ public enum TeamsChatServiceClient: Sendable {
                     ?? (meta["timestamp"] as? String)
                     ?? (meta["createdAt"] as? String)
                 let date = rawDate.flatMap { parseISO8601($0) }
-                return (trimmed, date)
+                let rawOrigID = (meta["originalMessageId"] as? String)
+                    ?? (meta["messageId"] as? String)
+                    ?? (meta["sourceMessageId"] as? String)
+                    ?? (meta["parentMessageId"] as? String)
+                    ?? (meta["id"] as? String)
+                    ?? (props["originalMessageId"] as? String)
+                    ?? (props["forwardMessageId"] as? String)
+                let trimmedID = rawOrigID?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let origID = (trimmedID?.isEmpty == false) ? trimmedID : nil
+                return (trimmed, date, origID)
             }
         }
         return nil
@@ -924,12 +933,15 @@ public enum TeamsChatServiceClient: Sendable {
                 let parsedBody = bodyWithMentions(quote.remainingHTML, properties: props)
                 body = parsedBody.body
                 mentions = parsedBody.mentions
-                replyToID = quote.replyToID ?? (props?["quoteMessageId"] as? String)
+                var resolvedReplyToID = quote.replyToID ?? (props?["quoteMessageId"] as? String)
                 replySenderName = quote.senderName
                 replyPreview = quote.preview
 
                 if replySenderName == nil, let fwd = extractForwardMetadata(from: props) {
                     replySenderName = "Forwarded from \(fwd.author)"
+                    if resolvedReplyToID == nil {
+                        resolvedReplyToID = fwd.originalMessageID
+                    }
                     if let ts = fwd.timestamp {
                         let df = DateFormatter()
                         df.dateStyle = .medium
@@ -939,6 +951,7 @@ public enum TeamsChatServiceClient: Sendable {
                         replyPreview = ""
                     }
                 }
+                replyToID = resolvedReplyToID
 
                 let existingPayloads = Set(attachments.compactMap(\.remotePayload))
                 for inlineImg in extractInlineImages(from: quote.remainingHTML) {

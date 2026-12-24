@@ -374,7 +374,7 @@ struct MessageBubbleView: View {
                             }
                         }
                     }
-                    if message.replyToMessageID != nil {
+                    if message.replyToMessageID != nil || !(message.replyToSenderName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
                         Button {
                             onQuoteTap?()
                         } label: {

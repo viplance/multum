@@ -305,7 +305,9 @@ public final class TelegramNativeSession: @unchecked Sendable {
         guard let msgInt = Int(trimmedID), msgInt > 0 else {
             throw ProviderError.networkFailure("Invalid Telegram message ID for reaction.")
         }
-        try client.sendReaction(chatRemoteID, messageID: msgInt, emoji: emoji)
+        // Telegram's free reaction set does not accept 😂 (U+1F602) in many chats; map it to 🤣.
+        let normalizedEmoji = emoji == "😂" ? "🤣" : emoji
+        try client.sendReaction(chatRemoteID, messageID: msgInt, emoji: normalizedEmoji)
     }
 
     public func editMessage(chatRemoteID: String, messageRemoteID: String, newBody: String) throws {

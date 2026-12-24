@@ -27,7 +27,9 @@ public struct TelegramProvider: MessengerProvider {
             maxFilesPerBatch: 10,
             maxBatchTotalBytes: 2_000_000_000
         ),
-        supportedReactions: ReactionUsageStore.defaultReactions
+        supportedReactions: ReactionUsageStore.defaultReactions.map { $0 == "😂" ? "🤣" : $0 }.reduce(into: [String]()) { result, emoji in
+            if !result.contains(emoji) { result.append(emoji) }
+        }
     )
 
     public init() {}
