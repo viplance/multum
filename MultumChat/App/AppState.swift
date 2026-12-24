@@ -197,10 +197,22 @@ public final class AppState {
         didSet { rebuildSidebarConversations() }
     }
 
+    @ObservationIgnored
+    private var searchTask: Task<Void, Never>?
+
     public var searchText: String = "" {
         didSet {
+            guard searchText != oldValue else { return }
+            searchTask?.cancel()
+            ftsMatchIDs = nil
             rebuildSidebarConversations()
-            Task { await performSearch() }
+            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            searchTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                await self?.performSearch()
+            }
         }
     }
     public var selectedProviderFilter: ProviderID? = nil {
@@ -586,11 +598,13 @@ public final class AppState {
             }
         }
 
+        var prefixMatches: [Conversation] = []
         var contactMatches: [Conversation] = []
         var groupMatches: [Conversation] = []
         var todayMessageMatches: [Conversation] = []
         var historyMatches: [Conversation] = []
         let calendar = Calendar.current
+        let lowerQuery = query.lowercased()
 
         for conversation in conversations {
             if hiddenByJoin.contains(conversation.id) { continue }
@@ -613,7 +627,11 @@ public final class AppState {
                     }
                     continue
                 }
-                let matchesTitle = matcher.matches(conversation.title)
+                let hasWordPrefixMatch = conversation.title
+                    .lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .contains(where: { $0.hasPrefix(lowerQuery) })
+                let matchesTitle = hasWordPrefixMatch || matcher.matches(conversation.title)
                 let matchesSenderOrSub = matcher.matches(conversation.senderAddress ?? "")
                     || matcher.matches(conversation.subtitle ?? "")
                     || matcher.matches(account(for: conversation.accountID)?.displayName ?? "")
@@ -621,7 +639,9 @@ public final class AppState {
                 let matchesToday = matchesPreview && calendar.isDateInToday(conversation.lastMessageAt)
                 let matchesHistory = matchesPreview || fts.contains(conversation.id)
 
-                if !conversation.isGroup && (matchesTitle || matchesSenderOrSub) {
+                if hasWordPrefixMatch {
+                    prefixMatches.append(conversation)
+                } else if !conversation.isGroup && (matchesTitle || matchesSenderOrSub) {
                     contactMatches.append(conversation)
                 } else if conversation.isGroup && matchesTitle {
                     groupMatches.append(conversation)
@@ -641,7 +661,7 @@ public final class AppState {
         }
 
         if matcher != nil {
-            let ranked = contactMatches + groupMatches + todayMessageMatches + historyMatches
+            let ranked = prefixMatches + contactMatches + groupMatches + todayMessageMatches + historyMatches
             filteredConversations = ranked
             if isSearchingArchived {
                 archivedConversations = ranked.filter { $0.parentRemoteID == nil }

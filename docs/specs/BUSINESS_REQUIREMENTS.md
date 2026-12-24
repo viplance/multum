@@ -122,10 +122,12 @@ Multum Chat consolidates personal and work communications across major messaging
 ### Search Flow & Scoping
 - Search executes **non-blocking** so typing never stalls the main thread.
 - Matches are staged and ranked in order:
-  1. Direct contact names (`!isGroup`: title, sender address, subtitle, account display name).
-  2. Group chat names (`isGroup`: title).
-  3. Today's messages (matching preview with `lastMessageAt` on the current day).
-  4. Background full-history SQLite FTS5 matches (executed in a detached `.utility` task and merged in once complete).
+  1. Chats where any word in the title **starts with** the typed query (highest priority).
+  2. Direct contact names (`!isGroup`: title, sender address, subtitle, account display name — including transliteration/fuzzy matching).
+  3. Group chat names (`isGroup`: title — including transliteration/fuzzy matching).
+  4. Today's messages (matching preview with `lastMessageAt` on the current day).
+  5. Background full-history SQLite FTS5 matches (executed in a detached `.utility` task and merged in once complete).
+- Stale results from earlier keystrokes are cleared immediately on every input change (`ftsMatchIDs = nil` and previous task cancellation with 250ms debounce).
 - **Archived scoping**: Archived chats are excluded from main search. Only when the user opens the **Archived** section does search run inside Archived using the same staged flow.
 - **Filter scoping**: When `All`, `Unread`, or a specific provider filter is selected, search is restricted strictly to chats matching that active filter.
 
