@@ -93,9 +93,15 @@ public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading
         try await LinkedInNativeService.shared.react(account: account, message: message, emoji: emoji, credentials: credentials)
     }
 
+    public func deleteMessages(account: Account, conversation: Conversation, messages: [Message], credentials: AccountCredentials) async throws {
+        for message in messages {
+            try await deleteMessage(account: account, conversation: conversation, message: message, credentials: credentials)
+        }
+    }
+
     public func deleteMessage(account: Account, conversation: Conversation, message: Message, credentials: AccountCredentials) async throws {
         guard message.isOutgoing else { throw ProviderError.unsupportedCapability("Only your own LinkedIn messages can be deleted.") }
-        guard message.accountID == account.id, message.conversationID == conversation.id,
+        guard message.accountID == account.id,
               !message.remoteID.hasPrefix("local-") else {
             throw ProviderError.protocolError("LinkedIn message does not belong to this account or has not been sent yet.")
         }
@@ -104,7 +110,7 @@ public struct LinkedInProvider: LocalClientProvider, NativeAttachmentDownloading
 
     public func editMessage(account: Account, conversation: Conversation, message: Message, newBody: String, credentials: AccountCredentials) async throws {
         guard message.isOutgoing else { throw ProviderError.unsupportedCapability("Only your own LinkedIn messages can be edited.") }
-        guard message.accountID == account.id, message.conversationID == conversation.id,
+        guard message.accountID == account.id,
               !message.remoteID.hasPrefix("local-") else {
             throw ProviderError.protocolError("LinkedIn message does not belong to this account or has not been sent yet.")
         }

@@ -3699,8 +3699,11 @@ public final class AppState {
                         let credentials = keychain.load(for: acc.id)
                         switch mutation {
                         case .delete:
-                            if native { try await nativeProtocols.deleteMessages(account: acc, conversation: conv, messages: begun) }
-                            else { try await provider!.deleteMessages(account: acc, conversation: conv, messages: begun, credentials: credentials) }
+                            if native && (acc.providerID == .whatsapp || acc.providerID == .telegram) {
+                                try await nativeProtocols.deleteMessages(account: acc, conversation: conv, messages: begun)
+                            } else {
+                                try await provider!.deleteMessages(account: acc, conversation: conv, messages: begun, credentials: credentials)
+                            }
                         case .body(let text):
                             for message in begun {
                                 if native { try await nativeProtocols.editMessage(account: acc, conversation: conv, message: message, newBody: text) }

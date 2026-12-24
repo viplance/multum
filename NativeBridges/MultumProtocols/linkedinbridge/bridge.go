@@ -790,12 +790,76 @@ func (s *Session) DeleteMessage(messageID string) error {
 	if cached && original.Sender.EntityURN.ID() != self.ID() {
 		return errors.New("Only your own LinkedIn messages can be deleted")
 	}
-	if err = client.RecallMessage(ctx, urn); err != nil {
-		return apiError(err)
+	if err = s.recallMessageHTTP(ctx, messageID); err != nil {
+		if err = client.RecallMessage(ctx, urn); err != nil {
+			return apiError(err)
+		}
 	}
 	s.mu.Lock()
 	delete(s.messages, messageID)
 	s.mu.Unlock()
+	return nil
+}
+
+func (s *Session) recallMessageHTTP(ctx context.Context, messageID string) error {
+	s.mu.Lock()
+	jar := s.jar
+	ua := s.userAgent
+	s.mu.Unlock()
+	if jar == nil {
+		return errors.New("missing LinkedIn cookie jar")
+	}
+	u, _ := url.Parse("https://www.linkedin.com")
+	cookies := jar.Cookies(u)
+	csrf := ""
+	for _, c := range cookies {
+		if c.Name == "JSESSIONID" {
+			csrf = strings.Trim(c.Value, `"`)
+			break
+		}
+	}
+	if csrf == "" {
+		return errors.New("missing LinkedIn JSESSIONID")
+	}
+	payload, err := json.Marshal(map[string]string{"messageUrn": messageID})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		"https://www.linkedin.com/voyager/api/voyagerMessagingDashMessengerMessages?action=recall",
+		strings.NewReader(string(payload)),
+	)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("accept", "application/json")
+	req.Header.Set("content-type", "text/plain;charset=UTF-8")
+	req.Header.Set("csrf-token", csrf)
+	req.Header.Set("origin", "https://www.linkedin.com")
+	req.Header.Set("x-li-lang", "en_US")
+	req.Header.Set("x-li-page-instance", "urn:li:page:d_flagship3_messaging_conversation_detail;"+uuid.NewString())
+	req.Header.Set("x-restli-protocol-version", "2.0.0")
+	if ua != "" {
+		req.Header.Set("user-agent", ua)
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	httpClient := s.receiptHTTP
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("LinkedIn recall failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
 	return nil
 }
 
