@@ -517,6 +517,7 @@ struct ChatSidebarView: View {
             .joined(separator: "\n")
         return MultumSpinnerView(height: 17)
             .frame(height: 20)
+            .padding(.trailing, 8)
             .hoverTooltip(tooltip)
     }
 
