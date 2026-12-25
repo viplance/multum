@@ -1350,15 +1350,14 @@ public enum TeamsChatServiceClient: Sendable {
             let parts = horizonRaw
                 .split(separator: ";")
                 .compactMap { Int64(String($0).trimmingCharacters(in: .whitespacesAndNewlines)) }
-            if !parts.isEmpty {
-                let lastReadID = parts.count >= 3 ? max(parts[0], parts[2]) : parts[0]
+            if let lastReadID = parts.first {
                 if let lastMsgID = int64Value(lastMessage?["id"]) {
                     return lastMsgID > lastReadID
                 }
                 if let lastDate = parseISO8601(lastMessage?["originalarrivaltime"] as? String)
                     ?? parseISO8601(lastMessage?["composetime"] as? String) {
                     let lastMsgMillis = Int64((lastDate.timeIntervalSince1970 * 1000.0).rounded())
-                    return lastMsgMillis > parts[0]
+                    return lastMsgMillis > lastReadID
                 }
             }
         }
