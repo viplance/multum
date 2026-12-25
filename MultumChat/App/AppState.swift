@@ -585,7 +585,137 @@ public final class AppState {
     // Search uses staged ranking: 1) contact names, 2) group names, 3) today's
     // messages, 4) background full-history FTS matches. Archived chats are
     // excluded unless `isSearchingArchived` is true (and then only archived match).
+    @ObservationIgnored
+    private var sidebarFilterTask: Task<Void, Never>?
+
     private func rebuildSidebarConversations() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            sidebarFilterTask?.cancel()
+            rebuildSidebarConversationsSync(query: "", fts: [])
+            return
+        }
+        sidebarFilterTask?.cancel()
+        let snapshotConvs = conversations
+        let snapshotGroups = joinedContacts.groups
+        let snapshotProviderFilter = selectedProviderFilter
+        let snapshotUnreadOnly = showOnlyUnread
+        let snapshotSearchingArchived = isSearchingArchived
+        let snapshotFTS = ftsMatchIDs ?? []
+        let snapshotAccountNames = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.displayName) })
+        let snapshotQuery = query
+        sidebarFilterTask = Task { @MainActor [weak self] in
+            let computed = await Task.detached(priority: .userInitiated) {
+                Self.computeSidebarSearch(
+                    conversations: snapshotConvs,
+                    joinedGroups: snapshotGroups,
+                    providerFilter: snapshotProviderFilter,
+                    unreadOnly: snapshotUnreadOnly,
+                    searchingArchived: snapshotSearchingArchived,
+                    query: snapshotQuery,
+                    fts: snapshotFTS,
+                    accountNamesByID: snapshotAccountNames
+                )
+            }.value
+            guard !Task.isCancelled, let self,
+                  self.searchText.trimmingCharacters(in: .whitespacesAndNewlines) == snapshotQuery else { return }
+            self.filteredConversations = computed.filtered
+            self.activeConversations = computed.active
+            self.archivedConversations = computed.archived
+        }
+    }
+
+    nonisolated private static func computeSidebarSearch(
+        conversations: [Conversation],
+        joinedGroups: [JoinedContactGroup],
+        providerFilter: ProviderID?,
+        unreadOnly: Bool,
+        searchingArchived: Bool,
+        query: String,
+        fts: Set<UUID>,
+        accountNamesByID: [UUID: String]
+    ) -> (filtered: [Conversation], active: [Conversation], archived: [Conversation]) {
+        let matcher = ChatSearchMatcher(query: query)
+        let lowerQuery = query.lowercased()
+        let calendar = Calendar.current
+
+        var hiddenByJoin = Set<UUID>()
+        var unreadByPrimary: [UUID: Int] = [:]
+        var providersByPrimary: [UUID: Set<ProviderID>] = [:]
+        for group in joinedGroups {
+            let groupConvs = conversations.filter { group.contains($0) }
+            guard groupConvs.count >= 2 else { continue }
+            let primary = groupConvs.max(by: { $0.lastMessageAt < $1.lastMessageAt }) ?? groupConvs[0]
+            var totalUnread = 0
+            var provs = Set<ProviderID>()
+            for conv in groupConvs {
+                totalUnread += conv.unreadCount
+                provs.insert(conv.providerID)
+                if conv.id != primary.id { hiddenByJoin.insert(conv.id) }
+            }
+            unreadByPrimary[primary.id] = totalUnread
+            providersByPrimary[primary.id] = provs
+        }
+
+        var prefixMatches: [Conversation] = []
+        var contactMatches: [Conversation] = []
+        var groupMatches: [Conversation] = []
+        var todayMessageMatches: [Conversation] = []
+        var historyMatches: [Conversation] = []
+        var archivedAll: [Conversation] = []
+
+        for conversation in conversations {
+            if hiddenByJoin.contains(conversation.id) { continue }
+            if conversation.isArchived && conversation.parentRemoteID == nil {
+                archivedAll.append(conversation)
+            }
+            if let filter = providerFilter {
+                let provs = providersByPrimary[conversation.id] ?? [conversation.providerID]
+                if !provs.contains(filter) { continue }
+            }
+            if unreadOnly {
+                let total = unreadByPrimary[conversation.id] ?? conversation.unreadCount
+                if total == 0 { continue }
+            }
+            if searchingArchived != conversation.isArchived { continue }
+
+            let hasWordPrefixMatch = conversation.title
+                .lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .contains(where: { $0.hasPrefix(lowerQuery) })
+            if hasWordPrefixMatch {
+                prefixMatches.append(conversation)
+                continue
+            }
+            let matchesTitle = matcher.matches(conversation.title)
+            if !conversation.isGroup {
+                if matchesTitle
+                    || matcher.matches(conversation.senderAddress ?? "")
+                    || matcher.matches(conversation.subtitle ?? "")
+                    || matcher.matches(accountNamesByID[conversation.accountID] ?? "") {
+                    contactMatches.append(conversation)
+                    continue
+                }
+            } else if matchesTitle {
+                groupMatches.append(conversation)
+                continue
+            }
+            let matchesPreview = matcher.matches(conversation.lastMessagePreview)
+            if matchesPreview && calendar.isDateInToday(conversation.lastMessageAt) {
+                todayMessageMatches.append(conversation)
+            } else if matchesPreview || fts.contains(conversation.id) {
+                historyMatches.append(conversation)
+            }
+        }
+
+        let ranked = prefixMatches + contactMatches + groupMatches + todayMessageMatches + historyMatches
+        if searchingArchived {
+            return (ranked, [], ranked.filter { $0.parentRemoteID == nil })
+        }
+        return (ranked, ranked.filter { $0.parentRemoteID == nil }, archivedAll)
+    }
+
+    private func rebuildSidebarConversationsSync(query: String, fts: Set<UUID>) {
         let perfStart = CFAbsoluteTimeGetCurrent()
         defer {
             let elapsedMs = (CFAbsoluteTimeGetCurrent() - perfStart) * 1000
@@ -593,9 +723,7 @@ public final class AppState {
                 perfLogger.warning("rebuildSidebarConversations took \(elapsedMs, format: .fixed(precision: 1))ms convs=\(self.conversations.count) active=\(self.activeConversations.count) archived=\(self.archivedConversations.count) hasSearch=\(!self.searchText.isEmpty)")
             }
         }
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let matcher = query.isEmpty ? nil : ChatSearchMatcher(query: query)
-        let fts = ftsMatchIDs ?? []
         var filtered: [Conversation] = []
         var active: [Conversation] = []
         var archived: [Conversation] = []
