@@ -58,6 +58,7 @@ struct ChatDetailView: View {
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
     @State private var isMessageStreamScrolling = false
+    @State private var showScrollToBottomButton = false
     @State private var bottomScrollTask: Task<Void, Never>?
     @State private var sendScrollRequest = UUID()
     @State private var visibleReactionMessageIDs: Set<UUID> = []
@@ -838,6 +839,15 @@ struct ChatDetailView: View {
                     appState.setSelectedChatNearBottom(nearBottom)
                 }
             }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                let distanceFromBottom = geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height)
+                return geo.containerSize.height > 0 && distanceFromBottom > geo.containerSize.height
+            } action: { _, shouldShow in
+                guard showScrollToBottomButton != shouldShow else { return }
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    showScrollToBottomButton = shouldShow
+                }
+            }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentSize.height
             } action: { oldHeight, newHeight in
@@ -887,6 +897,36 @@ struct ChatDetailView: View {
                 }
             }
             .onDisappear { bottomScrollTask?.cancel() }
+            .overlay(alignment: .bottomTrailing) {
+                if showScrollToBottomButton {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            showScrollToBottomButton = false
+                        }
+                        quoteNavigationTask?.cancel()
+                        isNavigatingQuote = false
+                        highlightedQuoteTargetID = nil
+                        scheduleStickyBottomScroll(proxy: proxy, animated: true)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 34, height: 34)
+                            .background(.regularMaterial, in: Circle())
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                            )
+                            .shadow(color: .black.opacity(0.16), radius: 6, x: 0, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Scroll to bottom")
+                    .accessibilityLabel("Scroll to bottom")
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+            }
         }
         // Recreate the reader as well as its scroll view. A proxy and pending
         // initial layout must never carry over from the previously selected chat.
@@ -928,6 +968,7 @@ struct ChatDetailView: View {
     }
 
     private func scheduleInitialBottomScroll(proxy: ScrollViewProxy) {
+        showScrollToBottomButton = false
         appState.setSelectedChatNearBottom(true)
         scheduleStickyBottomScroll(proxy: proxy, animated: false)
     }
