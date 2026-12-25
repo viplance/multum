@@ -17,26 +17,74 @@ private struct PendingComposerAttachment: Identifiable, Equatable {
     let isImage: Bool
 }
 
+private final class VisibleReactionTracker {
+    var messageIDs: Set<UUID> = []
+
+    func update(visible: Bool, ids: Set<UUID>) {
+        if visible {
+            messageIDs.formUnion(ids)
+        } else {
+            messageIDs.subtract(ids)
+        }
+    }
+
+    func removeAll() {
+        messageIDs.removeAll()
+    }
+}
+
 private final class ScrollPerfTracer {
     static let logger = Logger(subsystem: "enotix.MultumChat", category: "ScrollTrace")
+    static let signposter = OSSignposter(logger: logger)
     var scrollStartTime: CFAbsoluteTime = 0
+    var activeSignpost: OSSignpostIntervalState?
     var bodyEvalCount = 0
     var rowEvalCount = 0
     var visibleIDChanges = 0
+    var visibilityChanges = 0
     var nearBottomChanges = 0
     var nearTopChanges = 0
     var heightChanges = 0
+    var maxHeightDelta: CGFloat = 0
     var lastHeightLogTime: CFAbsoluteTime = 0
     var isScrolling = false
     var visibleMessageGroupID: UUID?
+    var isRestoringOlderHistoryAnchor = false
+    var pendingPrependAnchorID: UUID?
+    var pendingPrependOldHeight: CGFloat = 0
+
+    func beginScroll(phase: String, groupCount: Int) {
+        guard !isScrolling else { return }
+        isScrolling = true
+        scrollStartTime = CFAbsoluteTimeGetCurrent()
+        resetCounters()
+        activeSignpost = Self.signposter.beginInterval("ChatScroll")
+        Self.logger.warning("scrollStart phase=\(phase, privacy: .public) groups=\(groupCount)")
+    }
+
+    func endScroll() {
+        guard isScrolling else { return }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - scrollStartTime) * 1000
+        if let state = activeSignpost {
+            Self.signposter.endInterval("ChatScroll", state)
+            activeSignpost = nil
+        }
+        Self.logger.warning(
+            "scrollEnd ms=\(Int(elapsedMs)) bodyEvals=\(self.bodyEvalCount) rowEvals=\(self.rowEvalCount) visibleIDChanges=\(self.visibleIDChanges) visibilityChanges=\(self.visibilityChanges) heightChanges=\(self.heightChanges) maxHeightDelta=\(Int(self.maxHeightDelta)) nearBottomChg=\(self.nearBottomChanges) nearTopChg=\(self.nearTopChanges)"
+        )
+        isScrolling = false
+        resetCounters()
+    }
 
     func resetCounters() {
         bodyEvalCount = 0
         rowEvalCount = 0
         visibleIDChanges = 0
+        visibilityChanges = 0
         nearBottomChanges = 0
         nearTopChanges = 0
         heightChanges = 0
+        maxHeightDelta = 0
     }
 }
 
@@ -57,11 +105,10 @@ struct ChatDetailView: View {
     @State private var isFileImporterPresented: Bool = false
     @State private var pendingAttachments: [PendingComposerAttachment] = []
     @State private var loadedStreamConversationID: UUID?
-    @State private var isMessageStreamScrolling = false
     @State private var showScrollToBottomButton = false
     @State private var bottomScrollTask: Task<Void, Never>?
     @State private var sendScrollRequest = UUID()
-    @State private var visibleReactionMessageIDs: Set<UUID> = []
+    @State private var visibleReactions = VisibleReactionTracker()
     @State private var reactionRevealRequest: (messageID: UUID, token: UUID)?
     @State private var isConversationInformationPresented = false
     @State private var quoteNavigationTask: Task<Void, Never>?
@@ -78,9 +125,6 @@ struct ChatDetailView: View {
     @State private var isSendProviderMenuPresented = false
     @State private var cachedDisplayGroups: [MessageDisplayGroup] = []
     @State private var cachedQuoteMap: [String: Message] = [:]
-    @State private var isRestoringOlderHistoryAnchor = false
-    @State private var pendingPrependAnchorID: UUID?
-    @State private var pendingPrependOldHeight: CGFloat = 0
     @State private var scrollPerf = ScrollPerfTracer()
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
@@ -148,7 +192,7 @@ struct ChatDetailView: View {
             preferredID: scrollPerf.visibleMessageGroupID
         )
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
-        ScrollPerfTracer.logger.warning("rebuildCaches ms=\(String(format: "%.2f", elapsedMs)) msgs=\(messages.count) groups=\(cachedDisplayGroups.count)")
+        ScrollPerfTracer.logger.warning("rebuildCaches ms=\(String(format: "%.2f", elapsedMs), privacy: .public) msgs=\(messages.count) groups=\(cachedDisplayGroups.count)")
     }
 
     private var messagesByRemoteID: [String: Message] {
@@ -267,7 +311,7 @@ struct ChatDetailView: View {
         }
         #endif
         .onChange(of: conversation.id) { _, _ in
-            visibleReactionMessageIDs.removeAll()
+            visibleReactions.removeAll()
             reactionRevealRequest = nil
             clearSelection()
             consumeStagedDraftIfNeeded()
@@ -291,7 +335,7 @@ struct ChatDetailView: View {
                 try await Task.sleep(for: .seconds(1))
                 while !Task.isCancelled {
                     await appState.refreshVisibleReactions(
-                        conversationID: conversation.id, visibleMessageIDs: visibleReactionMessageIDs
+                        conversationID: conversation.id, visibleMessageIDs: visibleReactions.messageIDs
                     )
                     let constrained = ProcessInfo.processInfo.isLowPowerModeEnabled
                         || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
@@ -796,26 +840,17 @@ struct ChatDetailView: View {
                 return true
             }
             #endif
-            .environment(\.chatIsScrolling, isMessageStreamScrolling)
             .onScrollPhaseChange { oldPhase, phase, context in
                 let wasUserScrolling = oldPhase == .tracking || oldPhase == .interacting || oldPhase == .decelerating
-                isMessageStreamScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-                if isMessageStreamScrolling {
-                    if !scrollPerf.isScrolling {
-                        scrollPerf.isScrolling = true
-                        scrollPerf.scrollStartTime = CFAbsoluteTimeGetCurrent()
-                        scrollPerf.resetCounters()
-                        ScrollPerfTracer.logger.warning("scrollStart phase=\(String(describing: phase)) groups=\(cachedDisplayGroups.count)")
-                    }
+                let nowScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                if nowScrolling {
+                    scrollPerf.beginScroll(phase: String(describing: phase), groupCount: cachedDisplayGroups.count)
                     quoteNavigationTask?.cancel()
                     isNavigatingQuote = false
                     highlightedQuoteTargetID = nil
                 }
                 if phase == .idle, wasUserScrolling {
-                    let elapsedMs = (CFAbsoluteTimeGetCurrent() - scrollPerf.scrollStartTime) * 1000
-                    ScrollPerfTracer.logger.warning("scrollEnd ms=\(Int(elapsedMs)) bodyEvals=\(scrollPerf.bodyEvalCount) rowEvals=\(scrollPerf.rowEvalCount) visibleIDChanges=\(scrollPerf.visibleIDChanges) heightChanges=\(scrollPerf.heightChanges) nearBottomChg=\(scrollPerf.nearBottomChanges) nearTopChg=\(scrollPerf.nearTopChanges)")
-                    scrollPerf.isScrolling = false
-                    scrollPerf.resetCounters()
+                    scrollPerf.endScroll()
                 }
                 if phase == .idle, wasUserScrolling, !isNavigatingQuote {
                     let geometry = context.geometry
@@ -853,9 +888,9 @@ struct ChatDetailView: View {
             } action: { _, nearBottom in
                 // Only a user scroll may release the bottom anchor. Layout changes
                 // (reactions, reply composer, lazy row measurement) are not scrolling intent.
-                guard isMessageStreamScrolling else { return }
+                guard scrollPerf.isScrolling else { return }
                 if appState.isSelectedChatNearBottom != nearBottom {
-                    if scrollPerf.isScrolling { scrollPerf.nearBottomChanges += 1 }
+                    scrollPerf.nearBottomChanges += 1
                     appState.setSelectedChatNearBottom(nearBottom)
                 }
             }
@@ -873,24 +908,28 @@ struct ChatDetailView: View {
             } action: { oldHeight, newHeight in
                 if scrollPerf.isScrolling {
                     scrollPerf.heightChanges += 1
+                    let delta = abs(newHeight - oldHeight)
+                    if delta > scrollPerf.maxHeightDelta {
+                        scrollPerf.maxHeightDelta = delta
+                    }
                     let now = CFAbsoluteTimeGetCurrent()
-                    if abs(newHeight - oldHeight) > 10, now - scrollPerf.lastHeightLogTime > 0.25 {
+                    if delta > 10, now - scrollPerf.lastHeightLogTime > 0.25 {
                         scrollPerf.lastHeightLogTime = now
                         ScrollPerfTracer.logger.warning("contentHeight \(Int(oldHeight))->\(Int(newHeight)) delta=\(Int(newHeight - oldHeight))")
                     }
                 }
-                let baselineHeight = pendingPrependOldHeight > 0 ? pendingPrependOldHeight : oldHeight
-                guard let anchorID = pendingPrependAnchorID,
+                let baselineHeight = scrollPerf.pendingPrependOldHeight > 0 ? scrollPerf.pendingPrependOldHeight : oldHeight
+                guard let anchorID = scrollPerf.pendingPrependAnchorID,
                       newHeight > baselineHeight + 100 else { return }
-                pendingPrependAnchorID = nil
-                pendingPrependOldHeight = 0
+                scrollPerf.pendingPrependAnchorID = nil
+                scrollPerf.pendingPrependOldHeight = 0
                 scroll(to: anchorID, anchor: .top, proxy: proxy, animated: false)
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top <= 400
             } action: { _, nearTop in
-                guard isMessageStreamScrolling else { return }
-                if scrollPerf.isScrolling { scrollPerf.nearTopChanges += 1 }
+                guard scrollPerf.isScrolling else { return }
+                scrollPerf.nearTopChanges += 1
                 requestOlderHistoryAtTop(nearTop, currentContentHeight: 0)
             }
             .onAppear {
@@ -1001,7 +1040,7 @@ struct ChatDetailView: View {
             await Task.yield()
             guard !Task.isCancelled,
                   appState.selectedConversationID == targetConversationID,
-                  !isMessageStreamScrolling, !isNavigatingQuote,
+                  !scrollPerf.isScrolling, !isNavigatingQuote,
                   appState.isSelectedChatNearBottom, !appState.messages.isEmpty else { return }
             scrollToStreamBottom(proxy: proxy, animated: animated)
         }
@@ -1025,17 +1064,18 @@ struct ChatDetailView: View {
 
     private func requestOlderHistoryAtTop(_ nearTop: Bool, currentContentHeight: CGFloat) {
         guard nearTop, loadedStreamConversationID == conversation.id,
-              !isNavigatingQuote, !isRestoringOlderHistoryAnchor,
+              !isNavigatingQuote, !scrollPerf.isRestoringOlderHistoryAnchor,
               !appState.messages.isEmpty else { return }
-        pendingPrependAnchorID = scrollPerf.visibleMessageGroupID ?? cachedDisplayGroups.first?.id
-        pendingPrependOldHeight = currentContentHeight
-        Logger(subsystem: "enotix.MultumChat", category: "ScrollTrace").warning("requestOlder count=\(appState.messages.count) oldH=\(Int(currentContentHeight)) anchor=\(pendingPrependAnchorID?.uuidString.prefix(6) ?? "nil")")
-        isRestoringOlderHistoryAnchor = true
+        scrollPerf.pendingPrependAnchorID = scrollPerf.visibleMessageGroupID ?? cachedDisplayGroups.first?.id
+        scrollPerf.pendingPrependOldHeight = currentContentHeight
+        let anchorLabel = scrollPerf.pendingPrependAnchorID?.uuidString.prefix(6).description ?? "nil"
+        ScrollPerfTracer.logger.warning("requestOlder count=\(appState.messages.count) oldH=\(Int(currentContentHeight)) anchor=\(anchorLabel, privacy: .public)")
+        scrollPerf.isRestoringOlderHistoryAnchor = true
         appState.setSelectedChatNearBottom(false)
         appState.loadOlderMessagesForSelectedConversation()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
-            isRestoringOlderHistoryAnchor = false
+            scrollPerf.isRestoringOlderHistoryAnchor = false
         }
     }
 
@@ -1577,12 +1617,11 @@ struct ChatDetailView: View {
     }
 
     private func handleVisibilityChange(visible: Bool, group: MessageDisplayGroup) {
-        let ids = Set(group.messages.map(\.id))
-        if visible {
-            visibleReactionMessageIDs.formUnion(ids)
-        } else {
-            visibleReactionMessageIDs.subtract(ids)
+        if scrollPerf.isScrolling {
+            scrollPerf.visibilityChanges += 1
         }
+        let ids = Set(group.messages.map(\.id))
+        visibleReactions.update(visible: visible, ids: ids)
     }
 
     private func handleDownloadAttachment(_ att: MessageAttachment, msg: Message, sourceByID: [UUID: Message]) {

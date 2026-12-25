@@ -6,6 +6,10 @@ import UniformTypeIdentifiers
 import AppKit
 #endif
 
+private final class SidebarInteractionState {
+    var hoveredConversationID: UUID?
+}
+
 struct ChatSidebarView: View {
     private struct RecoveryTarget: Identifiable {
         let account: Account
@@ -22,7 +26,7 @@ struct ChatSidebarView: View {
     @State private var dropTargetedConversationID: UUID? = nil
     @State private var swipedConversationID: UUID? = nil
     @State private var visibleChatLimit = 80
-    @State private var hoveredConversationID: UUID? = nil
+    @State private var interactionState = SidebarInteractionState()
     @State private var swipeScrollMonitor: Any? = nil
     @State private var showSyncSpinner = false
     @State private var syncSpinnerShownAt: Date? = nil
@@ -115,10 +119,7 @@ struct ChatSidebarView: View {
                     let visibleActive = Array(active.prefix(visibleChatLimit))
                     ForEach(visibleActive) { conv in
                         chatRow(for: conv)
-                            .onChange(of: showingArchivedChats) { _, isArchived in
-                appState.isSearchingArchived = isArchived
-            }
-            .onAppear {
+                            .onAppear {
                                 if conv.id == visibleActive.last?.id, visibleChatLimit < active.count {
                                     visibleChatLimit += 50
                                 }
@@ -139,7 +140,7 @@ struct ChatSidebarView: View {
                 #if os(macOS)
                 if swipeScrollMonitor == nil {
                     swipeScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                        guard let rowID = hoveredConversationID else { return event }
+                        guard let rowID = interactionState.hoveredConversationID else { return event }
                         let dx = event.scrollingDeltaX
                         let dy = event.scrollingDeltaY
                         guard abs(dx) > abs(dy) * 0.9, abs(dx) > 4 else { return event }
@@ -706,9 +707,9 @@ struct ChatSidebarView: View {
         }
         .onHover { hovering in
             if hovering {
-                hoveredConversationID = conv.id
-            } else if hoveredConversationID == conv.id {
-                hoveredConversationID = nil
+                interactionState.hoveredConversationID = conv.id
+            } else if interactionState.hoveredConversationID == conv.id {
+                interactionState.hoveredConversationID = nil
             }
         }
         .simultaneousGesture(
