@@ -1334,19 +1334,52 @@ public enum TeamsChatServiceClient: Sendable {
     ) -> Bool {
         if let rawFrom = lastMessage?["from"] as? String,
            let normalizedSelf = selfMRI.map(extractMRI(from:))?.lowercased(),
-           !normalizedSelf.isEmpty,
-           extractMRI(from: rawFrom).lowercased() == normalizedSelf {
-            return false
+           !normalizedSelf.isEmpty {
+            let senderMRI = extractMRI(from: rawFrom).lowercased()
+            if senderMRI == normalizedSelf {
+                return false
+            }
+            let bareSelf = stripMRIPrefix(normalizedSelf)
+            let bareSender = stripMRIPrefix(senderMRI)
+            if !bareSelf.isEmpty, bareSender == bareSelf {
+                return false
+            }
         }
 
-        if let horizonRaw = properties?["consumptionhorizon"] as? String,
-           let firstHorizonPart = horizonRaw.split(separator: ";").first,
-           let lastReadID = Int64(String(firstHorizonPart).trimmingCharacters(in: .whitespacesAndNewlines)),
-           let lastMsgID = int64Value(lastMessage?["id"]) {
-            return lastMsgID > lastReadID
+        if let horizonRaw = propertyValue(in: properties, key: "consumptionhorizon") as? String {
+            let parts = horizonRaw
+                .split(separator: ";")
+                .compactMap { Int64(String($0).trimmingCharacters(in: .whitespacesAndNewlines)) }
+            if !parts.isEmpty {
+                let lastReadID = parts.count >= 3 ? max(parts[0], parts[2]) : parts[0]
+                if let lastMsgID = int64Value(lastMessage?["id"]) {
+                    return lastMsgID > lastReadID
+                }
+                if let lastDate = parseISO8601(lastMessage?["originalarrivaltime"] as? String)
+                    ?? parseISO8601(lastMessage?["composetime"] as? String) {
+                    let lastMsgMillis = Int64((lastDate.timeIntervalSince1970 * 1000.0).rounded())
+                    return lastMsgMillis > parts[0]
+                }
+            }
         }
 
-        return (properties?["isread"] as? String)?.lowercased() == "false"
+        return (propertyValue(in: properties, key: "isread") as? String)?.lowercased() == "false"
+    }
+
+    private static func stripMRIPrefix(_ mri: String) -> String {
+        for prefix in ["8:orgid:", "8:live:", "8:teamsvisitor:", "8:guest:"] {
+            if mri.hasPrefix(prefix) {
+                return String(mri.dropFirst(prefix.count))
+            }
+        }
+        return mri
+    }
+
+    private static func propertyValue(in properties: [String: Any]?, key: String) -> Any? {
+        guard let properties else { return nil }
+        if let direct = properties[key] { return direct }
+        let target = key.lowercased()
+        return properties.first { $0.key.lowercased() == target }?.value
     }
 
     private static func int64Value(_ value: Any?) -> Int64? {
