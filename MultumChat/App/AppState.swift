@@ -8,6 +8,7 @@ import MultumProviders
 
 private let outgoingLogger = Logger(subsystem: "enotix.MultumChat", category: "OutgoingMessages")
 private let reactionLogger = Logger(subsystem: "enotix.MultumChat", category: "Reactions")
+private let perfLogger = Logger(subsystem: "enotix.MultumChat", category: "Perf")
 
 public struct ForwardAttachmentRef: Hashable, Codable, Sendable {
     public let messageID: UUID
@@ -582,6 +583,13 @@ public final class AppState {
     // messages, 4) background full-history FTS matches. Archived chats are
     // excluded unless `isSearchingArchived` is true (and then only archived match).
     private func rebuildSidebarConversations() {
+        let perfStart = CFAbsoluteTimeGetCurrent()
+        defer {
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - perfStart) * 1000
+            if elapsedMs >= 50 {
+                perfLogger.warning("rebuildSidebarConversations took \(elapsedMs, format: .fixed(precision: 1))ms convs=\(self.conversations.count) active=\(self.activeConversations.count) archived=\(self.archivedConversations.count) hasSearch=\(!self.searchText.isEmpty)")
+            }
+        }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let matcher = query.isEmpty ? nil : ChatSearchMatcher(query: query)
         let fts = ftsMatchIDs ?? []
@@ -4118,6 +4126,7 @@ public final class AppState {
 
     private func performSearch() async {
         guard let store else { return }
+        let perfStart = CFAbsoluteTimeGetCurrent()
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty {
             ftsMatchIDs = nil
@@ -4134,6 +4143,10 @@ public final class AppState {
         let ids = await Task.detached(priority: .utility) {
             try? await store.searchConversationIDs(queries: queries)
         }.value
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - perfStart) * 1000
+        if elapsedMs >= 50 {
+            perfLogger.warning("performSearch took \(elapsedMs, format: .fixed(precision: 1))ms queryLen=\(q.count) matches=\(ids?.count ?? 0)")
+        }
         guard !Task.isCancelled, searchText.trimmingCharacters(in: .whitespacesAndNewlines) == q else { return }
         ftsMatchIDs = ids
         rebuildSidebarConversations()

@@ -52,7 +52,7 @@ enum GoogleChatProtoResponse {
         case "list_messages": schema = "messages"
         case "create_topic": schema = "createdTopic"
         case "create_dm": schema = "createdDM"
-        case "create_message", "update_message": schema = "createdMessage"
+        case "create_message", "update_message", "edit_message": schema = "createdMessage"
         case "mark_group_readstate": schema = "markedRead"
         case "update_reaction": schema = "updatedReaction"
         case "get_user_presence": schema = "presences"

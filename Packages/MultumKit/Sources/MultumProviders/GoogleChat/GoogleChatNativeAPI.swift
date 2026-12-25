@@ -573,7 +573,7 @@ public actor GoogleChatNativeAPI {
         let body = GoogleChatWire.bytes(100, GoogleChatWire.header)
             + GoogleChatWire.bytes(1, messageID)
             + GoogleChatWire.string(2, newBody)
-        _ = try await rpc("update_message", body: body, account: account, cookies: cookies, readOnly: false)
+        _ = try await rpc("edit_message", body: body, account: account, cookies: cookies, readOnly: false)
     }
 
     public func updateReaction(
