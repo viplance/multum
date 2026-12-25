@@ -1,5 +1,8 @@
 import SwiftUI
 import MultumCore
+#if os(macOS)
+import AppKit
+#endif
 
 struct ForwardPickerSheet: View {
     @Environment(AppState.self) private var appState
@@ -11,6 +14,9 @@ struct ForwardPickerSheet: View {
     @State private var searchText = ""
     @State private var selectedProvider: ProviderID? = nil
     @State private var selectedRecipientIDs: Set<UUID> = []
+    #if os(macOS)
+    @State private var outsideClickMonitor: Any?
+    #endif
 
     private var connectedDescriptors: [ProviderDescriptor] {
         let connectedIDs = Set(appState.accounts.map(\.providerID))
@@ -19,34 +25,64 @@ struct ForwardPickerSheet: View {
 
     private var filteredConversations: [Conversation] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matcher = query.isEmpty ? nil : ChatSearchMatcher(query: query)
-        return appState.conversations.filter { conv in
+        let base = appState.conversations.filter { conv in
             if let selectedProvider, conv.providerID != selectedProvider {
                 return false
             }
-            if let matcher {
-                if !matcher.matches(title: conv.title, preview: conv.lastMessagePreview) &&
-                   !matcher.matches(conv.senderAddress ?? "") &&
-                   !matcher.matches(conv.subtitle ?? "") {
-                    return false
-                }
-            }
             return true
         }
+        guard !query.isEmpty else { return base }
+
+        let lowerQuery = query.lowercased()
+        let matcher = ChatSearchMatcher(query: query)
+        var prefixMatches: [Conversation] = []
+        var otherMatches: [Conversation] = []
+        for conv in base {
+            let hasWordPrefixMatch = conv.title
+                .lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .contains(where: { $0.hasPrefix(lowerQuery) })
+            if hasWordPrefixMatch {
+                prefixMatches.append(conv)
+            } else if matcher.matches(conv.title) {
+                otherMatches.append(conv)
+            }
+        }
+        return prefixMatches + otherMatches
     }
 
-    private var summarySubtitle: String {
-        let msgCount = payload.messageIDs.count
+    private var forwardedMessages: [Message] {
+        let ids = Set(payload.messageIDs)
+        return appState.messages.filter { ids.contains($0.id) }
+    }
+
+    private var forwardedAttachments: [MessageAttachment] {
         let msgSet = Set(payload.messageIDs)
-        let fileCount = payload.attachments.filter { !msgSet.contains($0.messageID) }.count
-        var parts: [String] = []
-        if msgCount > 0 {
-            parts.append(msgCount == 1 ? "1 message" : "\(msgCount) messages")
+        let standaloneRefs = payload.attachments.filter { !msgSet.contains($0.messageID) }
+        var result: [MessageAttachment] = []
+        let messagesByID = Dictionary(uniqueKeysWithValues: appState.messages.map { ($0.id, $0) })
+        for msg in forwardedMessages {
+            result.append(contentsOf: msg.attachments)
         }
-        if fileCount > 0 {
-            parts.append(fileCount == 1 ? "1 file" : "\(fileCount) files")
+        for ref in standaloneRefs {
+            if let att = messagesByID[ref.messageID]?.attachments.first(where: { $0.id == ref.attachmentID }) {
+                result.append(att)
+            }
         }
-        return parts.isEmpty ? "Selected items" : parts.joined(separator: ", ")
+        return result
+    }
+
+    private var previewText: String {
+        for msg in forwardedMessages {
+            let trimmed = msg.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        if let firstAtt = forwardedAttachments.first {
+            return firstAtt.filename.isEmpty ? firstAtt.mimeType : firstAtt.filename
+        }
+        return ""
     }
 
     var body: some View {
@@ -55,31 +91,17 @@ struct ForwardPickerSheet: View {
             PopupHeaderView(title: L("Forward to")) { dismiss() }
             Divider()
             #endif
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Forward to")
-                        .font(.headline)
-                    Text(summarySubtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+
+            forwardPreviewBar
 
             Divider()
 
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextField("Search chats & emails", text: $searchText)
+                    TextField(L("Search chats"), text: $searchText)
                         .textFieldStyle(.plain)
                     if !searchText.isEmpty {
                         Button {
@@ -94,20 +116,27 @@ struct ForwardPickerSheet: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.12)))
+                .frame(minWidth: 140)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        providerChip(title: "All", colorHex: nil, isSelected: selectedProvider == nil) {
-                            selectedProvider = nil
-                        }
                         ForEach(connectedDescriptors) { desc in
-                            providerChip(
-                                title: desc.shortName,
-                                colorHex: desc.brandColorHex,
-                                isSelected: selectedProvider == desc.id
-                            ) {
-                                selectedProvider = (selectedProvider == desc.id) ? nil : desc.id
+                            let isSelected = selectedProvider == desc.id
+                            Button {
+                                selectedProvider = isSelected ? nil : desc.id
+                            } label: {
+                                MessengerBadgeView(
+                                    descriptor: desc,
+                                    fallbackID: desc.id,
+                                    size: 24,
+                                    isDimmed: appState.isProviderDisconnected(desc.id)
+                                )
+                                .saturation(selectedProvider == nil || isSelected ? 1.0 : 0.0)
+                                .opacity(selectedProvider == nil || isSelected ? 1.0 : 0.65)
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(desc.displayName)
+                            .hoverTooltip(desc.displayName)
                         }
                     }
                 }
@@ -131,9 +160,6 @@ struct ForwardPickerSheet: View {
                 List(filteredConversations) { conv in
                     let isSelected = selectedRecipientIDs.contains(conv.id)
                     let desc = appState.registry.descriptor(for: conv.providerID)
-                    let accountName = appState.hasMultipleAccounts(for: conv.providerID)
-                        ? appState.account(for: conv.accountID)?.displayName
-                        : nil
 
                     Button {
                         if isSelected {
@@ -159,20 +185,10 @@ struct ForwardPickerSheet: View {
                                     .offset(x: 2, y: 2)
                             }
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(conv.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text(
-                                    [desc?.displayName ?? conv.providerID.rawValue, accountName]
-                                        .compactMap { $0 }
-                                        .joined(separator: " · ")
-                                )
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text(conv.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
-                            }
 
                             Spacer()
                         }
@@ -211,21 +227,86 @@ struct ForwardPickerSheet: View {
         }
         #if os(macOS)
         .frame(width: 440, height: 520)
+        .onAppear {
+            if outsideClickMonitor == nil {
+                outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+                    if let window = event.window, window.attachedSheet != nil {
+                        dismiss()
+                    }
+                    return event
+                }
+            }
+        }
+        .onDisappear {
+            if let monitor = outsideClickMonitor {
+                NSEvent.removeMonitor(monitor)
+                outsideClickMonitor = nil
+            }
+        }
         #endif
     }
 
-    private func providerChip(title: String, colorHex: String?, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(isSelected ? (colorHex.map { Color(hex: $0) } ?? Color.accentColor) : Color.secondary.opacity(0.14))
-                )
-                .foregroundStyle(isSelected ? .white : .primary)
+    private var forwardPreviewBar: some View {
+        HStack(spacing: 10) {
+            if !forwardedAttachments.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(Array(forwardedAttachments.prefix(3))) { att in
+                        attachmentPreviewThumbnail(att)
+                    }
+                }
+            }
+            if !previewText.isEmpty {
+                Text(previewText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 0)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private func attachmentPreviewThumbnail(_ att: MessageAttachment) -> some View {
+        let isImage = att.mimeType.hasPrefix("image/")
+        let thumbPath = att.thumbnailPath ?? (isImage ? att.localPath : nil)
+        #if os(macOS)
+        if let path = thumbPath, let image = NSImage(contentsOfFile: path) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        } else {
+            attachmentIconPlaceholder(for: att.mimeType)
+        }
+        #else
+        if let path = thumbPath, let image = UIImage(contentsOfFile: path) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        } else {
+            attachmentIconPlaceholder(for: att.mimeType)
+        }
+        #endif
+    }
+
+    private func attachmentIconPlaceholder(for mimeType: String) -> some View {
+        let symbol: String = {
+            if mimeType.hasPrefix("image/") { return "photo" }
+            if mimeType.hasPrefix("video/") { return "film" }
+            if mimeType.hasPrefix("audio/") { return "waveform" }
+            return "doc"
+        }()
+        return Image(systemName: symbol)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(width: 32, height: 32)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.14)))
     }
 }
