@@ -174,7 +174,7 @@ private let ntgConnectionChangeTrampoline: @convention(c) (
     let ctx = Unmanaged<NTGCallCallbackContext>.fromOpaque(userData).takeUnretainedValue()
     let state = Int32(truncatingIfNeeded: packedInfo & 0xFFFF_FFFF)
     let kind = Int32(truncatingIfNeeded: packedInfo >> 32)
-    voipLogger.info("ntgcalls connection state=\(state, privacy: .public) kind=\(kind, privacy: .public) callID=\(ctx.callID, privacy: .public)")
+    voipLogger.warning("ntgcalls connection state=\(state, privacy: .public) kind=\(kind, privacy: .public) callID=\(ctx.callID, privacy: .public)")
     ctx.engine?.handleConnectionStateChanged(state: state)
 }
 
@@ -182,7 +182,7 @@ private let ntgLogTrampoline: @convention(c) (UnsafeRawPointer, UnsafeMutableRaw
     let level = msgPtr.load(fromByteOffset: NTGABI.logMessageLevelOffset, as: Int32.self)
     let textPtr = msgPtr.load(fromByteOffset: NTGABI.logMessageTextOffset, as: UnsafePointer<CChar>?.self)
     let text = textPtr.map { String(cString: $0) } ?? ""
-    if level >= 4 {
+    if level >= 4 || text.localizedCaseInsensitiveContains("error") || text.localizedCaseInsensitiveContains("fail") || text.localizedCaseInsensitiveContains("unable") || text.localizedCaseInsensitiveContains("established") {
         voipLogger.warning("ntgcalls[\(level, privacy: .public)]: \(text, privacy: .public)")
     } else {
         voipLogger.debug("ntgcalls[\(level, privacy: .public)]: \(text, privacy: .public)")
@@ -420,6 +420,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
     private var playbackFloatFormat: AVAudioFormat?
     private var pendingPlaybackBuffers: Int = 0
     private var loggedFirstAudioFrame: Bool = false
+    private var lastAudioStatsLogTime: CFAbsoluteTime = 0
     private var loggedFirstVideoFrame: Bool = false
     private var lastVideoFrameNanos: UInt64 = 0
     private var didReapplyCameraOnConnect: Bool = false
@@ -443,6 +444,9 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         return nil
         #endif
     }
+
+    public private(set) var isRelayOnly: Bool = false
+    public var onRelayOnlyChange: (@Sendable (Bool) -> Void)?
 
     public func start(payload: TelegramCallReadyPayload) {
         #if os(macOS)
@@ -600,7 +604,13 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
             return
         }
 
-        voipLogger.info("Started ntgcalls P2P call \(payload.callID, privacy: .public) (outgoing=\(payload.isOutgoing, privacy: .public), servers=\(serverCount, privacy: .public))")
+        lock.lock()
+        isRelayOnly = !payload.p2pAllowed
+        let relayOnlyCallback = onRelayOnlyChange
+        lock.unlock()
+        relayOnlyCallback?(!payload.p2pAllowed)
+
+        voipLogger.warning("Started ntgcalls P2P call \(payload.callID, privacy: .public) (outgoing=\(payload.isOutgoing, privacy: .public), video=\(payload.isVideo, privacy: .public), p2p=\(payload.p2pAllowed, privacy: .public), maxLayer=\(payload.maxLayer, privacy: .public), servers=\(serverCount, privacy: .public), versions=\(versions.joined(separator: ","), privacy: .public))")
     }
     #endif
 
@@ -1092,7 +1102,8 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
             }
             micLogLock.unlock()
             if shouldLogMic {
-                voipLogger.info("Captured first mic frame (rate=\(inRate, privacy: .public), channels=\(buffer.format.channelCount, privacy: .public), interleaved=\(buffer.format.isInterleaved, privacy: .public), in=\(inCount, privacy: .public), out=\(outCount, privacy: .public))")
+                let peak = samples.reduce(Int32(0)) { max($0, abs(Int32($1))) }
+                voipLogger.warning("Captured first mic frame (rate=\(inRate, privacy: .public), channels=\(buffer.format.channelCount, privacy: .public), interleaved=\(buffer.format.isInterleaved, privacy: .public), in=\(inCount, privacy: .public), out=\(outCount, privacy: .public), ch0Peak=\(peak, privacy: .public))")
             }
 
             samples.withUnsafeMutableBufferPointer { buf in
@@ -1157,7 +1168,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
                 let timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
                 chunk.withUnsafeBytes { rawBuf in
                     guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
-                    _ = api.sendExternalFrame(
+                    let sendRes = api.sendExternalFrame(
                         currentHandle,
                         currentChatKey,
                         0, // NTG_STREAM_DEVICE_MICROPHONE
@@ -1166,6 +1177,9 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
                         timestampMs,
                         0
                     )
+                    if sendRes != 0 {
+                        voipLogger.warning("ntg_send_external_frame(mic) failed: \(api.errorDescription(code: sendRes), privacy: .public)")
+                    }
                 }
             }
             timer.resume()
@@ -1174,7 +1188,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
             self.jokeAudioEngine = engine
             self.jokePacerTimer = timer
             lock.unlock()
-            voipLogger.info("Started full-duplex CoreAudio VoiceProcessing (AEC=\(aecEnabled, privacy: .public)) pipeline (48kHz mono)")
+            voipLogger.warning("Started full-duplex CoreAudio VoiceProcessing (AEC=\(aecEnabled, privacy: .public)) pipeline (48kHz mono)")
             return true
         } catch {
             inputNode.removeTap(onBus: 0)
@@ -1246,12 +1260,22 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
             loggedFirstAudioFrame = true
         }
         pendingPlaybackBuffers += 1
+        let currentPending = pendingPlaybackBuffers
+        let currentVolume = node.volume
+        let isEngineRunning = playbackAudioEngine?.isRunning ?? false
+        let now = CFAbsoluteTimeGetCurrent()
+        let shouldLogPeriodic = shouldLogFirstAudio || (now - lastAudioStatsLogTime >= 2.0)
+        if shouldLogPeriodic {
+            lastAudioStatsLogTime = now
+        }
         playbackLock.unlock()
 
         voiceSuppressor.updateFarEndRMS(farEndRMS)
 
         if shouldLogFirstAudio {
-            voipLogger.info("Received first remote audio frame (\(sampleCount, privacy: .public) samples)")
+            voipLogger.warning("Received first remote audio frame (\(sampleCount, privacy: .public) samples, rms=\(String(format: "%.5f", farEndRMS), privacy: .public), pending=\(currentPending, privacy: .public), vol=\(String(format: "%.2f", currentVolume), privacy: .public), running=\(isEngineRunning, privacy: .public))")
+        } else if shouldLogPeriodic {
+            voipLogger.warning("Remote audio stats: rms=\(String(format: "%.5f", farEndRMS), privacy: .public) pending=\(currentPending, privacy: .public) vol=\(String(format: "%.2f", currentVolume), privacy: .public) running=\(isEngineRunning, privacy: .public)")
         }
 
         node.scheduleBuffer(pcmBuffer) { [weak self] in
@@ -1509,7 +1533,7 @@ public final class TelegramVoIPEngine: @unchecked Sendable {
         let isMicMuted = isMutedState
         lock.unlock()
 
-        voipLogger.info("Configured Telegram media streams: mic=\(!micMetadata.isEmpty, privacy: .public), video=\(isVideo, privacy: .public), cam=\(!camMetadata.isEmpty, privacy: .public)")
+        voipLogger.warning("Configured Telegram media streams: mic=\(!micMetadata.isEmpty, privacy: .public), video=\(isVideo, privacy: .public), cam=\(!camMetadata.isEmpty, privacy: .public)")
 
         // Always start unified full-duplex AVAudioEngine with VoiceProcessing AEC so speaker
         // playback serves as the echo-cancellation reference for microphone capture.

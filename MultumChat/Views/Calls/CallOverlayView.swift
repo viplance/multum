@@ -4,12 +4,101 @@ import Observation
 import MultumCore
 #if os(macOS)
 import AppKit
+import CoreAudio
+
+private struct CallAudioDevice: Identifiable, Hashable {
+    let id: AudioDeviceID
+    let uid: String
+    let name: String
+}
+
+private enum CallAudioDeviceManager {
+    static func devices(isInput: Bool) -> [CallAudioDevice] {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0, nil,
+            &dataSize
+        ) == noErr, dataSize > 0 else { return [] }
+
+        let count = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
+        var deviceIDs = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0, nil,
+            &dataSize,
+            &deviceIDs
+        ) == noErr else { return [] }
+
+        let scope = isInput ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput
+        var result: [CallAudioDevice] = []
+        for deviceID in deviceIDs {
+            var streamAddress = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyStreams,
+                mScope: scope,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var streamSize: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(deviceID, &streamAddress, 0, nil, &streamSize) == noErr,
+                  streamSize > 0 else { continue }
+
+            guard let uid = stringProperty(deviceID: deviceID, selector: kAudioDevicePropertyDeviceUID),
+                  let name = stringProperty(deviceID: deviceID, selector: kAudioDevicePropertyDeviceNameCFString)
+            else { continue }
+            result.append(CallAudioDevice(id: deviceID, uid: uid, name: name))
+        }
+        return result
+    }
+
+    static func setDefaultDevice(_ deviceID: AudioDeviceID, isInput: Bool) {
+        var id = deviceID
+        var address = AudioObjectPropertyAddress(
+            mSelector: isInput ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        _ = AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0, nil,
+            UInt32(MemoryLayout<AudioDeviceID>.size),
+            &id
+        )
+    }
+
+    private static func stringProperty(deviceID: AudioDeviceID, selector: AudioObjectPropertySelector) -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var cfValue: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &cfValue) == noErr,
+              let value = cfValue?.takeRetainedValue() else { return nil }
+        return value as String
+    }
+}
 #endif
 
 struct CallOverlayView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openURL) private var openURL
     let session: CallSession
+    #if os(macOS)
+    @State private var inputDevices: [CallAudioDevice] = []
+    @State private var outputDevices: [CallAudioDevice] = []
+    @State private var selectedInputUID: String = ""
+    @State private var selectedOutputUID: String = ""
+    #endif
+    @State private var isRelayOnlyWarning = false
 
     private var activeSession: CallSession {
         appState.callCoordinator.activeSession ?? session
@@ -125,10 +214,71 @@ struct CallOverlayView: View {
                     .tint(.red)
                 }
             } else {
+                if isRelayOnlyWarning && currentSession.providerID == .telegram {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(L("Relay-only connection (P2P disabled). Audio may fail."))
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.orange.opacity(0.14))
+                    )
+                }
+
                 // Mic level indicator
                 ProgressView(value: (coordinator.isMuted || appState.isCallAllMuted) ? 0 : coordinator.micLevel)
                     .tint(.green)
                     .frame(maxWidth: 260)
+
+                #if os(macOS)
+                HStack(spacing: 12) {
+                    Picker(selection: $selectedInputUID) {
+                        Text(L("System Default")).tag("")
+                        ForEach(inputDevices) { device in
+                            Text(device.name).tag(device.uid)
+                        }
+                    } label: {
+                        Image(systemName: "mic.fill")
+                    }
+                    .frame(maxWidth: 200)
+                    .onChange(of: selectedInputUID) { _, uid in
+                        if let device = inputDevices.first(where: { $0.uid == uid }) {
+                            CallAudioDeviceManager.setDefaultDevice(device.id, isInput: true)
+                        }
+                    }
+
+                    Picker(selection: $selectedOutputUID) {
+                        Text(L("System Default")).tag("")
+                        ForEach(outputDevices) { device in
+                            Text(device.name).tag(device.uid)
+                        }
+                    } label: {
+                        Image(systemName: "speaker.wave.2.fill")
+                    }
+                    .frame(maxWidth: 200)
+                    .onChange(of: selectedOutputUID) { _, uid in
+                        if let device = outputDevices.first(where: { $0.uid == uid }) {
+                            CallAudioDeviceManager.setDefaultDevice(device.id, isInput: false)
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .onAppear {
+                    isRelayOnlyWarning = appState.telegramVoIP.isRelayOnly
+                    appState.telegramVoIP.onRelayOnlyChange = { relayOnly in
+                        Task { @MainActor in
+                            isRelayOnlyWarning = relayOnly
+                        }
+                    }
+                    inputDevices = CallAudioDeviceManager.devices(isInput: true)
+                    outputDevices = CallAudioDeviceManager.devices(isInput: false)
+                }
+                #endif
 
                 HStack(spacing: 10) {
                     Button {
