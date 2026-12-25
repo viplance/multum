@@ -193,6 +193,31 @@ struct AddAccountSheet: View {
                         LabeledContent("Account", value: identifier)
                     }
                     Toggle(L("Enable Notifications for this Account"), isOn: $notificationsEnabled)
+                    #if os(macOS)
+                    if selectedProviderID == .imessage {
+                        let chatDBPath = FileManager.default.homeDirectoryForCurrentUser
+                            .appendingPathComponent("Library/Messages/chat.db").path
+                        if !FileManager.default.isReadableFile(atPath: chatDBPath) {
+                            HStack(spacing: 8) {
+                                Label(L("Full Disk Access required"), systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                Spacer()
+                                Button(L("Open Settings")) {
+                                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                                        NSWorkspace.shared.open(url)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Label(L("Full Disk Access granted"), systemImage: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        }
+                    }
+                    #endif
                 }
 
                 if !connectionFields.isEmpty {
@@ -290,10 +315,15 @@ struct AddAccountSheet: View {
             browserResult = nil; browserError = nil
             browserClientID = browserOption.flatMap { Bundle.main.object(forInfoDictionaryKey: $0.defaultClientIDKey) as? String } ?? ""
         }
-        .onChange(of: selectedProviderID) { _, _ in
+        .onChange(of: selectedProviderID) { _, newProvider in
             browserTask?.cancel(); browserCoordinator.cancel()
             browserChoiceID = ""; browserResult = nil; browserError = nil
             guard editingAccount == nil else { return }
+            #if os(macOS)
+            if newProvider == .imessage && displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                displayName = Host.current().localizedName ?? NSFullUserName()
+            }
+            #endif
             appState.clearBufferedNativeEvents(for: draftAccountID)
             appState.nativeProtocols.disconnect(accountID: draftAccountID)
             draftAccountID = UUID()
@@ -363,6 +393,12 @@ struct AddAccountSheet: View {
         }
         if !effectiveIdentifier.isEmpty {
             return true
+        }
+        if currentDescriptor?.identifierRequired == false
+            && connectionFields.isEmpty
+            && currentDescriptor?.webLoginURL == nil
+            && currentDescriptor?.authStrategy != .qrOrPhone {
+            return !effectiveDisplayName.isEmpty
         }
         return (currentDescriptor?.identifierRequired == false)
             && (isNativeAuthenticated || !capturedCookies.isEmpty || hasConnectionFieldValue)
