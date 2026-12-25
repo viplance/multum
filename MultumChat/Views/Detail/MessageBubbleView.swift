@@ -1747,6 +1747,7 @@ private struct VideoMessageAttachmentView: View {
     @Environment(\.chatIsScrolling) private var isScrolling
     @State private var isVisible = false
     @State private var playbackRequested = false
+    @State private var isHoveringVideo = false
 
     private var playbackURL: URL? {
         isVisible && !isScrolling && (autoPlayVideosEnabled || playbackRequested) ? localURL : nil
@@ -1854,6 +1855,7 @@ private struct VideoMessageAttachmentView: View {
         }
         .onDisappear {
             isVisible = false
+            isHoveringVideo = false
             player?.pause()
             player = nil
         }
@@ -1905,9 +1907,10 @@ private struct VideoMessageAttachmentView: View {
                 .buttonStyle(.plain)
                 .help("Play \(attachment.filename)")
             } else if let player {
-                NativeVideoPlayerView(player: player)
+                NativeVideoPlayerView(player: player, showsControls: isHoveringVideo)
                     .frame(width: 300, height: 190)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .onHover { isHoveringVideo = $0 }
             } else {
                 Button {
                     playbackRequested = true
@@ -2061,10 +2064,11 @@ private struct VideoMessageAttachmentView: View {
 #if os(macOS)
 private struct NativeVideoPlayerView: NSViewRepresentable {
     let player: AVPlayer
+    let showsControls: Bool
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
-        view.controlsStyle = .inline
+        view.controlsStyle = showsControls ? .inline : .none
         view.showsFullScreenToggleButton = true
         view.videoGravity = .resizeAspect
         view.player = player
@@ -2079,11 +2083,16 @@ private struct NativeVideoPlayerView: NSViewRepresentable {
         if nsView.player !== player {
             nsView.player = player
         }
+        let targetStyle: AVPlayerViewControlsStyle = showsControls ? .inline : .none
+        if nsView.controlsStyle != targetStyle {
+            nsView.controlsStyle = targetStyle
+        }
     }
 }
 #else
 private struct NativeVideoPlayerView: UIViewControllerRepresentable {
     let player: AVPlayer
+    let showsControls: Bool
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
