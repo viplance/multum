@@ -170,7 +170,8 @@ struct SettingsView: View {
                 size: 32,
                 isDimmed: !account.isActive || appState.isAccountDisconnected(account.id)
             )
-                .hoverTooltip(descriptor?.displayName ?? account.providerID.rawValue)
+            .saturation(account.isActive ? 1.0 : 0.0)
+            .hoverTooltip(descriptor?.displayName ?? account.providerID.rawValue)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -203,6 +204,7 @@ struct SettingsView: View {
             ))
             #if os(macOS)
             .toggleStyle(.switch)
+            .controlSize(.mini)
             #endif
             .labelsHidden()
             .hoverTooltip(account.isActive ? "Temporarily disable \(account.displayName) (keeps authorization)" : "Enable \(account.displayName)")
