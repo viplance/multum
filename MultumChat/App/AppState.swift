@@ -3536,8 +3536,8 @@ public final class AppState {
         }
     }
 
-    public func startCall(mediaKind: CallMediaKind) async {
-        guard let conv = selectedConversation,
+    public func startCall(mediaKind: CallMediaKind, conversation targetConversation: Conversation? = nil) async {
+        guard let conv = targetConversation ?? selectedConversation,
               let acc = account(for: conv.accountID) else { return }
         isJokeVoiceEnabled = false
         isCallAllMuted = false

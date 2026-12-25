@@ -210,6 +210,25 @@ struct ChatDetailView: View {
         appState.registry.descriptor(for: conversation.providerID)
     }
 
+    private func resolvedJoinedActionTarget() -> Conversation {
+        let joinedTargets = appState.joinedConversations(for: conversation)
+        if let selectedProvider = appState.selectedJoinedProvider(for: conversation),
+           let match = joinedTargets.first(where: { $0.providerID == selectedProvider }) {
+            return match
+        }
+        return overrideSendConversationID.flatMap { id in
+            joinedTargets.first(where: { $0.id == id })
+        } ?? appState.defaultSendConversation(for: conversation, messages: appState.messages)
+    }
+
+    private var callTargetConversation: Conversation {
+        appState.isJoinedConversation(conversation) ? resolvedJoinedActionTarget() : conversation
+    }
+
+    private var callTargetDescriptor: ProviderDescriptor? {
+        appState.registry.descriptor(for: callTargetConversation.providerID)
+    }
+
     private var account: Account? {
         appState.account(for: conversation.accountID)
     }
@@ -379,14 +398,14 @@ struct ChatDetailView: View {
                 .sharedBackgroundVisibility(.hidden)
             }
 
-            if descriptor?.capabilities.contains(.audioCalls) == true {
+            if callTargetDescriptor?.capabilities.contains(.audioCalls) == true {
                 ToolbarItem(placement: .primaryAction) {
                     audioCallToolbarButton
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
 
-            if descriptor?.capabilities.contains(.videoCalls) == true {
+            if callTargetDescriptor?.capabilities.contains(.videoCalls) == true {
                 ToolbarItem(placement: .primaryAction) {
                     videoCallToolbarButton
                 }
@@ -426,13 +445,13 @@ struct ChatDetailView: View {
                 }
             }
 
-            if descriptor?.capabilities.contains(.audioCalls) == true {
+            if callTargetDescriptor?.capabilities.contains(.audioCalls) == true {
                 ToolbarItem(placement: .primaryAction) {
                     audioCallToolbarButton
                 }
             }
 
-            if descriptor?.capabilities.contains(.videoCalls) == true {
+            if callTargetDescriptor?.capabilities.contains(.videoCalls) == true {
                 ToolbarItem(placement: .primaryAction) {
                     videoCallToolbarButton
                 }
@@ -547,7 +566,8 @@ struct ChatDetailView: View {
 
     private var audioCallToolbarButton: some View {
         Button {
-            Task { await appState.startCall(mediaKind: .audio) }
+            let target = callTargetConversation
+            Task { await appState.startCall(mediaKind: .audio, conversation: target) }
         } label: {
             Label("Audio call", systemImage: "phone.fill")
                 .font(.system(size: 14))
@@ -563,7 +583,8 @@ struct ChatDetailView: View {
 
     private var videoCallToolbarButton: some View {
         Button {
-            Task { await appState.startCall(mediaKind: .video) }
+            let target = callTargetConversation
+            Task { await appState.startCall(mediaKind: .video, conversation: target) }
         } label: {
             Label("Video call", systemImage: "video.fill")
                 .font(.system(size: 14))
@@ -639,10 +660,10 @@ struct ChatDetailView: View {
                 MultumSpinnerView(height: 19)
                     .padding(.trailing, 2)
             }
-            if descriptor?.capabilities.contains(.audioCalls) == true {
+            if callTargetDescriptor?.capabilities.contains(.audioCalls) == true {
                 audioCallToolbarButton
             }
-            if descriptor?.capabilities.contains(.videoCalls) == true {
+            if callTargetDescriptor?.capabilities.contains(.videoCalls) == true {
                 videoCallToolbarButton
             }
             archiveToolbarButton
@@ -687,6 +708,7 @@ struct ChatDetailView: View {
                     }
                 } label: {
                     Label("Delete", systemImage: "trash")
+                        .foregroundStyle(.red)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -1351,9 +1373,7 @@ struct ChatDetailView: View {
                 composerField
 
                 let joinedSendTargets = appState.joinedConversations(for: conversation)
-                let activeSendTarget = overrideSendConversationID.flatMap { id in
-                    joinedSendTargets.first(where: { $0.id == id })
-                } ?? appState.defaultSendConversation(for: conversation, messages: appState.messages)
+                let activeSendTarget = resolvedJoinedActionTarget()
                 let isSendDisabled = draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && pendingAttachments.isEmpty
 
@@ -1747,9 +1767,7 @@ struct ChatDetailView: View {
         let resolvedTarget: Conversation? = targetConversation ?? {
             let joinedSendTargets = appState.joinedConversations(for: conversation)
             guard joinedSendTargets.count > 1 else { return nil }
-            return overrideSendConversationID.flatMap { id in
-                joinedSendTargets.first(where: { $0.id == id })
-            } ?? appState.defaultSendConversation(for: conversation, messages: appState.messages)
+            return resolvedJoinedActionTarget()
         }()
         let text = draftText
         let subj = draftSubject
