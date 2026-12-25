@@ -1592,6 +1592,37 @@ public actor SQLiteStore {
         return Array(decodeMessageRows(stmt).reversed())
     }
 
+    /// One chronological cursor across all joined sources. UUID breaks equal
+    /// timestamps so page boundaries never skip messages from another source.
+    public func fetchMessages(conversationIDs: [UUID], limit: Int = 250, before: Message? = nil) throws -> [Message] {
+        let ids = Array(Set(conversationIDs)).sorted { $0.uuidString < $1.uuidString }
+        guard !ids.isEmpty else { return [] }
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let cursor = before == nil ? "" : " AND (timestamp < ? OR (timestamp = ? AND id < ?))"
+        let statement = try prepare("""
+        SELECT id, conversation_id, account_id, provider_id, remote_id,
+               sender_id, sender_name, sender_address, body, subject,
+               timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json
+        FROM messages WHERE conversation_id IN (\(placeholders))\(cursor)
+        ORDER BY timestamp DESC, id DESC LIMIT ?;
+        """)
+        defer { sqlite3_finalize(statement) }
+        var parameter: Int32 = 1
+        for id in ids {
+            sqlite3_bind_text(statement, parameter, id.uuidString, -1, SQLITE_TRANSIENT)
+            parameter += 1
+        }
+        if let before {
+            sqlite3_bind_double(statement, parameter, before.timestamp.timeIntervalSince1970)
+            sqlite3_bind_double(statement, parameter + 1, before.timestamp.timeIntervalSince1970)
+            sqlite3_bind_text(statement, parameter + 2, before.id.uuidString, -1, SQLITE_TRANSIENT)
+            parameter += 3
+        }
+        sqlite3_bind_int(statement, parameter, Int32(clamping: limit))
+        return Array(decodeMessageRows(statement).reversed())
+    }
+
     /// Expand the recent window only on explicit quote navigation. Keeping a
     /// contiguous tail lets regular refreshes preserve the navigated position.
     public func fetchMessagesIncluding(remoteID: String, conversationID: UUID, olderContext: Int = 10) throws -> [Message]? {

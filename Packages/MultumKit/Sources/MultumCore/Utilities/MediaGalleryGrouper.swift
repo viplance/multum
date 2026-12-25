@@ -22,9 +22,9 @@ public struct MessageDisplayGroup: Identifiable, Sendable {
         galleryItems.count >= 2 && galleryItems.allSatisfy { MediaGalleryGrouper.isPhotoOrVideo($0.attachment) }
     }
 
-    public init(messages: [Message]) {
+    public init(messages: [Message], id: UUID? = nil) {
         precondition(!messages.isEmpty)
-        self.id = messages[0].id
+        self.id = id ?? messages[0].id
         self.messages = messages
         self.galleryItems = messages.flatMap { msg in
             msg.attachments.map { MediaGalleryItem(message: msg, attachment: $0) }
@@ -174,6 +174,26 @@ public enum MediaGalleryGrouper {
             && !hasCaption(prev) && !hasCaption(curr)
             && hasSameSender(prev, curr)
             && (0...max(0, timeWindowSeconds)).contains(curr.timestamp.timeIntervalSince(prev.timestamp))
+    }
+
+    /// Keep existing scroll targets and player state when a prepended page
+    /// expands a gallery. A split may claim an old row ID only once.
+    public static func preservingIdentity(_ groups: [MessageDisplayGroup], from previous: [MessageDisplayGroup], preferredID: UUID? = nil) -> [MessageDisplayGroup] {
+        var oldIDs: [UUID: UUID] = [:]
+        for group in previous { for message in group.messages { oldIDs[message.id] = group.id } }
+        var owners: [UUID: Int] = [:]
+        for (index, group) in groups.enumerated() { for message in group.messages { owners[message.id] = index } }
+        var used = Set<UUID>()
+        return groups.enumerated().map { index, group in
+            let candidates = group.messages.compactMap { oldIDs[$0.id] }.filter {
+                owners[$0] == nil || owners[$0] == index
+            }
+            let preferred = preferredID.flatMap { candidates.contains($0) ? $0 : nil }
+            let id = ([preferred].compactMap { $0 } + candidates + [group.id])
+                .first(where: { !used.contains($0) }) ?? group.id
+            used.insert(id)
+            return MessageDisplayGroup(messages: group.messages, id: id)
+        }
     }
 
     public static func groupMessages(_ messages: [Message], timeWindowSeconds: TimeInterval = 300) -> [MessageDisplayGroup] {

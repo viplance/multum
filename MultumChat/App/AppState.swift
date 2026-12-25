@@ -762,24 +762,23 @@ public final class AppState {
         }
     }
 
-    private func fetchMergedMessages(for conversationID: UUID, limit: Int, using reader: SQLiteStore) async throws -> [Message] {
-        guard let primary = conversations.first(where: { $0.id == conversationID }) else {
-            return try await reader.fetchMessages(conversationID: conversationID, limit: limit)
+    private func fetchMergedMessages(for conversationID: UUID, limit: Int, using reader: SQLiteStore, before: Message? = nil) async throws -> [Message] {
+        let ids = conversations.first(where: { $0.id == conversationID })
+            .map { joinedConversations(for: $0).map(\.id) } ?? [conversationID]
+        if ids.count == 1, let id = ids.first {
+            return try await reader.fetchMessages(conversationID: id, limit: limit, beforeTimestamp: before?.timestamp)
         }
-        let members = joinedConversations(for: primary)
-        guard members.count >= 2 else {
-            return try await reader.fetchMessages(conversationID: conversationID, limit: limit)
-        }
-        var combined: [Message] = []
-        for member in members {
-            let msgs = try await reader.fetchMessages(conversationID: member.id, limit: limit)
-            combined.append(contentsOf: msgs)
-        }
-        combined.sort {
-            if $0.timestamp != $1.timestamp { return $0.timestamp < $1.timestamp }
-            return $0.id.uuidString < $1.id.uuidString
-        }
-        return combined.count > limit ? Array(combined.suffix(limit)) : combined
+        return try await reader.fetchMessages(conversationIDs: ids, limit: limit, before: before)
+    }
+
+    private func mergedVisibleSnapshot(_ loaded: [Message], for conversationID: UUID) -> [Message] {
+        let ids = Set(conversations.first(where: { $0.id == conversationID })
+            .map { joinedConversations(for: $0).map(\.id) } ?? [])
+        let fetched = loaded.filter { ids.contains($0.conversationID) }
+        let visible = storedMessages.filter { ids.contains($0.conversationID) }
+        return ids.count > 1
+            ? MessageStreamUpdatePolicy.joinedSnapshot(fetched, preserving: visible)
+            : MessageStreamUpdatePolicy.backgroundSnapshot(fetched, preserving: visible)
     }
 
     public var selectedConversation: Conversation? {
@@ -815,7 +814,7 @@ public final class AppState {
             scheduleDebouncedReload()
             return
         }
-        let refreshed = MessageStreamUpdatePolicy.backgroundSnapshot(loaded, preserving: storedMessages)
+        let refreshed = mergedVisibleSnapshot(loaded, for: conversationID)
         if storedMessages != refreshed { messages = refreshed }
         cacheMessages(refreshed, for: conversationID)
     }
@@ -848,7 +847,7 @@ public final class AppState {
                     scheduleDebouncedReload()
                     return
                 }
-                let refreshed = MessageStreamUpdatePolicy.backgroundSnapshot(loaded, preserving: storedMessages)
+                let refreshed = mergedVisibleSnapshot(loaded, for: selID)
                 if storedMessages != refreshed { messages = refreshed }
                 cacheMessages(refreshed, for: selID)
                 guard selectedConversationID == selID, conversationSelectionGeneration == generation else { return }
@@ -892,6 +891,7 @@ public final class AppState {
         isLoadingOlderMessages = false
         activeOlderLoadToken = nil
         activeOlderHistoryRequest = nil
+        joinedHistoryLoadID = nil
         isGeneratingSmartReplies = false
         // The temporary selection has no provider address or persisted history.
         // Resolution below will replace it with a real, sendable conversation.
@@ -1350,10 +1350,8 @@ public final class AppState {
                         self.activeOlderLoadToken = nil
                     }
                 }
-                if let localOlder = try? await reader.fetchMessages(
-                    conversationID: id,
-                    limit: self.olderMessagePageSize,
-                    beforeTimestamp: oldest.timestamp
+                if let localOlder = try? await self.fetchMergedMessages(
+                    for: id, limit: self.olderMessagePageSize, using: reader, before: oldest
                 ), !localOlder.isEmpty {
                     guard self.selectedConversationID == id else { return }
                     let existingIDs = Set(self.messages.map(\.id))
@@ -1361,6 +1359,7 @@ public final class AppState {
                     self.hasMoreLocalMessagesByConversation[id] = localOlder.count >= self.olderMessagePageSize
                     if !uniqueOlder.isEmpty {
                         self.messages = uniqueOlder + self.messages
+                        self.cacheMessages(self.messages, for: id)
                         return
                     }
                 } else if self.selectedConversationID == id {
@@ -1373,6 +1372,12 @@ public final class AppState {
                 }
                 self.loadOlderMessagesForSelectedConversation(force: force)
             }
+            return
+        }
+
+        let members = joinedConversations(for: conv)
+        if members.count > 1 {
+            loadOlderJoinedMessages(conversation: conv, members: members, store: store)
             return
         }
 
@@ -1501,6 +1506,92 @@ public final class AppState {
                 }
             }
         }
+    }
+
+    @ObservationIgnored private var joinedHistoryLoadID: UUID?
+
+    private func loadOlderJoinedMessages(conversation: Conversation, members: [Conversation], store: SQLiteStore) {
+        let id = conversation.id
+        let generation = conversationSelectionGeneration
+        let token = UUID()
+        let snapshot = messages
+        let reader = messageReader ?? store
+        activeOlderLoadToken = token
+        joinedHistoryLoadID = id
+        isLoadingOlderMessages = true
+        activeOlderHistoryRequest = (id, snapshot.first?.timestamp ?? .distantFuture,
+                                     snapshot.count + olderMessagePageSize * members.count)
+        Task(priority: .userInitiated) { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeOlderLoadToken == token {
+                    self.isLoadingOlderMessages = false
+                    self.activeOlderLoadToken = nil
+                    self.activeOlderHistoryRequest = nil
+                    self.joinedHistoryLoadID = nil
+                }
+            }
+            let results = await withTaskGroup(of: (String?, Bool).self, returning: [(String?, Bool)].self) { group in
+                for member in members {
+                    let cursor = snapshot.first(where: { $0.conversationID == member.id })
+                    group.addTask { @MainActor in
+                        do {
+                            let awaitingPush = try await self.loadOlderSource(member, before: cursor, store: store)
+                            return (nil, awaitingPush)
+                        } catch { return (error.localizedDescription, false) }
+                    }
+                }
+                var results: [(String?, Bool)] = []
+                for await result in group { results.append(result) }
+                return results
+            }
+            let failures = results.compactMap { $0.0 }
+            let awaitingPush = results.contains { $0.1 }
+            await Task.yield()
+            await self.pendingOlderNativePersistence?.value
+            guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation,
+                  self.activeOlderLoadToken == token else { return }
+            do {
+                let loaded = try await self.fetchMergedMessages(for: id,
+                    limit: max(self.messages.count, snapshot.count + self.olderMessagePageSize * members.count), using: reader)
+                guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
+                self.messages = self.mergedVisibleSnapshot(loaded, for: id)
+                self.cacheMessages(self.messages, for: id)
+                if let error = failures.first { self.lastSyncBanner = "History: \(error)" }
+                let madeProgress = !Set(self.messages.map(\.id)).isSubset(of: Set(snapshot.map(\.id)))
+                if madeProgress {
+                    self.hasMoreLocalMessagesByConversation[id] = true
+                    self.historyEndNoteByConversation.removeValue(forKey: id)
+                } else if failures.isEmpty && !awaitingPush {
+                    // One source reaching its beginning cannot end the entire Join history.
+                    self.historyEndNoteByConversation[id] = "Beginning of synced history."
+                }
+            } catch { self.lastSyncBanner = "History: \(error.localizedDescription)" }
+        }
+    }
+
+    private func loadOlderSource(_ conversation: Conversation, before cursor: Message?, store: SQLiteStore) async throws -> Bool {
+        guard let account = account(for: conversation.accountID), !account.isDemo,
+              let descriptor = registry.descriptor(for: account.providerID) else { return false }
+        if descriptor.authStrategy == .qrOrPhone {
+            let result = try await nativeProtocols.loadOlderMessages(account: account, conversation: conversation, oldestMessage: cursor)
+            if case .requested = result { return true }
+        } else if let provider = registry.provider(for: account.providerID) as? any OlderMessagesLoading {
+            let vault = keychain
+            let credentials = await Task.detached { vault.load(for: account.id) }.value
+            let older = try await provider.loadOlderMessages(account: account, conversation: conversation,
+                                                            before: cursor, credentials: credentials)
+            try await store.upsertMessages(older)
+        } else if shouldUseWebBridge(for: account, descriptor: descriptor) {
+            let page: WebMessagesResult = await withCheckedContinuation { continuation in
+                webBridge.loadOlderMessages(account: account, conversation: conversation, descriptor: descriptor) {
+                    continuation.resume(returning: $0)
+                }
+            }
+            if let note = page.note { throw ProviderError.networkFailure(note) }
+            try await store.upsertMessages(page.messages)
+        }
+        return false
     }
 
     public func sendMessage(
@@ -2715,7 +2806,8 @@ public final class AppState {
                 }
                 // Native history batches can omit replies and newer live arrivals.
                 // Actual deletions have a dedicated onMessageDeleted callback.
-                if self.selectedConversationID == conv.id {
+                if let selected = self.selectedConversation,
+                   self.joinedConversations(for: selected).contains(where: { $0.id == conv.id }) {
                     touchedSelected = true
                     if mapped.contains(where: { !$0.isOutgoing }) {
                         selectedHasIncoming = true
@@ -2737,7 +2829,8 @@ public final class AppState {
             let olderRequest = self.activeOlderHistoryRequest
             let olderLimit = olderRequest?.conversationID == selID ? olderRequest?.limit ?? 0 : 0
             let fetchLimit = max(self.messages.count, self.initialMessagePageSize, olderLimit)
-            let updated = (try? await fetchMergedMessages(for: selID, limit: fetchLimit, using: store)) ?? self.messages
+            let fetched = (try? await fetchMergedMessages(for: selID, limit: fetchLimit, using: store)) ?? self.messages
+            let updated = mergedVisibleSnapshot(fetched, for: selID)
             let latestTS = updated.last?.timestamp.timeIntervalSince1970 ?? 0
             Logger(subsystem: "enotix.MultumChat", category: "TelegramDiag").info("persistNativeMessages selected=\(selID.uuidString, privacy: .public) incomingPayloads=\(payloads.count) mergedCount=\(updated.count) latestTS=\(latestTS) latestOut=\(updated.last?.isOutgoing ?? false) latestBodyLen=\(updated.last?.body.count ?? 0)")
             guard self.selectedConversationID == selID else { return }
@@ -2748,7 +2841,7 @@ public final class AppState {
                 self.cacheMessages(updated, for: selID)
                 self.hasMoreLocalMessagesByConversation[selID] = updated.count >= fetchLimit
             }
-            if let request = olderRequest, request.conversationID == selID,
+            if let request = olderRequest, request.conversationID == selID, self.joinedHistoryLoadID != selID,
                let first = updated.first, first.timestamp < request.oldest {
                 self.isLoadingOlderMessages = false
                 self.activeOlderLoadToken = nil
@@ -2858,9 +2951,10 @@ public final class AppState {
             }
             if let request = self.activeOlderHistoryRequest,
                self.selectedConversationID == request.conversationID,
-               let selected = self.selectedConversation, selected.accountID == accountID,
-               payloads.contains(where: { $0.conversationRemoteID == selected.remoteID
-                   && TimeInterval($0.timestamp) < request.oldest.timeIntervalSince1970 }) {
+               let selected = self.selectedConversation,
+               self.joinedConversations(for: selected).contains(where: { member in
+                   member.accountID == accountID && payloads.contains(where: { $0.conversationRemoteID == member.remoteID })
+               }) {
                 let previous = self.pendingOlderNativePersistence
                 self.pendingOlderNativePersistence = Task(priority: .userInitiated) { @MainActor [weak self] in
                     await previous?.value

@@ -52,6 +52,7 @@ struct ChatDetailView: View {
     @State private var overrideSendConversationID: UUID?
     @State private var isSendProviderMenuPresented = false
     @State private var cachedDisplayGroups: [MessageDisplayGroup] = []
+    @State private var visibleMessageGroupID: UUID?
     @State private var cachedQuoteMap: [String: Message] = [:]
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
@@ -104,7 +105,10 @@ struct ChatDetailView: View {
 
     private func rebuildMessageCaches() {
         cachedQuoteMap = messagesByRemoteID
-        cachedDisplayGroups = MediaGalleryGrouper.groupMessages(appState.messages)
+        cachedDisplayGroups = MediaGalleryGrouper.preservingIdentity(
+            MediaGalleryGrouper.groupMessages(appState.messages), from: cachedDisplayGroups,
+            preferredID: visibleMessageGroupID
+        )
     }
 
     private var messagesByRemoteID: [String: Message] {
@@ -697,6 +701,7 @@ struct ChatDetailView: View {
                             messageGroupRow(group: group, quoteMap: cachedQuoteMap, proxy: proxy)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(16)
                     Color.clear.frame(height: 1).id("chat-bottom-anchor")
                 }
@@ -755,6 +760,7 @@ struct ChatDetailView: View {
                     requestOlderHistoryAtTop(geometry.contentOffset.y + geometry.contentInsets.top <= 80)
                 }
             }
+            .scrollPosition(id: $visibleMessageGroupID)
             .defaultScrollAnchor(.bottom)
             // A nil size-change anchor preserves the viewport while reading history.
             // Switching to .top here moves the viewport when lazy rows resize.
@@ -793,14 +799,6 @@ struct ChatDetailView: View {
             .onChange(of: sendScrollRequest) { _, _ in
                 scheduleStickyBottomScroll(proxy: proxy, animated: true)
             }
-            .onChange(of: appState.messages.first?.id) { oldFirstID, newFirstID in
-                guard let oldFirstID, let newFirstID, oldFirstID != newFirstID,
-                      loadedStreamConversationID == conversation.id,
-                      !isNavigatingQuote,
-                      !appState.isSelectedChatNearBottom,
-                      appState.messages.contains(where: { $0.id == oldFirstID }) else { return }
-                scroll(to: oldFirstID, anchor: .top, proxy: proxy, animated: false)
-            }
             .onChange(of: appState.messages.last) { previous, current in
                 guard current != nil, !isNavigatingQuote else { return }
                 let isIncrementalUpdate = loadedStreamConversationID == conversation.id && previous != nil
@@ -832,9 +830,10 @@ struct ChatDetailView: View {
                 return
             }
             loadedStreamConversationID = conversationID
-            // Gallery rows use the first message's ID, including when the quote
-            // points to a different attachment/message in that same gallery.
-            guard let groupID = MediaGalleryGrouper.groupMessages(appState.messages)
+            // Use the displayed gallery's stable row ID, including after a
+            // prepended page expands or regroups its source messages.
+            rebuildMessageCaches()
+            guard let groupID = cachedDisplayGroups
                 .first(where: { $0.messages.contains(where: { $0.id == targetID }) })?.id else {
                 isNavigatingQuote = false
                 return
@@ -908,6 +907,7 @@ struct ChatDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 6)
+                .frame(minHeight: 24)
             } else {
                 Group {
                     if appState.isLoadingOlderMessages {
@@ -927,6 +927,7 @@ struct ChatDetailView: View {
                     }
                 }
                 .padding(.bottom, 6)
+                    .frame(minHeight: 24)
             }
         }
     }
