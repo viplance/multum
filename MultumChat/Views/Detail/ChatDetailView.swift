@@ -55,6 +55,9 @@ struct ChatDetailView: View {
     @State private var cachedDisplayGroups: [MessageDisplayGroup] = []
     @State private var visibleMessageGroupID: UUID?
     @State private var cachedQuoteMap: [String: Message] = [:]
+    @State private var isRestoringOlderHistoryAnchor = false
+    @State private var pendingPrependAnchorID: UUID?
+    @State private var pendingPrependOldHeight: CGFloat = 0
     @AppStorage("multum.smartRepliesEnabled") private var smartRepliesEnabled = true
     #if os(macOS)
     @State private var pasteKeyMonitor: Any?
@@ -696,7 +699,7 @@ struct ChatDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    LazyVStack(spacing: 10) {
+                    VStack(spacing: 10) {
                         if !appState.messages.isEmpty { topHistoryLoader }
                         ForEach(cachedDisplayGroups) { group in
                             messageGroupRow(group: group, quoteMap: cachedQuoteMap, proxy: proxy)
@@ -758,7 +761,10 @@ struct ChatDetailView: View {
                     let geometry = context.geometry
                     let nearBottom = geometry.contentSize.height - (geometry.contentOffset.y + geometry.containerSize.height) <= 140
                     appState.setSelectedChatNearBottom(nearBottom)
-                    requestOlderHistoryAtTop(geometry.contentOffset.y + geometry.contentInsets.top <= 80)
+                    requestOlderHistoryAtTop(
+                        geometry.contentOffset.y + geometry.contentInsets.top <= 400,
+                        currentContentHeight: geometry.contentSize.height
+                    )
                 }
             }
             .scrollPosition(id: $visibleMessageGroupID)
@@ -783,11 +789,21 @@ struct ChatDetailView: View {
                     appState.setSelectedChatNearBottom(nearBottom)
                 }
             }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentSize.height
+            } action: { oldHeight, newHeight in
+                let baselineHeight = pendingPrependOldHeight > 0 ? pendingPrependOldHeight : oldHeight
+                guard let anchorID = pendingPrependAnchorID,
+                      newHeight > baselineHeight + 100 else { return }
+                pendingPrependAnchorID = nil
+                pendingPrependOldHeight = 0
+                scroll(to: anchorID, anchor: .top, proxy: proxy, animated: false)
+            }
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top <= 80
+                geometry.contentOffset.y + geometry.contentInsets.top <= 400
             } action: { _, nearTop in
                 guard isMessageStreamScrolling else { return }
-                requestOlderHistoryAtTop(nearTop)
+                requestOlderHistoryAtTop(nearTop, currentContentHeight: 0)
             }
             .onAppear {
                 if appState.messages.last?.id != nil {
@@ -888,11 +904,20 @@ struct ChatDetailView: View {
         }
     }
 
-    private func requestOlderHistoryAtTop(_ nearTop: Bool) {
+    private func requestOlderHistoryAtTop(_ nearTop: Bool, currentContentHeight: CGFloat) {
         guard nearTop, loadedStreamConversationID == conversation.id,
-              !isNavigatingQuote, !appState.messages.isEmpty else { return }
+              !isNavigatingQuote, !isRestoringOlderHistoryAnchor,
+              !appState.messages.isEmpty else { return }
+        pendingPrependAnchorID = visibleMessageGroupID ?? cachedDisplayGroups.first?.id
+        pendingPrependOldHeight = currentContentHeight
+        Logger(subsystem: "enotix.MultumChat", category: "ScrollTrace").warning("requestOlder count=\(appState.messages.count) oldH=\(Int(currentContentHeight)) anchor=\(pendingPrependAnchorID?.uuidString.prefix(6) ?? "nil")")
+        isRestoringOlderHistoryAnchor = true
         appState.setSelectedChatNearBottom(false)
         appState.loadOlderMessagesForSelectedConversation()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            isRestoringOlderHistoryAnchor = false
+        }
     }
 
     @ViewBuilder
@@ -902,34 +927,12 @@ struct ChatDetailView: View {
             descriptor?.authStrategy == .qrOrPhone || descriptor?.webLoginURL != nil
                 || appState.registry.provider(for: conversation.providerID) is any LocalClientProvider
         ))
-        if canLoadOlder {
-            if let endNote = appState.historyEndNoteByConversation[conversation.id] {
-                Label(endNote, systemImage: "checkmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 6)
-                .frame(minHeight: 24)
-            } else {
-                Group {
-                    if appState.isLoadingOlderMessages {
-                        TimelineView(.periodic(from: .now, by: 0.4)) { context in
-                            let count = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 3 + 1
-                            Text(String(repeating: ".", count: count))
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .monospaced()
-                                .frame(minWidth: 28)
-                        }
-                        .accessibilityLabel(L("Loading earlier messages..."))
-                        .accessibilityIdentifier("chat-older-history-loading")
-                    } else {
-                        Color.clear
-                            .frame(height: 1)
-                    }
-                }
+        if canLoadOlder, let endNote = appState.historyEndNoteByConversation[conversation.id] {
+            Label(endNote, systemImage: "checkmark.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 .padding(.bottom, 6)
-                    .frame(minHeight: 24)
-            }
+                .frame(minHeight: 24)
         }
     }
 
