@@ -206,12 +206,15 @@ public final class AppState {
             guard searchText != oldValue else { return }
             searchTask?.cancel()
             ftsMatchIDs = nil
-            rebuildSidebarConversations()
             let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
+            guard !trimmed.isEmpty else {
+                rebuildSidebarConversations()
+                return
+            }
             searchTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
+                self?.rebuildSidebarConversations()
                 await self?.performSearch()
             }
         }
@@ -613,6 +616,7 @@ public final class AppState {
         var historyMatches: [Conversation] = []
         let calendar = Calendar.current
         let lowerQuery = query.lowercased()
+        let accountNamesByID = matcher == nil ? [:] : Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.displayName) })
 
         for conversation in conversations {
             if hiddenByJoin.contains(conversation.id) { continue }
@@ -639,23 +643,27 @@ public final class AppState {
                     .lowercased()
                     .components(separatedBy: CharacterSet.alphanumerics.inverted)
                     .contains(where: { $0.hasPrefix(lowerQuery) })
-                let matchesTitle = hasWordPrefixMatch || matcher.matches(conversation.title)
-                let matchesSenderOrSub = matcher.matches(conversation.senderAddress ?? "")
-                    || matcher.matches(conversation.subtitle ?? "")
-                    || matcher.matches(account(for: conversation.accountID)?.displayName ?? "")
-                let matchesPreview = matcher.matches(conversation.lastMessagePreview)
-                let matchesToday = matchesPreview && calendar.isDateInToday(conversation.lastMessageAt)
-                let matchesHistory = matchesPreview || fts.contains(conversation.id)
-
                 if hasWordPrefixMatch {
                     prefixMatches.append(conversation)
-                } else if !conversation.isGroup && (matchesTitle || matchesSenderOrSub) {
-                    contactMatches.append(conversation)
-                } else if conversation.isGroup && matchesTitle {
+                    continue
+                }
+                let matchesTitle = matcher.matches(conversation.title)
+                if !conversation.isGroup {
+                    if matchesTitle
+                        || matcher.matches(conversation.senderAddress ?? "")
+                        || matcher.matches(conversation.subtitle ?? "")
+                        || matcher.matches(accountNamesByID[conversation.accountID] ?? "") {
+                        contactMatches.append(conversation)
+                        continue
+                    }
+                } else if matchesTitle {
                     groupMatches.append(conversation)
-                } else if matchesToday {
+                    continue
+                }
+                let matchesPreview = matcher.matches(conversation.lastMessagePreview)
+                if matchesPreview && calendar.isDateInToday(conversation.lastMessageAt) {
                     todayMessageMatches.append(conversation)
-                } else if matchesHistory {
+                } else if matchesPreview || fts.contains(conversation.id) {
                     historyMatches.append(conversation)
                 }
                 continue
@@ -4128,15 +4136,7 @@ public final class AppState {
         guard let store else { return }
         let perfStart = CFAbsoluteTimeGetCurrent()
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty {
-            ftsMatchIDs = nil
-            rebuildSidebarConversations()
-            return
-        }
-        // Stage 1-3: show immediate in-memory matches (contacts, groups, today's messages)
-        // without blocking on SQLite FTS.
-        ftsMatchIDs = nil
-        rebuildSidebarConversations()
+        guard !q.isEmpty else { return }
         let matcher = ChatSearchMatcher(query: q)
         let queries = matcher.expandedQueries
         // Stage 4: run full-history FTS lookup in the background.
