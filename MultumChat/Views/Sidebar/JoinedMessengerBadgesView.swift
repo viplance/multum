@@ -11,10 +11,12 @@ struct JoinedMessengerBadgesView: View {
         let providerID: ProviderID
         let isDisconnected: Bool
         var presence: UserPresence = .unknown
+        var isFilteredOut: Bool = false
     }
 
     let entries: [Entry]
     let size: CGFloat
+    var onSelect: ((Entry) -> Void)? = nil
 
     private static func dotColor(for presence: UserPresence) -> Color? {
         switch presence {
@@ -30,26 +32,38 @@ struct JoinedMessengerBadgesView: View {
         let step = size - overlap
         let stagger: CGFloat = max(2, round(size * 0.14))
         let totalWidth = entries.isEmpty ? size : size + CGFloat(max(0, entries.count - 1)) * step
-        let dotSize: CGFloat = max(7, round(size * 0.32))
 
         ZStack(alignment: .leading) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 let yOffset: CGFloat = entries.count > 1
                     ? (index.isMultiple(of: 2) ? -stagger : stagger)
                     : 0
-                MessengerBadgeView(
+                let isDimmed = entry.isDisconnected || entry.isFilteredOut
+                let badge = MessengerBadgeView(
                     descriptor: entry.descriptor,
                     fallbackID: entry.providerID,
                     size: size,
-                    isDimmed: entry.isDisconnected
+                    isDimmed: isDimmed
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: max(4, size * 0.28), style: .continuous)
                         .stroke(
-                            (entries.count > 1 && !entry.isDisconnected ? Self.dotColor(for: entry.presence) : nil) ?? Color.black.opacity(0.85),
-                            lineWidth: (entries.count > 1 && !entry.isDisconnected && Self.dotColor(for: entry.presence) != nil) ? 2 : 0.75
+                            (entries.count > 1 && !isDimmed ? Self.dotColor(for: entry.presence) : nil) ?? Color.black.opacity(0.85),
+                            lineWidth: (entries.count > 1 && !isDimmed && Self.dotColor(for: entry.presence) != nil) ? 2 : 0.75
                         )
                 )
+                Group {
+                    if let onSelect {
+                        Button {
+                            onSelect(entry)
+                        } label: {
+                            badge
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        badge
+                    }
+                }
                 .offset(x: CGFloat(index) * step, y: yOffset)
                 .zIndex(Double(entries.count - index))
             }

@@ -26,11 +26,18 @@ public struct JoinedConversationRef: Codable, Hashable, Sendable {
 public struct JoinedContactGroup: Codable, Identifiable, Hashable, Sendable {
     public let id: UUID
     public var members: [JoinedConversationRef]
+    public var selectedProviderID: String?
     public var updatedAt: Date
 
-    public init(id: UUID = UUID(), members: [JoinedConversationRef], updatedAt: Date = Date()) {
+    public init(
+        id: UUID = UUID(),
+        members: [JoinedConversationRef],
+        selectedProviderID: String? = nil,
+        updatedAt: Date = Date()
+    ) {
         self.id = id
         self.members = members
+        self.selectedProviderID = selectedProviderID
         self.updatedAt = updatedAt
     }
 
@@ -164,6 +171,27 @@ public final class JoinedContactStore {
     public func separateGroup(containing conversation: Conversation) {
         let ref = JoinedConversationRef(conversation: conversation)
         groups.removeAll { $0.members.contains(ref) }
+        persist()
+    }
+
+    /// Returns the currently selected provider filter for the joined group containing `conversation`, if any.
+    public func selectedProvider(for conversation: Conversation) -> ProviderID? {
+        guard let raw = group(containing: conversation)?.selectedProviderID, !raw.isEmpty else {
+            return nil
+        }
+        return ProviderID(rawValue: raw)
+    }
+
+    /// Toggles the selected provider filter for the joined group containing `conversation` and syncs via iCloud.
+    public func toggleSelectedProvider(_ providerID: ProviderID, for conversation: Conversation) {
+        let ref = JoinedConversationRef(conversation: conversation)
+        guard let idx = groups.firstIndex(where: { $0.members.contains(ref) }) else { return }
+        if groups[idx].selectedProviderID == providerID.rawValue {
+            groups[idx].selectedProviderID = nil
+        } else {
+            groups[idx].selectedProviderID = providerID.rawValue
+        }
+        groups[idx].updatedAt = Date()
         persist()
     }
 

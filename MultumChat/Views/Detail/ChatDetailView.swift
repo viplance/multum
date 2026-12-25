@@ -131,15 +131,24 @@ struct ChatDetailView: View {
         focusComposer()
     }
 
+    private var displayedMessages: [Message] {
+        guard let selectedProvider = appState.selectedJoinedProvider(for: conversation),
+              appState.isJoinedConversation(conversation) else {
+            return appState.messages
+        }
+        return appState.messages.filter { $0.providerID == selectedProvider }
+    }
+
     private func rebuildMessageCaches() {
         let start = CFAbsoluteTimeGetCurrent()
+        let messages = displayedMessages
         cachedQuoteMap = messagesByRemoteID
         cachedDisplayGroups = MediaGalleryGrouper.preservingIdentity(
-            MediaGalleryGrouper.groupMessages(appState.messages), from: cachedDisplayGroups,
+            MediaGalleryGrouper.groupMessages(messages), from: cachedDisplayGroups,
             preferredID: scrollPerf.visibleMessageGroupID
         )
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
-        ScrollPerfTracer.logger.warning("rebuildCaches ms=\(String(format: "%.2f", elapsedMs)) msgs=\(appState.messages.count) groups=\(cachedDisplayGroups.count)")
+        ScrollPerfTracer.logger.warning("rebuildCaches ms=\(String(format: "%.2f", elapsedMs)) msgs=\(messages.count) groups=\(cachedDisplayGroups.count)")
     }
 
     private var messagesByRemoteID: [String: Message] {
@@ -443,19 +452,27 @@ struct ChatDetailView: View {
             case .offline, .unknown: return nil
             }
         }()
+        let selectedProvider = appState.selectedJoinedProvider(for: conversation)
         let entries = joinedMembers.map { member in
             JoinedMessengerBadgesView.Entry(
                 id: member.id,
                 descriptor: appState.registry.descriptor(for: member.providerID),
                 providerID: member.providerID,
                 isDisconnected: appState.isAccountDisconnected(member.accountID),
-                presence: conversation.isGroup ? .unknown : member.presence
+                presence: conversation.isGroup ? .unknown : member.presence,
+                isFilteredOut: selectedProvider != nil && member.providerID != selectedProvider
             )
         }
         return HStack(spacing: 12) {
             Group {
                 if joinedMembers.count > 1 {
-                    JoinedMessengerBadgesView(entries: entries, size: 28)
+                    JoinedMessengerBadgesView(
+                        entries: entries,
+                        size: 28,
+                        onSelect: { entry in
+                            appState.toggleJoinedProvider(entry.providerID, for: conversation)
+                        }
+                    )
                 } else {
                     MessengerBadgeView(
                         descriptor: descriptor,
@@ -742,6 +759,9 @@ struct ChatDetailView: View {
                 rebuildMessageCaches()
             }
             .onChange(of: appState.messages) { _, _ in
+                rebuildMessageCaches()
+            }
+            .onChange(of: appState.selectedJoinedProvider(for: conversation)) { _, _ in
                 rebuildMessageCaches()
             }
             #if os(macOS)

@@ -633,7 +633,10 @@ public final class AppState {
                 if !members.contains(where: { $0.providerID == filter }) { continue }
             }
             if showOnlyUnread {
-                let unreadTotal = joinedConversations(for: conversation).reduce(0) { $0 + $1.unreadCount }
+                let members = joinedConversations(for: conversation)
+                let selectedProvider = selectedJoinedProvider(for: conversation)
+                let scopedMembers = selectedProvider.map { p in members.filter { $0.providerID == p } } ?? members
+                let unreadTotal = (scopedMembers.isEmpty ? members : scopedMembers).reduce(0) { $0 + $1.unreadCount }
                 if unreadTotal == 0 { continue }
             }
 
@@ -732,6 +735,42 @@ public final class AppState {
         joinedConversations(for: conversation).count >= 2
     }
 
+    public func selectedJoinedProvider(for conversation: Conversation) -> ProviderID? {
+        _ = joinedContactsRevision
+        return joinedContacts.selectedProvider(for: conversation)
+    }
+
+    public func toggleJoinedProvider(_ providerID: ProviderID, for conversation: Conversation) {
+        joinedContacts.toggleSelectedProvider(providerID, for: conversation)
+        joinedContactsRevision &+= 1
+        if let selID = selectedConversationID {
+            let selMembers = selectedConversation.map { joinedConversations(for: $0) } ?? []
+            if selID == conversation.id || selMembers.contains(where: { $0.id == conversation.id }) {
+                recentMessagesCache.removeValue(forKey: selID)
+                Task { await self.selectConversation(selID) }
+            }
+        }
+    }
+
+    /// Returns a conversation snapshot whose unread count and last message reflect
+    /// the selected provider filter for a joined contact group, if one is active.
+    public func joinedDisplayConversation(for conversation: Conversation) -> Conversation {
+        let members = joinedConversations(for: conversation)
+        guard members.count >= 2,
+              let selectedProvider = selectedJoinedProvider(for: conversation) else {
+            return conversation
+        }
+        let filtered = members.filter { $0.providerID == selectedProvider }
+        guard !filtered.isEmpty else { return conversation }
+        var copy = conversation
+        copy.unreadCount = filtered.reduce(0) { $0 + $1.unreadCount }
+        if let latest = filtered.max(by: { $0.lastMessageAt < $1.lastMessageAt }) {
+            copy.lastMessageAt = latest.lastMessageAt
+            copy.lastMessagePreview = latest.lastMessagePreview
+        }
+        return copy
+    }
+
     public func joinedPresence(for conversation: Conversation) -> UserPresence {
         PresenceAggregator.combined(joinedConversations(for: conversation).map(\.presence))
     }
@@ -771,8 +810,14 @@ public final class AppState {
     }
 
     private func fetchMergedMessages(for conversationID: UUID, limit: Int, using reader: SQLiteStore, before: Message? = nil) async throws -> [Message] {
-        let ids = conversations.first(where: { $0.id == conversationID })
-            .map { joinedConversations(for: $0).map(\.id) } ?? [conversationID]
+        let ids = conversations.first(where: { $0.id == conversationID }).map { conv in
+            let members = joinedConversations(for: conv)
+            if let selectedProvider = selectedJoinedProvider(for: conv) {
+                let filtered = members.filter { $0.providerID == selectedProvider }
+                if !filtered.isEmpty { return filtered.map(\.id) }
+            }
+            return members.map(\.id)
+        } ?? [conversationID]
         if ids.count == 1, let id = ids.first {
             return try await reader.fetchMessages(conversationID: id, limit: limit, beforeTimestamp: before?.timestamp)
         }

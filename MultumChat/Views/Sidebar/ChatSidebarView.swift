@@ -593,6 +593,8 @@ struct ChatSidebarView: View {
     @ViewBuilder
     private func chatRow(for conv: Conversation) -> some View {
         let joinedMembers = appState.joinedConversations(for: conv)
+        let selectedProvider = appState.selectedJoinedProvider(for: conv)
+        let displayConv = appState.joinedDisplayConversation(for: conv)
         let selectionID = appState.selectedConversationID.flatMap { selected in
             joinedMembers.contains(where: { $0.id == selected }) ? selected : nil
         } ?? conv.id
@@ -602,11 +604,12 @@ struct ChatSidebarView: View {
                 descriptor: appState.registry.descriptor(for: member.providerID),
                 providerID: member.providerID,
                 isDisconnected: appState.isAccountDisconnected(member.accountID),
-                presence: .unknown
+                presence: .unknown,
+                isFilteredOut: selectedProvider != nil && member.providerID != selectedProvider
             )
         }
         let rowContent = ChatRowView(
-            conversation: conv,
+            conversation: displayConv,
             descriptor: appState.registry.descriptor(for: conv.providerID),
             accountLabel: appState.hasMultipleAccounts(for: conv.providerID)
                 ? appState.account(for: conv.accountID)?.displayName
