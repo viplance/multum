@@ -7,8 +7,8 @@ import MultumCore
 import MultumProviders
 
 private let outgoingLogger = Logger(subsystem: "enotix.MultumChat", category: "OutgoingMessages")
-private let reactionLogger = Logger(subsystem: "enotix.MultumChat", category: "Reactions")
-private let perfLogger = Logger(subsystem: "enotix.MultumChat", category: "Perf")
+let reactionLogger = Logger(subsystem: "enotix.MultumChat", category: "Reactions")
+let perfLogger = Logger(subsystem: "enotix.MultumChat", category: "Perf")
 
 public struct ForwardAttachmentRef: Hashable, Codable, Sendable {
     public let messageID: UUID
@@ -111,7 +111,7 @@ public struct SyncingAccountNotice: Identifiable, Equatable, Sendable {
 @MainActor
 @Observable
 public final class AppState {
-    public private(set) var accounts: [Account] = []
+    public internal(set) var accounts: [Account] = []
     private enum ConversationMutationField: Hashable { case archived, pinned }
     private struct PendingUIConversationMutation {
         let operationID: UUID
@@ -166,10 +166,10 @@ public final class AppState {
     private var storedMessages: [Message] = []
     private var pendingOutgoingMessages: [UUID: Message] = [:]
     @ObservationIgnored private var outgoingPersistenceTasks: [UUID: Task<Void, Error>] = [:]
-    private var optimisticReactions: [UUID: MessageReaction] = [:]
-    @ObservationIgnored private var reactionTasks: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var reactionOperations: [UUID: UUID] = [:]
-    @ObservationIgnored private var confirmedOwnReactions: [UUID: MessageReaction] = [:]
+    var optimisticReactions: [UUID: MessageReaction] = [:]
+    @ObservationIgnored var reactionTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var reactionOperations: [UUID: UUID] = [:]
+    @ObservationIgnored var confirmedOwnReactions: [UUID: MessageReaction] = [:]
     private struct PendingUIMessageMutation {
         let operationID: UUID
         let mutation: MessageMutation
@@ -177,7 +177,7 @@ public final class AppState {
     private var optimisticMessageMutations: [UUID: [MessageMutation.Field: PendingUIMessageMutation]] = [:]
     @ObservationIgnored private var messageMutationTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var messageMutationOperations: [UUID: UUID] = [:]
-    public private(set) var messages: [Message] {
+    public internal(set) var messages: [Message] {
         get {
             let visibleIDs = selectedConversation.map { Set(joinedConversations(for: $0).map(\.id)) } ?? []
             let base = OutgoingMessageProjection.messages(stored: storedMessages, pending: Array(pendingOutgoingMessages.values), visibleConversationIDs: visibleIDs)
@@ -194,7 +194,7 @@ public final class AppState {
         }
         set { storedMessages = newValue }
     }
-    public private(set) var ftsMatchIDs: Set<UUID>? {
+    public internal(set) var ftsMatchIDs: Set<UUID>? {
         didSet { rebuildSidebarConversations() }
     }
 
@@ -281,44 +281,12 @@ public final class AppState {
 
     public let favoriteChats = FavoriteChatsStore.shared
 
-    public func favoriteKey(for conversation: Conversation) -> String {
-        "\(conversation.providerID.rawValue):\(conversation.remoteID)"
-    }
-
-    public func isFavoriteConversation(_ conversation: Conversation) -> Bool {
-        favoriteChats.isFavorite(key: favoriteKey(for: conversation))
-    }
-
-    public func toggleFavoriteConversation(_ conversation: Conversation) {
-        favoriteChats.toggle(key: favoriteKey(for: conversation))
-    }
-
     @ObservationIgnored
-    private var cachedFavoriteKeys: [String] = []
+    var cachedFavoriteKeys: [String] = []
     @ObservationIgnored
-    private var cachedConversationsSnapshotCount: Int = -1
+    var cachedConversationsSnapshotCount: Int = -1
     @ObservationIgnored
-    private var cachedFavoriteConversations: [Conversation] = []
-
-    public var favoriteConversations: [Conversation] {
-        let currentKeys = favoriteChats.keys
-        if currentKeys.isEmpty { return [] }
-        if currentKeys == cachedFavoriteKeys, conversations.count == cachedConversationsSnapshotCount {
-            return cachedFavoriteConversations
-        }
-        var byKey: [String: Conversation] = [:]
-        for conv in conversations {
-            let key = favoriteKey(for: conv)
-            if byKey[key] == nil {
-                byKey[key] = conv
-            }
-        }
-        let resolved = currentKeys.compactMap { byKey[$0] }
-        cachedFavoriteKeys = currentKeys
-        cachedConversationsSnapshotCount = conversations.count
-        cachedFavoriteConversations = resolved
-        return resolved
-    }
+    var cachedFavoriteConversations: [Conversation] = []
 
     public func isProviderDisconnected(_ providerID: ProviderID) -> Bool {
         accounts.contains { !$0.isDemo && $0.providerID == providerID && disconnectedAccountIDs.contains($0.id) }
@@ -387,11 +355,11 @@ public final class AppState {
         await calendarAgenda.load(accounts: accounts, registry: registry, keychain: keychain, store: store, cacheReader: messageReader ?? store, force: force)
     }
 
-    private var store: SQLiteStore?
+    var store: SQLiteStore?
     private var messageReader: SQLiteStore?
     private var syncCoordinator: SyncCoordinator?
     private var didBootstrap = false
-    @ObservationIgnored private var liveReceiverTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var liveReceiverTasks: [UUID: Task<Void, Never>] = [:]
     private var failedMessageLoadConversationID: UUID?
     public var messageRecoveryConversationID: UUID?
     private var lastOlderLoadByConversation: [UUID: Date] = [:]
@@ -588,7 +556,7 @@ public final class AppState {
     @ObservationIgnored
     private var sidebarFilterTask: Task<Void, Never>?
 
-    private func rebuildSidebarConversations() {
+    func rebuildSidebarConversations() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
             sidebarFilterTask?.cancel()
@@ -625,95 +593,7 @@ public final class AppState {
         }
     }
 
-    nonisolated private static func computeSidebarSearch(
-        conversations: [Conversation],
-        joinedGroups: [JoinedContactGroup],
-        providerFilter: ProviderID?,
-        unreadOnly: Bool,
-        searchingArchived: Bool,
-        query: String,
-        fts: Set<UUID>,
-        accountNamesByID: [UUID: String]
-    ) -> (filtered: [Conversation], active: [Conversation], archived: [Conversation]) {
-        let matcher = ChatSearchMatcher(query: query)
-        let lowerQuery = query.lowercased()
-        let calendar = Calendar.current
-
-        var hiddenByJoin = Set<UUID>()
-        var unreadByPrimary: [UUID: Int] = [:]
-        var providersByPrimary: [UUID: Set<ProviderID>] = [:]
-        for group in joinedGroups {
-            let groupConvs = conversations.filter { group.contains($0) }
-            guard groupConvs.count >= 2 else { continue }
-            let primary = groupConvs.max(by: { $0.lastMessageAt < $1.lastMessageAt }) ?? groupConvs[0]
-            var totalUnread = 0
-            var provs = Set<ProviderID>()
-            for conv in groupConvs {
-                totalUnread += conv.unreadCount
-                provs.insert(conv.providerID)
-                if conv.id != primary.id { hiddenByJoin.insert(conv.id) }
-            }
-            unreadByPrimary[primary.id] = totalUnread
-            providersByPrimary[primary.id] = provs
-        }
-
-        var prefixMatches: [Conversation] = []
-        var contactMatches: [Conversation] = []
-        var groupMatches: [Conversation] = []
-        var todayMessageMatches: [Conversation] = []
-        var historyMatches: [Conversation] = []
-        var archivedAll: [Conversation] = []
-
-        for conversation in conversations {
-            if hiddenByJoin.contains(conversation.id) { continue }
-            if conversation.isArchived && conversation.parentRemoteID == nil {
-                archivedAll.append(conversation)
-            }
-            if let filter = providerFilter {
-                let provs = providersByPrimary[conversation.id] ?? [conversation.providerID]
-                if !provs.contains(filter) { continue }
-            }
-            if unreadOnly {
-                let total = unreadByPrimary[conversation.id] ?? conversation.unreadCount
-                if total == 0 { continue }
-            }
-            if searchingArchived != conversation.isArchived { continue }
-
-            let hasWordPrefixMatch = conversation.title
-                .lowercased()
-                .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .contains(where: { $0.hasPrefix(lowerQuery) })
-            if hasWordPrefixMatch {
-                prefixMatches.append(conversation)
-                continue
-            }
-            let matchesTitle = matcher.matches(conversation.title)
-            if !conversation.isGroup {
-                if matchesTitle
-                    || matcher.matches(conversation.senderAddress ?? "")
-                    || matcher.matches(conversation.subtitle ?? "")
-                    || matcher.matches(accountNamesByID[conversation.accountID] ?? "") {
-                    contactMatches.append(conversation)
-                    continue
-                }
-            } else if matchesTitle {
-                groupMatches.append(conversation)
-                continue
-            }
-            let matchesPreview = matcher.matches(conversation.lastMessagePreview)
-            if matchesPreview && calendar.isDateInToday(conversation.lastMessageAt) {
-                todayMessageMatches.append(conversation)
-            } else if matchesPreview || fts.contains(conversation.id) {
-                historyMatches.append(conversation)
-            }
-        }
-
-        let ranked = prefixMatches + contactMatches + groupMatches + todayMessageMatches + historyMatches
-        if searchingArchived {
-            return (ranked, [], ranked.filter { $0.parentRemoteID == nil })
-        }
-        return (ranked, ranked.filter { $0.parentRemoteID == nil }, archivedAll)
-    }
+    // computeSidebarSearch and performSearch moved to AppState+Search.swift
 
     private func rebuildSidebarConversationsSync(query: String, fts: Set<UUID>) {
         let perfStart = CFAbsoluteTimeGetCurrent()
@@ -922,7 +802,7 @@ public final class AppState {
         accounts.filter { $0.providerID == providerID }.count > 1
     }
 
-    private func providerDisplayName(for providerID: ProviderID) -> String {
+    func providerDisplayName(for providerID: ProviderID) -> String {
         registry.descriptor(for: providerID)?.displayName ?? providerID.rawValue
     }
 
@@ -2510,62 +2390,7 @@ public final class AppState {
         }
     }
 
-    public func setAccountActive(accountID: UUID, active: Bool) async {
-        guard let store, let idx = accounts.firstIndex(where: { $0.id == accountID }) else { return }
-        var updated = accounts[idx]
-        updated.isActive = active
-        updated.notificationsEnabled = true
-        updated.status = active ? .connected : .disconnected
-        do {
-            try await store.upsertAccount(updated)
-            accounts[idx] = updated
-            if active {
-                markAccountConnected(accountID)
-                await syncNow()
-            } else {
-                endAccountSync(accountID: accountID)
-                liveReceiverTasks.removeValue(forKey: accountID)?.cancel()
-                clearBufferedNativeEvents(for: accountID)
-                if let provider = registry.provider(for: updated.providerID) {
-                    await provider.disconnect(account: updated)
-                }
-                markAccountDisconnected(accountID)
-            }
-        } catch {
-            lastSyncBanner = error.localizedDescription
-        }
-    }
-
-    public func setNotificationsEnabled(accountID: UUID, enabled: Bool) async {
-        guard let store else { return }
-        do {
-            try await store.setNotificationsEnabled(accountID: accountID, enabled: enabled)
-            if let idx = accounts.firstIndex(where: { $0.id == accountID }) {
-                accounts[idx].notificationsEnabled = enabled
-            }
-        } catch {
-            lastSyncBanner = error.localizedDescription
-        }
-    }
-
-    public func deleteAccount(id: UUID) async {
-        guard let store else { return }
-        endAccountSync(accountID: id)
-        liveReceiverTasks.removeValue(forKey: id)?.cancel()
-        clearBufferedNativeEvents(for: id)
-        nativeProtocols.logout(accountID: id)
-        webBridge.evict(accountID: id)
-        if let acc = account(for: id), let provider = registry.provider(for: acc.providerID) {
-            await provider.disconnect(account: acc)
-        }
-        keychain.delete(for: id)
-        try? await store.deleteAccount(id: id)
-        if selectedConversation?.accountID == id {
-            selectedConversationID = nil
-            messages = []
-        }
-        await reloadAll()
-    }
+    // Account management methods moved to AppState+Accounts.swift
 
     public func refreshAccount(id: UUID) async {
         guard let store, let account = account(for: id), !account.isDemo,
@@ -3583,7 +3408,7 @@ public final class AppState {
         refreshSyncStatusMessage()
     }
 
-    private func endAccountSync(accountID: UUID) {
+    func endAccountSync(accountID: UUID) {
         syncingAccounts.removeValue(forKey: accountID)
         refreshSyncStatusMessage()
     }
@@ -3908,64 +3733,7 @@ public final class AppState {
         )
     }
 
-    public func toggleReaction(emoji: String, on message: Message) async {
-        guard let store,
-              let conv = (selectedConversation?.id == message.conversationID ? selectedConversation : nil)
-                ?? conversations.first(where: { $0.id == message.conversationID }),
-              let acc = account(for: message.accountID) else { return }
-        let current = messages.first(where: { $0.id == message.id }) ?? message
-        let own = current.reactions.first(where: \.isFromMe)
-        let reaction = MessageReaction(emoji: own?.emoji == emoji ? "" : emoji,
-                                       senderID: acc.accountIdentifier.isEmpty ? "me" : acc.accountIdentifier,
-                                       senderName: "You", isFromMe: true, timestamp: Date())
-        let previousTask = reactionTasks[message.id]
-        if previousTask == nil { confirmedOwnReactions[message.id] = own }
-        let operationID = UUID()
-        reactionOperations[message.id] = operationID
-        // This happens before the first suspension, including any SQLite work.
-        optimisticReactions[message.id] = reaction
-        let task = Task { @MainActor in
-            await previousTask?.value
-            let baseline = confirmedOwnReactions[message.id]
-                ?? MessageReaction(emoji: "", senderID: reaction.senderID, senderName: "You", isFromMe: true, timestamp: Date())
-            do {
-                try await store.beginReaction(accountID: message.accountID, remoteID: message.remoteID,
-                                              reaction: reaction, operationID: operationID)
-                // Removal providers need the last confirmed reaction, not a stale menu snapshot.
-                let requestMessage = current.updatingReactions(current.reactions.filter { !$0.isFromMe } + (baseline.emoji.isEmpty ? [] : [baseline]))
-                if CommandLine.arguments.contains("--ui-test-simulate-reaction-error") {
-                    throw ProviderError.unsupportedCapability("Reactions are not supported by this provider.")
-                }
-                if !acc.isDemo, acc.providerID == .whatsapp || acc.providerID == .telegram {
-                    try await nativeProtocols.sendReaction(account: acc, conversation: conv, message: requestMessage, emoji: reaction.emoji)
-                } else if !acc.isDemo {
-                    guard let provider = registry.provider(for: acc.providerID) else { throw ProviderError.unsupportedCapability("Reactions are unavailable for this account.") }
-                    try await provider.toggleReaction(account: acc, conversation: conv, message: requestMessage,
-                                                      emoji: reaction.emoji, credentials: keychain.load(for: acc.id))
-                }
-                try await store.finishReaction(accountID: message.accountID, remoteID: message.remoteID, operationID: operationID)
-                confirmedOwnReactions[message.id] = reaction.emoji.isEmpty ? nil : reaction
-            } catch {
-                let scalars = reaction.emoji.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
-                reactionLogger.error("\(acc.providerID.rawValue, privacy: .public) reaction failed msg=\(message.remoteID, privacy: .public) conv=\(conv.remoteID, privacy: .public) emoji=\(reaction.emoji, privacy: .public) [\(scalars, privacy: .public)]: \(error.localizedDescription, privacy: .public)")
-                try? await store.finishReaction(accountID: message.accountID, remoteID: message.remoteID,
-                                                operationID: operationID, rollback: baseline)
-                lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Reaction failed: \(error.localizedDescription)"
-            }
-            guard reactionOperations[message.id] == operationID else { return }
-            // Persisted state contains either the accepted reaction or the rollback.
-            if selectedConversationID == conv.id {
-                await refreshSelectedMessages(conversationID: conv.id)
-            }
-            guard reactionOperations[message.id] == operationID else { return }
-            optimisticReactions.removeValue(forKey: message.id)
-            reactionTasks.removeValue(forKey: message.id)
-            reactionOperations.removeValue(forKey: message.id)
-            confirmedOwnReactions.removeValue(forKey: message.id)
-        }
-        reactionTasks[message.id] = task
-        await task.value
-    }
+    // Reaction toggle moved to AppState+Reactions.swift
 
     public func setConversationArchived(_ conversation: Conversation, archived: Bool) async {
         await mutateConversation(conversation, field: .archived, value: archived)
@@ -4354,25 +4122,7 @@ public final class AppState {
         await reloadAll()
     }
 
-    private func performSearch() async {
-        guard let store else { return }
-        let perfStart = CFAbsoluteTimeGetCurrent()
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
-        let matcher = ChatSearchMatcher(query: q)
-        let queries = matcher.expandedQueries
-        // Stage 4: run full-history FTS lookup in the background.
-        let ids = await Task.detached(priority: .utility) {
-            try? await store.searchConversationIDs(queries: queries)
-        }.value
-        let elapsedMs = (CFAbsoluteTimeGetCurrent() - perfStart) * 1000
-        if elapsedMs >= 50 {
-            perfLogger.warning("performSearch took \(elapsedMs, format: .fixed(precision: 1))ms queryLen=\(q.count) matches=\(ids?.count ?? 0)")
-        }
-        guard !Task.isCancelled, searchText.trimmingCharacters(in: .whitespacesAndNewlines) == q else { return }
-        ftsMatchIDs = ids
-        rebuildSidebarConversations()
-    }
+    // performSearch moved to AppState+Search.swift
 
     private static func formatGroupPreview(
         _ preview: String,
