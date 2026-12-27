@@ -1919,14 +1919,15 @@ private struct VideoMessageAttachmentView: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(Color.black.opacity(0.75))
-
-                        if let poster = posterImage ?? remotePosterImage {
-                            poster
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 300, height: 190)
-                                .clipped()
-                        }
+                            .frame(width: 300, height: 190)
+                            .overlay {
+                                if let poster = posterImage ?? remotePosterImage {
+                                    poster
+                                        .resizable()
+                                        .scaledToFill()
+                                }
+                            }
+                            .clipped()
 
                         Circle()
                             .fill(Color.black.opacity(0.55))

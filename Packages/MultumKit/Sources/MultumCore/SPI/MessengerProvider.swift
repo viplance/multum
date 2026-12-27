@@ -80,6 +80,15 @@ public protocol MessengerProvider: Sendable {
         messages: [Message],
         credentials: AccountCredentials
     ) async throws
+    /// Attempts a native server-side forward within the same account without re-uploading attachments.
+    /// Returns `true` if handled server-side, or `false` to fall back to sending text/attachments.
+    func forwardMessages(
+        account: Account,
+        from sourceConversation: Conversation,
+        to destinationConversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws -> Bool
     func pinMessage(
         account: Account,
         conversation: Conversation,
@@ -118,6 +127,16 @@ public extension MessengerProvider {
         messages: [Message],
         credentials: AccountCredentials
     ) async throws {}
+
+    func forwardMessages(
+        account: Account,
+        from sourceConversation: Conversation,
+        to destinationConversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws -> Bool {
+        false
+    }
 
     func pinMessage(
         account: Account,

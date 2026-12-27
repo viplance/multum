@@ -1896,11 +1896,36 @@ public final class AppState {
         let standaloneRefs = attachmentRefs.filter { !selectedMessageIDSet.contains($0.messageID) }
         var resolvedURLCache: [UUID: URL] = [:]
 
+        // Try native server-side forward first for recipients on the same account (no file re-upload).
+        var nativeHandledRecipients: Set<UUID> = []
+        if !orderedMessages.isEmpty {
+            let sourceAccountID = orderedMessages[0].accountID
+            if orderedMessages.allSatisfy({ $0.accountID == sourceAccountID }),
+               let sourceConv = conversations.first(where: { $0.id == orderedMessages[0].conversationID }),
+               let account = accounts.first(where: { $0.id == sourceAccountID }),
+               let provider = registry.provider(for: account.providerID) {
+                let creds = (try? keychain.load(for: account.id)) ?? AccountCredentials()
+                for recipient in recipients where recipient.accountID == sourceAccountID {
+                    if (try? await provider.forwardMessages(
+                        account: account,
+                        from: sourceConv,
+                        to: recipient,
+                        messages: orderedMessages,
+                        credentials: creds
+                    )) == true {
+                        nativeHandledRecipients.insert(recipient.id)
+                    }
+                }
+            }
+        }
+        let fallbackRecipients = recipients.filter { !nativeHandledRecipients.contains($0.id) }
+
         for msg in orderedMessages {
+            if fallbackRecipients.isEmpty { break }
             let cleanBody = Self.forwardableBodyText(for: msg)
             if msg.attachments.isEmpty {
                 guard !cleanBody.isEmpty else { continue }
-                for recipient in recipients {
+                for recipient in fallbackRecipients {
                     await sendMessage(text: cleanBody, targetConversation: recipient)
                 }
             } else {
@@ -1915,12 +1940,12 @@ public final class AppState {
                 }
                 if resolvedURLs.isEmpty {
                     if !cleanBody.isEmpty {
-                        for recipient in recipients {
+                        for recipient in fallbackRecipients {
                             await sendMessage(text: cleanBody, targetConversation: recipient)
                         }
                     }
                 } else {
-                    for recipient in recipients {
+                    for recipient in fallbackRecipients {
                         for (idx, fileURL) in resolvedURLs.enumerated() {
                             await sendAttachment(
                                 fileURL: fileURL,
