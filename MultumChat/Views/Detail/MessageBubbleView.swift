@@ -1841,7 +1841,7 @@ private struct VideoMessageAttachmentView: View {
                 return
             }
             // Wait for scrolling/layout to settle before constructing native playback controls.
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
             guard !Task.isCancelled else { return }
             if let player {
                 VideoPlaybackFocus.claim(player)
@@ -1863,7 +1863,10 @@ private struct VideoMessageAttachmentView: View {
     }
 
     private func startPlayback(url: URL, muted: Bool = false) {
-        let avPlayer = AVPlayer(url: url)
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 2.0
+        let avPlayer = AVPlayer(playerItem: item)
+        avPlayer.automaticallyWaitsToMinimizeStalling = false
         avPlayer.isMuted = muted
         VideoPlaybackFocus.claim(avPlayer)
         player = avPlayer
