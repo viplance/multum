@@ -88,6 +88,28 @@ struct EmailOAuthAPI: Sendable {
             return result.sorted { $0.date > $1.date }
         }
     }
+
+    func googleProfileHistoryID(account: Account, credentials: AccountCredentials) async throws -> String? {
+        guard Self.service(account) == "google" else { return nil }
+        let data = try await request("profile", account: account, credentials: credentials)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        return json["historyId"] as? String
+    }
+
+    func googleHasHistoryChanges(account: Account, credentials: AccountCredentials, startHistoryID: String) async throws -> (hasChanges: Bool, latestHistoryID: String?) {
+        guard Self.service(account) == "google" else { return (true, nil) }
+        let safeID = Self.pathID(startHistoryID)
+        let path = "history?startHistoryId=\(safeID)&historyTypes=messageAdded&historyTypes=labelAdded&historyTypes=labelRemoved&maxResults=10"
+        do {
+            let data = try await request(path, account: account, credentials: credentials)
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            let latest = json["historyId"] as? String
+            let history = json["history"] as? [[String: Any]] ?? []
+            return (!history.isEmpty, latest)
+        } catch ProviderError.networkFailure(let message) where message.contains("HTTP 404") {
+            return (true, nil)
+        }
+    }
     static func pathID(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")) ?? ""
     }
@@ -180,6 +202,21 @@ struct EmailOAuthAPI: Sendable {
             for message in messages where message.remoteID.hasPrefix("imap-outlook-") {
                 let id = String(message.remoteID.dropFirst("imap-outlook-".count))
                 _ = try await request("messages/\(Self.pathID(id))", account: account, credentials: credentials, method: "PATCH", body: Data("{\"isRead\":true}".utf8))
+            }
+        }
+    }
+
+    func deleteMessages(account: Account, credentials: AccountCredentials, messages: [Message]) async throws {
+        if Self.service(account) == "google" {
+            let ids = messages.compactMap { $0.remoteID.hasPrefix("imap-gmail-") ? String($0.remoteID.dropFirst("imap-gmail-".count)) : nil }
+            guard !ids.isEmpty else { return }
+            for id in ids {
+                _ = try await request("messages/\(Self.pathID(id))/trash", account: account, credentials: credentials, method: "POST")
+            }
+        } else {
+            for message in messages where message.remoteID.hasPrefix("imap-outlook-") {
+                let id = String(message.remoteID.dropFirst("imap-outlook-".count))
+                _ = try await request("messages/\(Self.pathID(id))", account: account, credentials: credentials, method: "DELETE")
             }
         }
     }

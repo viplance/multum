@@ -295,6 +295,19 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
         await EmailInboxCache.shared.markSeen(accountID: account.id, uids: Set(uids))
     }
 
+    public func deleteMessages(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {
+        guard !account.isDemo else { return }
+        if EmailOAuthAPI.service(account) != nil {
+            try await oauth.deleteMessages(account: account, credentials: credentials, messages: messages)
+            await EmailInboxCache.shared.invalidate(accountID: account.id)
+        }
+    }
+
     public func disconnect(account: Account) async {}
 
     private static func gravatarURL(for email: String) -> String? {
@@ -306,7 +319,21 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
     }
 
     private func fetchEnvelopes(account: Account, credentials: AccountCredentials) async throws -> [ParsedEmailEnvelope] {
-        if EmailOAuthAPI.service(account) != nil {
+        if let service = EmailOAuthAPI.service(account) {
+            if service == "google" {
+                return try await EmailInboxCache.shared.fetchGoogleOAuth(
+                    accountID: account.id,
+                    checkChanges: { startHistoryID in
+                        try await oauth.googleHasHistoryChanges(account: account, credentials: credentials, startHistoryID: startHistoryID)
+                    },
+                    fetchHistoryID: {
+                        try await oauth.googleProfileHistoryID(account: account, credentials: credentials)
+                    },
+                    load: {
+                        try await oauth.inbox(account: account, credentials: credentials)
+                    }
+                )
+            }
             return try await EmailInboxCache.shared.fetchOAuth(accountID: account.id) {
                 try await oauth.inbox(account: account, credentials: credentials)
             }
@@ -335,6 +362,7 @@ actor EmailInboxCache {
     }
 
     private var entries: [UUID: Entry] = [:]
+    private var historyIDs: [UUID: String] = [:]
     private var inFlight: [UUID: (id: UUID, generation: Int, task: Task<[ParsedEmailEnvelope], Error>)] = [:]
     private var readGeneration: [UUID: Int] = [:]
     private var recentlyRead: [UUID: Set<String>] = [:]
@@ -360,8 +388,41 @@ actor EmailInboxCache {
             return updated
         }
     }
-    func invalidate(accountID: UUID) { entries.removeValue(forKey: accountID) }
+    func invalidate(accountID: UUID) {
+        entries.removeValue(forKey: accountID)
+        historyIDs.removeValue(forKey: accountID)
+    }
     private let ttl: TimeInterval = 12
+
+    func fetchGoogleOAuth(
+        accountID: UUID,
+        checkChanges: @escaping @Sendable (String) async throws -> (hasChanges: Bool, latestHistoryID: String?),
+        fetchHistoryID: @escaping @Sendable () async throws -> String?,
+        load: @escaping @Sendable () async throws -> [ParsedEmailEnvelope]
+    ) async throws -> [ParsedEmailEnvelope] {
+        if let cached = entries[accountID] {
+            if Date().timeIntervalSince(cached.fetchedAt) < ttl {
+                return cached.envelopes
+            }
+            if let startID = historyIDs[accountID],
+               let status = try? await checkChanges(startID) {
+                if let latest = status.latestHistoryID {
+                    historyIDs[accountID] = latest
+                } else {
+                    historyIDs.removeValue(forKey: accountID)
+                }
+                if !status.hasChanges {
+                    entries[accountID] = Entry(fetchedAt: Date(), envelopes: cached.envelopes)
+                    return cached.envelopes
+                }
+            }
+        }
+        let envelopes = try await fetchOAuth(accountID: accountID, load: load)
+        if let newID = try? await fetchHistoryID() {
+            historyIDs[accountID] = newID
+        }
+        return envelopes
+    }
     func fetchOAuth(accountID: UUID, load: @escaping @Sendable () async throws -> [ParsedEmailEnvelope]) async throws -> [ParsedEmailEnvelope] {
         if let cached = entries[accountID], Date().timeIntervalSince(cached.fetchedAt) < ttl { return cached.envelopes }
         let flight: (id: UUID, generation: Int, task: Task<[ParsedEmailEnvelope], Error>)

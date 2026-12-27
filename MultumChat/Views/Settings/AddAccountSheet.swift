@@ -500,6 +500,8 @@ struct AddAccountSheet: View {
                 config.merge(browserResult.config) { _, new in new }
                 secrets.merge(browserResult.secrets) { _, new in new }
             }
+        } else if let existingOAuthService = editingAccount?.config["mailOAuthService"], !existingOAuthService.isEmpty {
+            config["mailOAuthService"] = existingOAuthService
         }
         Task {
             if let existing = editingAccount {
