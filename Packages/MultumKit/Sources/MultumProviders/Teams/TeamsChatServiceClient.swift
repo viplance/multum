@@ -1302,7 +1302,7 @@ public enum TeamsChatServiceClient: Sendable {
         let base = (mtBaseURL ?? "https://teams.cloud.microsoft/api/mt")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         var components = URLComponents(string: "\(base)/beta/users/\(encodePathSegment(selfID))/profilepicturev2/\(encodePathSegment(peerMRI))")
-        components?.queryItems = [URLQueryItem(name: "displayname", value: title), URLQueryItem(name: "size", value: "HR96x96")]
+        components?.queryItems = [URLQueryItem(name: "displayname", value: title), URLQueryItem(name: "size", value: "HR360x360")]
         return components?.url
     }
 

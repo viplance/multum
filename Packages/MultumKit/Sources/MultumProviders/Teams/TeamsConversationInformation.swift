@@ -94,6 +94,7 @@ extension TeamsChatServiceClient {
         if let token = mtToken(from: credentials) { variants.append(["Authorization": "Bearer \(token)"]) }
         if let cookies = cookieHeader(from: credentials) { variants.append(["Cookie": cookies, "Referer": "https://teams.cloud.microsoft/"]) }
         var result: [String: ContactInformation] = [:]
+        var hadFailure = false
         for start in stride(from: 0, to: people.count, by: 50) {
             let batch = Array(people[start..<min(start + 50, people.count)])
             var resolved: [String: ContactInformation]?
@@ -104,15 +105,21 @@ extension TeamsChatServiceClient {
                 for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = try JSONEncoder().encode(batch)
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                guard let (data, response) = try? await URLSession.shared.data(for: request),
+                      let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let rows = (object["value"] ?? object["resolvedUsers"]) as? [[String: Any]] else { continue }
                 resolved = contactProfiles(rows, selfMRI: selfMRI(from: credentials))
                 break
             }
-            guard let resolved else { throw ProviderError.networkFailure("Teams contact profiles are unavailable.") }
-            result.merge(resolved, uniquingKeysWith: { _, new in new })
+            if let resolved {
+                result.merge(resolved, uniquingKeysWith: { _, new in new })
+            } else {
+                hadFailure = true
+            }
+        }
+        if result.isEmpty && hadFailure {
+            throw ProviderError.networkFailure("Teams contact profiles are unavailable.")
         }
         return result
     }
@@ -146,11 +153,8 @@ extension TeamsChatServiceClient {
         return enriched
     }
 
-    static func conversationInformation(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> ConversationInformation {
-        guard let token = skypeToken(from: credentials) else { throw ProviderError.missingCredentials("Sign in to Teams to load chat details.") }
-        let base = baseURL(from: credentials)
-        let remoteID = normalizeConversationID(conversation.remoteID)
-        let endpoint = URL(string: base + "/threads/" + encodePathSegment(remoteID) + "?view=msnp24Equivalent")!
+    private static func fetchThreadWithMembers(base: String, threadID: String, token: String) async throws -> ([String: Any], [[String: Any]]) {
+        let endpoint = URL(string: base + "/threads/" + encodePathSegment(threadID) + "?view=msnp24Equivalent")!
         let data = try await performRequest(url: endpoint, method: "GET", token: token)
         let object = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         let properties = object["properties"] as? [String: Any] ?? [:]
@@ -168,13 +172,83 @@ extension TeamsChatServiceClient {
             members += values["members"] as? [[String: Any]] ?? []
             next = (values["members@odata.nextLink"] ?? values["nextLink"]) as? String
         }
-        let ids = members.compactMap { ($0["id"] ?? $0["mri"]) as? String }
+        return (properties, members)
+    }
+
+    private static func fetchGraphGroupMembers(groupID: String, credentials: AccountCredentials) async -> [[String: Any]] {
+        guard let token = graphToken(from: credentials),
+              let initialURL = URL(string: "https://graph.microsoft.com/v1.0/groups/\(encodePathSegment(groupID))/members?$select=id,displayName,mail,userPrincipalName,jobTitle&$top=100") else {
+            return []
+        }
+        var members: [[String: Any]] = []
+        var nextURL: URL? = initialURL
+        var visited: Set<String> = []
+        while let url = nextURL, visited.insert(url.absoluteString).inserted, visited.count <= 50 {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 20
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = object["value"] as? [[String: Any]] else {
+                break
+            }
+            for row in rows {
+                guard let id = row["id"] as? String, !id.isEmpty else { continue }
+                let mri = id.contains(":") ? id : "8:orgid:\(id)"
+                var member: [String: Any] = ["id": mri]
+                if let name = row["displayName"] as? String, !name.isEmpty {
+                    member["displayName"] = name
+                }
+                members.append(member)
+            }
+            if let nextLink = object["@odata.nextLink"] as? String,
+               let parsed = URL(string: nextLink),
+               parsed.scheme == "https",
+               parsed.host == "graph.microsoft.com" {
+                nextURL = parsed
+            } else {
+                nextURL = nil
+            }
+        }
+        return members
+    }
+
+    static func conversationInformation(account: Account, conversation: Conversation, credentials: AccountCredentials) async throws -> ConversationInformation {
+        guard let token = skypeToken(from: credentials) else { throw ProviderError.missingCredentials("Sign in to Teams to load chat details.") }
+        let base = baseURL(from: credentials)
+        let remoteID = normalizeConversationID(conversation.remoteID)
+        var (properties, members) = try await fetchThreadWithMembers(base: base, threadID: remoteID, token: token)
+        if conversation.isGroup, members.count <= 1, remoteID.contains("@thread.tacv2") {
+            // Standard Teams channels often list only the current user on the channel thread;
+            // the full roster lives on the parent team thread or its backing Microsoft 365 group.
+            if let parentThreadID = properties["parentThreadId"] as? String,
+               !parentThreadID.isEmpty,
+               parentThreadID != remoteID,
+               let (_, parentMembers) = try? await fetchThreadWithMembers(base: base, threadID: parentThreadID, token: token),
+               parentMembers.count > members.count {
+                members = parentMembers
+            }
+            if members.count <= 1,
+               let groupID = properties["groupId"] as? String,
+               !groupID.isEmpty {
+                let groupMembers = await fetchGraphGroupMembers(groupID: groupID, credentials: credentials)
+                if groupMembers.count > members.count {
+                    members = groupMembers
+                }
+            }
+        }
+        var ids = members.compactMap { ($0["id"] ?? $0["mri"]) as? String }
+        if let creator = properties["creator"] as? String, !creator.isEmpty {
+            ids.append(creator)
+        }
         let profiles = try? await directoryProfiles(ids, credentials: credentials)
+        let profilesByLowerID = profiles.map { Dictionary($0.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first }) }
         var contacts: [ContactInformation] = []
         var seen: Set<String> = []
         for member in members {
-            guard let id = (member["id"] ?? member["mri"]) as? String, seen.insert(id).inserted else { continue }
-            var contact = profiles?[id] ?? ContactInformation(id: id, name: member["displayName"] as? String ?? id,
+            guard let id = (member["id"] ?? member["mri"]) as? String, seen.insert(id.lowercased()).inserted else { continue }
+            var contact = profilesByLowerID?[id.lowercased()] ?? ContactInformation(id: id, name: member["displayName"] as? String ?? id,
                 isSelf: id.caseInsensitiveCompare(selfMRI(from: credentials) ?? "") == .orderedSame)
             if let role = member["role"] as? String, !role.isEmpty { contact.fields.append(InformationField("Role", role)) }
             contacts.append(contact)
@@ -193,7 +267,7 @@ extension TeamsChatServiceClient {
         var fields = [InformationField("Participants", String(contacts.count))]
         if let description = properties["description"] as? String, !description.isEmpty { fields.append(InformationField("Description", description)) }
         if let creator = properties["creator"] as? String {
-            fields.append(InformationField("Created by", profiles?[creator]?.name ?? creator))
+            fields.append(InformationField("Created by", profilesByLowerID?[creator.lowercased()]?.name ?? creator))
         }
         if let raw = properties["createdat"], let millis = Double(String(describing: raw)) {
             fields.append(InformationField("Created", Date(timeIntervalSince1970: millis / 1000).formatted(date: .abbreviated, time: .shortened)))

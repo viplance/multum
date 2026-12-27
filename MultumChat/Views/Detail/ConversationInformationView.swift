@@ -91,13 +91,24 @@ struct ConversationInformationView: View {
                         }
                         .onTapGesture { isHoveringHeaderAvatar.toggle() }
                         .popover(isPresented: $isHoveringHeaderAvatar, arrowEdge: .bottom) {
-                            ConversationAvatarView(
-                                avatarURL: details.avatarURL ?? activeConversation.avatarURL,
-                                title: details.title,
-                                isGroup: activeConversation.isGroup,
-                                brandColorHex: appState.registry.descriptor(for: activeConversation.providerID)?.brandColorHex ?? "#3B82F6",
-                                size: 160
-                            )
+                            Group {
+                                if !activeConversation.isGroup, let peer = details.participants.first {
+                                    ContactInformationAvatar(
+                                        contact: peer,
+                                        conversation: activeConversation,
+                                        size: 160,
+                                        fallbackAvatarURL: details.avatarURL ?? activeConversation.avatarURL
+                                    )
+                                } else {
+                                    ConversationAvatarView(
+                                        avatarURL: details.avatarURL ?? activeConversation.avatarURL,
+                                        title: details.title,
+                                        isGroup: activeConversation.isGroup,
+                                        brandColorHex: appState.registry.descriptor(for: activeConversation.providerID)?.brandColorHex ?? "#3B82F6",
+                                        size: 160
+                                    )
+                                }
+                            }
                             .padding(8)
                             .allowsHitTesting(false)
                         }
@@ -107,6 +118,7 @@ struct ConversationInformationView: View {
                     .listRowSeparator(.hidden)
                     if !details.fields.isEmpty {
                         InformationFieldsView(fields: details.fields)
+                            .listRowSeparator(.hidden)
                     }
                 }
                 if conversation.isGroup {
@@ -117,6 +129,16 @@ struct ConversationInformationView: View {
                                 .onChange(of: participantSearch) { _, _ in
                                     participantVisibleLimit = 20
                                 }
+                                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                                .listRowSeparator(.hidden)
+                        }
+                        if loading && details.participants.isEmpty {
+                            HStack {
+                                Spacer()
+                                DebouncedMultumSpinner(isActive: loading, height: 12)
+                                Spacer()
+                            }
+                            .listRowSeparator(.hidden)
                         }
                         let allFiltered = filteredParticipants
                         let visibleParticipants = details.participants.count > 10
@@ -164,11 +186,6 @@ struct ConversationInformationView: View {
                         }
                         if allFiltered.isEmpty && !loading {
                             Text(L("No participant information available")).foregroundStyle(.secondary)
-                        }
-                    } header: {
-                        HStack {
-                            Text(L("Participants"))
-                            DebouncedMultumSpinner(isActive: loading, height: 12)
                         }
                     }
                 }
@@ -277,7 +294,7 @@ private struct ContactInformationView: View {
 private struct InformationFieldsView: View {
     let fields: [InformationField]
     var body: some View {
-        ForEach(Array(Set(fields)).sorted { $0.label == $1.label ? $0.value < $1.value : $0.label < $1.label }) { field in
+        ForEach(Array(Set(fields.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })).sorted { $0.label == $1.label ? $0.value < $1.value : $0.label < $1.label }) { field in
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(L(field.label))
                     .foregroundStyle(.primary)
