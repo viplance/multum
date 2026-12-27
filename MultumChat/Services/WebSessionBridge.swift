@@ -152,6 +152,9 @@ public final class WebSessionBridge {
         descriptor: ProviderDescriptor,
         completion: @escaping @MainActor (WebMessagesResult) -> Void
     ) {
+        if account.providerID == .bip {
+            webBridgeLogger.warning("BiP syncMessages ENTRY conv=\(conversation.title, privacy: .public) remoteID=\(conversation.remoteID, privacy: .public)")
+        }
         guard let loginURL = descriptor.webLoginURL,
               let spec = Self.domSpec(for: descriptor.id) else {
             completion(WebMessagesResult(messages: []))
@@ -256,6 +259,31 @@ public final class WebSessionBridge {
         let config = WKWebViewConfiguration()
         let savedCookies = cookies.isEmpty ? KeychainStore.shared.load(for: account.id).cookies : cookies
         config.websiteDataStore = WebAccountDataStore.saved(accountID: account.id, cookies: savedCookies)
+        if account.providerID == .bip {
+            let sid = WebAccountDataStore.identifier(accountID: account.id, cookies: savedCookies)
+            let snapshot = savedCookies["_bip_web_storage"] ?? ""
+            webBridgeLogger.warning("BiP WebSessionBridge storeID=\(sid.uuidString, privacy: .public) persistent=\(config.websiteDataStore.isPersistent, privacy: .public) storageBytes=\(snapshot.count, privacy: .public)")
+            if !snapshot.isEmpty,
+               let data = snapshot.data(using: .utf8),
+               let encoded = String(data: data, encoding: .utf8) {
+                let escaped = encoded
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "'", with: "\\'")
+                    .replacingOccurrences(of: "\n", with: "\\n")
+                    .replacingOccurrences(of: "\r", with: "\\r")
+                let restoreJS = """
+                (() => {
+                    try {
+                        const raw = JSON.parse('\(escaped)');
+                        if (raw.ls) { for (const [k, v] of Object.entries(raw.ls)) { if (localStorage.getItem(k) == null) localStorage.setItem(k, v); } }
+                        if (raw.ss) { for (const [k, v] of Object.entries(raw.ss)) { if (sessionStorage.getItem(k) == null) sessionStorage.setItem(k, v); } }
+                    } catch (e) {}
+                })();
+                """
+                let script = WKUserScript(source: restoreJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                config.userContentController.addUserScript(script)
+            }
+        }
         config.applicationNameForUserAgent = "Version/18.3 Safari/605.1.15"
         config.defaultWebpagePreferences.preferredContentMode = .desktop
 
@@ -481,15 +509,21 @@ public final class WebSessionBridge {
             }
             switch probe {
             case .needsLogin:
+                let note = spec.providerID == .bip
+                    ? L("BiP requires QR sign-in (only one active web session is allowed). Open Settings → Accounts to sign in.")
+                    : "\(spec.displayName) session for \(account.displayName) requires sign-in (open Settings -> globe icon)."
                 completion(WebSyncResult(
                     conversations: [],
-                    statusNote: "\(spec.displayName) session for \(account.displayName) requires sign-in (open Settings -> globe icon)."
+                    statusNote: note
                 ))
                 return
             case .timeout:
+                let note = spec.providerID == .bip
+                    ? L("Open the BiP app on your phone to sync messages.")
+                    : "\(spec.displayName) Web is still loading for \(account.displayName). Use Refresh in Accounts in a moment."
                 completion(WebSyncResult(
                     conversations: [],
-                    statusNote: "\(spec.displayName) Web is still loading for \(account.displayName). Use Refresh in Accounts in a moment."
+                    statusNote: note
                 ))
                 return
             case .loading, .ready:
@@ -513,6 +547,24 @@ public final class WebSessionBridge {
             DispatchQueue.main.async {
                 if let error {
                     webBridgeLogger.error("\(spec.displayName, privacy: .public) extractConversations JS error: \(error.localizedDescription, privacy: .public)")
+                }
+                if spec.providerID == .bip {
+                    let preview = (result as? String).map { String($0.prefix(300)) } ?? "nil"
+                    webBridgeLogger.warning("BiP extractConversations result=\(preview, privacy: .public)")
+                    if preview == "[]" || preview == "nil", let webView {
+                        let diagJS = """
+                        (() => {
+                            const inputs = Array.from(document.querySelectorAll('input')).map(i => i.placeholder + '|' + i.type + '|' + (i.parentElement?.className || '')).slice(0, 5);
+                            const classes = Array.from(document.querySelectorAll('#root div')).map(d => (d.className || '').toString()).filter(c => c && c.includes('_')).slice(0, 20);
+                            return JSON.stringify({ url: location.href, title: document.title, bodyLen: (document.body?.innerText || '').length, inputs, classes: [...new Set(classes)].slice(0, 12) });
+                        })();
+                        """
+                        webView.evaluateJavaScript(diagJS) { diag, _ in
+                            if let s = diag as? String {
+                                webBridgeLogger.warning("BiP DOM diag: \(s, privacy: .public)")
+                            }
+                        }
+                    }
                 }
                 guard let jsonString = result as? String,
                       let data = jsonString.data(using: .utf8),
@@ -585,11 +637,17 @@ public final class WebSessionBridge {
         completion: @escaping @MainActor ([Message]) -> Void
     ) {
         waitForChatList(accountID: account.id, webView: webView, probeJS: spec.probeJS, timeoutSeconds: 15) { [weak self] probe in
+            if spec.providerID == .bip {
+                webBridgeLogger.warning("BiP syncMessages probe=\(String(describing: probe), privacy: .public)")
+            }
             guard let self, probe == .ready else {
                 completion([])
                 return
             }
             self.openGenericWebChat(spec: spec, accountID: account.id, webView: webView, conversation: conversation) { opened in
+                if spec.providerID == .bip {
+                    webBridgeLogger.warning("BiP syncMessages opened=\(opened, privacy: .public)")
+                }
                 guard opened else {
                     completion([])
                     return
@@ -612,8 +670,11 @@ public final class WebSessionBridge {
             : ""
         let clickJS = spec.openChatJS(rawID, conversation.title)
 
-        webView.evaluateJavaScript(clickJS) { [weak self, weak webView] result, _ in
+        webView.evaluateJavaScript(clickJS) { [weak self, weak webView] result, error in
             DispatchQueue.main.async {
+                if spec.providerID == .bip {
+                    webBridgeLogger.warning("BiP openChatJS result=\(String(describing: result), privacy: .public) error=\(error?.localizedDescription ?? "nil", privacy: .public)")
+                }
                 guard let self, let webView, (result as? Bool) == true else {
                     completion(false)
                     return
@@ -624,7 +685,12 @@ public final class WebSessionBridge {
                     conditionJS: spec.hasMessagesJS,
                     fallbackJS: nil,
                     timeoutSeconds: spec.messageLoadTimeout,
-                    completion: completion
+                    completion: { ready in
+                        if spec.providerID == .bip {
+                            webBridgeLogger.warning("BiP hasMessagesJS ready=\(ready, privacy: .public)")
+                        }
+                        completion(ready)
+                    }
                 )
             }
         }
@@ -650,6 +716,26 @@ public final class WebSessionBridge {
                     account: account,
                     conversation: conversation
                 )
+                if spec.providerID == .bip && messages.isEmpty {
+                    let preview = (result as? String).map { String($0.prefix(200)) } ?? "nil"
+                    webBridgeLogger.warning("BiP extractMessages empty (raw=\(preview, privacy: .public))")
+                    let diagJS = """
+                    (() => {
+                        const rightDivs = Array.from(document.querySelectorAll('#root div')).filter(d => {
+                            const r = d.getBoundingClientRect();
+                            return r.left >= 280 && r.width > 120 && r.height > 20 && (d.innerText || '').trim().length > 10;
+                        });
+                        const classes = [...new Set(rightDivs.map(d => (d.className || '').toString()).filter(c => c.length > 0))].slice(0, 15);
+                        const sample = rightDivs.slice(0, 3).map(d => (d.className || '') + '::' + (d.innerText || '').trim().slice(0, 60));
+                        return JSON.stringify({ count: rightDivs.length, classes, sample });
+                    })();
+                    """
+                    webView.evaluateJavaScript(diagJS) { diag, _ in
+                        if let s = diag as? String {
+                            webBridgeLogger.warning("BiP msg pane diag: \(s, privacy: .public)")
+                        }
+                    }
+                }
                 completion(messages)
             }
         }
@@ -981,6 +1067,7 @@ public final class WebSessionBridge {
         case .linkedin: return linkedinSpec
         case .teams: return teamsSpec
         case .zoom: return zoomSpec
+        case .bip: return bipSpec
         default: return nil
         }
     }
@@ -1451,6 +1538,144 @@ public final class WebSessionBridge {
             })();
             """
         }
+    )
+
+    private static let bipSpec = WebProviderDOMSpec(
+        providerID: .bip,
+        displayName: "BiP",
+        remoteIDPrefix: "bip",
+        probeJS: """
+        (() => {
+            if (document.querySelector('[itemtype="ChatListRow"], [data-portal-id="sidebar"], #messages')) {
+                return 'ready';
+            }
+            if (document.querySelector('[class*="_content__qr_"], [class*="_login_"]')) {
+                return 'needs_login';
+            }
+            return 'loading';
+        })();
+        """,
+        extractConversationsJS: """
+        (() => {
+            \(jsTextHelper)
+            const out = [];
+            const rows = Array.from(document.querySelectorAll('div[itemtype="ChatListRow"]'));
+            for (const el of rows) {
+                const jid = (el.getAttribute('data-jid') || '').trim();
+                const titleEl = el.querySelector('[class*="_contact__content__header__name_"]');
+                const title = elText(titleEl);
+                if (!title) continue;
+                const timeEl = el.querySelector('[class*="_contact__content__header__time_"]');
+                const previewEl = el.querySelector('[class*="_contact__content__body__message__text_"]');
+                const extraEl = el.querySelector('[class*="_contact__content__body__extra_"]');
+                const img = el.querySelector('img.avatar, img');
+                out.push({
+                    id: jid || ('bip-' + title),
+                    title,
+                    preview: elText(previewEl).replace(/\\s+/g, ' ').trim().slice(0, 180),
+                    unread: parseInt(elText(extraEl), 10) || 0,
+                    isGroup: jid.includes('@conference.'),
+                    avatarUrl: img?.src || '',
+                    timeText: elText(timeEl)
+                });
+            }
+            return JSON.stringify(out.slice(0, 80));
+        })();
+        """,
+        hasMessagesJS: """
+        (() => Boolean(document.querySelector('#messages')))();
+        """,
+        extractMessagesJS: """
+        (() => {
+            \(jsTextHelper)
+            const out = [];
+            const nodes = Array.from(document.querySelectorAll('#messages div[data-id][data-from]'));
+            for (const el of nodes) {
+                const id = (el.getAttribute('data-id') || '').trim();
+                if (!id) continue;
+                const isOutgoing = el.getAttribute('data-from') === 'false';
+                const textEl = el.querySelector('[class*="_textBubble__card_info__message_content_text_"], [data-lexical-editor="true"]');
+                const timeEl = el.querySelector('[class*="_message_status__time_"]');
+                const body = elText(textEl);
+                if (!body) continue;
+                const senderEl = !isOutgoing ? el.querySelector('[class*="_sender_"], [class*="_author_"], [class*="_group_name_"], [class*="_card_title_"], [class*="_member_"]') : null;
+                const senderName = isOutgoing ? 'Me' : (elText(senderEl).trim() || '');
+                out.push({
+                    id,
+                    senderName,
+                    body,
+                    isOutgoing,
+                    timeText: elText(timeEl)
+                });
+            }
+            return JSON.stringify(out.slice(-80));
+        })();
+        """,
+        scrollOlderJS: """
+        (() => {
+            const pane = document.querySelector('#messages');
+            if (!pane) return 'no_pane';
+            pane.scrollTop = 0;
+            return 'ok';
+        })();
+        """,
+        openChatJS: { remoteID, title in
+            let safeID = remoteID
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "'", with: "\\'")
+            let safeTitle = title
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "'", with: "\\'")
+                .replacingOccurrences(of: "\n", with: " ")
+            return """
+            (() => {
+                \(jsTextHelper)
+                \(jsFireClickHelper)
+                const rows = Array.from(document.querySelectorAll('div[itemtype="ChatListRow"]'));
+                const byJid = rows.find(el => (el.getAttribute('data-jid') || '').toLowerCase() === '\(safeID)'.toLowerCase());
+                if (byJid) { fireClick(byJid); return true; }
+                const target = '\(safeTitle)'.toLowerCase();
+                const byTitle = rows.find(el => elText(el.querySelector('[class*="_contact__content__header__name_"]')).toLowerCase().includes(target));
+                if (byTitle) { fireClick(byTitle); return true; }
+                return false;
+            })();
+            """
+        },
+        sendMessageJS: { body in
+            let safe = body
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "'", with: "\\'")
+                .replacingOccurrences(of: "\n", with: "\\n")
+            return """
+            (() => {
+                const container = document.querySelector('[class*="_editor_container_"]') || document;
+                const input = container.querySelector('[contenteditable="true"], textarea');
+                if (!input) return 'no_input';
+                input.focus();
+                if (input.isContentEditable) {
+                    document.execCommand('insertText', false, '\(safe)');
+                } else {
+                    input.value = '\(safe)';
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+                input.dispatchEvent(ev);
+                return 'sent';
+            })();
+            """
+        },
+        messageStatusJS: """
+        (() => {
+            if (document.querySelector('[class*="_content__qr_"], [class*="_login_"]')) {
+                return 'BiP requires QR sign-in (only one active web session is allowed). Open Settings → Accounts to sign in.';
+            }
+            const body = (document.body?.innerText || '').toLowerCase();
+            if (body.includes('не подключен') || body.includes('not connected') || body.includes('bağlı değil')) {
+                return 'Open the BiP app on your phone to sync messages.';
+            }
+            return '';
+        })();
+        """
     )
 
     private static let zoomSpec = WebProviderDOMSpec(

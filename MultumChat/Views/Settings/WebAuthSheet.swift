@@ -52,7 +52,9 @@ struct WebAuthSheet: View {
         self._isPreparingWebSession = State(initialValue: recoverySession != nil)
         self._recoverySession = State(initialValue: recoverySession)
         self.onCaptureSession = onCaptureSession
-        self._dataStore = State(initialValue: WebAccountDataStore.freshSignIn())
+        self._dataStore = State(initialValue: descriptor.id == .bip
+            ? WKWebsiteDataStore(forIdentifier: account.id)
+            : WebAccountDataStore.freshSignIn())
     }
 
     private var sheetTitle: String {
@@ -168,7 +170,9 @@ struct WebAuthSheet: View {
         webViewHolder.webView?.stopLoading()
         webViewHolder.uiDelegate.closePopups()
         webViewHolder = WebViewHolder()
-        dataStore = WebAccountDataStore.freshSignIn()
+        dataStore = descriptor.id == .bip
+            ? WKWebsiteDataStore(forIdentifier: account.id)
+            : WebAccountDataStore.freshSignIn()
         canCompleteSignIn = false
         authenticatedTeamsWebView = nil
         canCompleteLinkedIn = false
@@ -225,6 +229,32 @@ struct WebAuthSheet: View {
         guard let webView = webViewHolder.webView else { return .waiting }
 
         switch descriptor.id {
+        case .bip:
+            let js = """
+            (() => {
+                try {
+                    const hasSearchInput = Boolean(
+                        document.querySelector('input[type="search"], input[placeholder*="Поиск"], input[placeholder*="Search"], input[placeholder*="Ara"]')
+                    );
+                    const hasChatItems = Boolean(
+                        document.querySelector('[role="listitem"], [class*="chat-list"], [class*="chatList"], [class*="conversation"], [class*="contact-item"]')
+                    );
+                    const bodyText = (document.body?.innerText || '').toLowerCase();
+                    const hasWelcome = bodyText.includes('bip') && (hasSearchInput || hasChatItems || localStorage.length > 0);
+                    if (hasSearchInput && (hasChatItems || bodyText.includes('настольное приложение') || bodyText.includes('desktop app'))) {
+                        return 'ready';
+                    }
+                    if (hasWelcome && (hasSearchInput || hasChatItems)) {
+                        return 'ready';
+                    }
+                    return 'waiting';
+                } catch (e) {
+                    return 'waiting';
+                }
+            })();
+            """
+            return await probeState(js: js, in: webView)
+
         case .whatsapp:
             let js = """
             (() => {
@@ -589,8 +619,31 @@ struct WebAuthSheet: View {
         if recoverySession == nil {
             do {
                 let currentCookies = await dataStore.httpCookieStore.allCookies()
+            if descriptor.id == .bip {
+                map[WebAccountDataStore.identifierKey] = account.id.uuidString
+                if let webView = webViewHolder.webView {
+                    let dumpJS = """
+                    (() => {
+                        const dump = (s) => {
+                            const o = {};
+                            for (let i = 0; i < s.length; i++) {
+                                const k = s.key(i);
+                                o[k] = s.getItem(k);
+                            }
+                            return o;
+                        };
+                        return JSON.stringify({ ls: dump(localStorage), ss: dump(sessionStorage) });
+                    })();
+                    """
+                    if let snapshot = try? await webView.evaluateJavaScript(dumpJS) as? String, !snapshot.isEmpty {
+                        map["_bip_web_storage"] = snapshot
+                        Logger(subsystem: "enotix.MultumChat", category: "WebSessionBridge").warning("BiP saved storage snapshot bytes=\(snapshot.count, privacy: .public)")
+                    }
+                }
+            } else {
                 let identifier = try await WebAccountDataStore.persist(cookies: currentCookies)
                 map[WebAccountDataStore.identifierKey] = identifier.uuidString
+            }
             } catch {
                 if !Task.isCancelled { signInError = "Could not save the new browser session. Try again." }
                 return
