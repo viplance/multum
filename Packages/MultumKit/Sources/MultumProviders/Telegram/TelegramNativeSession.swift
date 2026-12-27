@@ -341,6 +341,39 @@ public final class TelegramNativeSession: @unchecked Sendable {
         try client.deleteMessages(chatRemoteID, messageIDsCSV: csv, revoke: revoke)
     }
 
+    public func forwardMessages(fromChatRemoteID: String, toChatRemoteID: String, messageRemoteIDs: [String]) throws {
+        let csv = messageRemoteIDs
+            .map { $0.hasPrefix("tg-") ? String($0.dropFirst(3)) : $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: ",")
+        guard !csv.isEmpty else { return }
+        try client.forwardMessages(fromChatRemoteID, toChatRemoteID: toChatRemoteID, messageIDsCSV: csv)
+    }
+
+    public func getPeerProfile(chatRemoteID: String) throws -> [InformationField] {
+        var callErr: NSError?
+        let rawJSON = client.getPeerProfile(chatRemoteID, error: &callErr)
+        if let callErr { throw callErr }
+        guard let data = rawJSON.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return []
+        }
+        var fields: [InformationField] = []
+        if let username = dict["username"] as? String, !username.isEmpty {
+            fields.append(InformationField("Username", username))
+        }
+        if let phone = dict["phone"] as? String, !phone.isEmpty {
+            fields.append(InformationField("Phone", phone))
+        }
+        if let bio = dict["bio"] as? String, !bio.isEmpty {
+            fields.append(InformationField("Bio", bio))
+        }
+        if let count = dict["participantsCount"] as? Int, count > 0 {
+            fields.append(InformationField("Members", "\(count)"))
+        }
+        return fields
+    }
+
     public func getChatParticipants(chatRemoteID: String) throws -> [ContactInformation] {
         var callErr: NSError?
         let rawJSON = client.getChatParticipants(chatRemoteID, error: &callErr)

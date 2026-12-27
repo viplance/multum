@@ -13,6 +13,7 @@ struct ConversationInformationView: View {
     @State private var attempt = 0
     @State private var participantSearch = ""
     @State private var participantVisibleLimit = 20
+    @State private var isHoveringHeaderAvatar = false
 
     private var filteredParticipants: [ContactInformation] {
         let query = participantSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -22,7 +23,18 @@ struct ConversationInformationView: View {
 
     private var joinedMembers: [Conversation] { appState.joinedConversations(for: conversation) }
     private var activeConversation: Conversation {
-        joinedMembers.first(where: { $0.id == activeConversationID }) ?? conversation
+        if let activeConversationID,
+           let matched = joinedMembers.first(where: { $0.id == activeConversationID }) {
+            return matched
+        }
+        if let selectedProvider = appState.selectedJoinedProvider(for: conversation),
+           let selectedMember = joinedMembers.first(where: { $0.providerID == selectedProvider }) {
+            return selectedMember
+        }
+        let activeAccountIDs = Set(appState.accounts.filter(\.isActive).map(\.id))
+        return joinedMembers.first(where: { activeAccountIDs.contains($0.accountID) })
+            ?? joinedMembers.first
+            ?? conversation
     }
     private var details: ConversationInformation { information ?? appState.localConversationInformation(activeConversation) }
 
@@ -59,11 +71,35 @@ struct ConversationInformationView: View {
                 }
                 Section {
                     VStack(spacing: 12) {
-                        if !activeConversation.isGroup, let peer = details.participants.first {
-                            ContactInformationAvatar(contact: peer, conversation: activeConversation, size: 80)
-                        } else {
-                            ConversationAvatarView(avatarURL: details.avatarURL, title: details.title, isGroup: activeConversation.isGroup,
-                                brandColorHex: appState.registry.descriptor(for: activeConversation.providerID)?.brandColorHex ?? "#3B82F6", size: 80)
+                        Group {
+                            if !activeConversation.isGroup, let peer = details.participants.first {
+                                ContactInformationAvatar(
+                                    contact: peer,
+                                    conversation: activeConversation,
+                                    size: 80,
+                                    fallbackAvatarURL: details.avatarURL ?? activeConversation.avatarURL
+                                )
+                            } else {
+                                ConversationAvatarView(
+                                    avatarURL: details.avatarURL ?? activeConversation.avatarURL,
+                                    title: details.title,
+                                    isGroup: activeConversation.isGroup,
+                                    brandColorHex: appState.registry.descriptor(for: activeConversation.providerID)?.brandColorHex ?? "#3B82F6",
+                                    size: 80
+                                )
+                            }
+                        }
+                        .onTapGesture { isHoveringHeaderAvatar.toggle() }
+                        .popover(isPresented: $isHoveringHeaderAvatar, arrowEdge: .bottom) {
+                            ConversationAvatarView(
+                                avatarURL: details.avatarURL ?? activeConversation.avatarURL,
+                                title: details.title,
+                                isGroup: activeConversation.isGroup,
+                                brandColorHex: appState.registry.descriptor(for: activeConversation.providerID)?.brandColorHex ?? "#3B82F6",
+                                size: 160
+                            )
+                            .padding(8)
+                            .allowsHitTesting(false)
                         }
                         Text(details.title).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
                     }
@@ -177,7 +213,7 @@ struct ConversationInformationView: View {
         }
         .accessibilityIdentifier("conversation-information")
         #if os(macOS)
-        .frame(minWidth: 374, idealWidth: 425, minHeight: activeConversation.isGroup ? 420 : 280, idealHeight: activeConversation.isGroup ? 540 : 340, maxHeight: 640)
+        .frame(minWidth: 374, idealWidth: 425, minHeight: activeConversation.isGroup ? 500 : 380, idealHeight: activeConversation.isGroup ? 600 : 440, maxHeight: 720)
         #endif
     }
 
@@ -262,13 +298,14 @@ private struct ContactInformationAvatar: View {
     let contact: ContactInformation
     let conversation: Conversation
     let size: CGFloat
+    var fallbackAvatarURL: String? = nil
     @State private var resolved: String?
     var body: some View {
-        ConversationAvatarView(avatarURL: resolved ?? contact.avatarURL, title: contact.name, isGroup: false,
+        ConversationAvatarView(avatarURL: resolved ?? contact.avatarURL ?? fallbackAvatarURL, title: contact.name, isGroup: false,
             brandColorHex: appState.registry.descriptor(for: conversation.providerID)?.brandColorHex ?? "#3B82F6", size: size)
             .task(id: contact.id + (contact.avatarURL ?? "")) {
                 let avatar = await appState.loadContactAvatar(contact, in: conversation)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let avatar, !avatar.isEmpty else { return }
                 resolved = avatar
             }
     }

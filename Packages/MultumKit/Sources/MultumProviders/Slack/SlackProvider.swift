@@ -457,7 +457,7 @@ public struct SlackProvider: LocalClientProvider, DirectConversationOpening {
         return map
     }
 
-    private func apiRequest(
+    func apiRequest(
         method: String,
         path: String,
         query: [URLQueryItem] = [],

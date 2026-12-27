@@ -1474,6 +1474,89 @@ func (t *TelegramClient) ForwardMessages(fromChatRemoteID, toChatRemoteID, messa
 	return err
 }
 
+// GetPeerProfile returns JSON metadata (username, phone, bio, participantsCount) for a Telegram peer.
+func (t *TelegramClient) GetPeerProfile(chatRemoteID string) (string, error) {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return "{}", errors.New("telegram client is not running")
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+	defer cancel()
+
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		peer, ok = t.lookupPeer(chatRemoteID)
+	}
+	if !ok {
+		return "{}", fmt.Errorf("unknown Telegram peer %s", chatRemoteID)
+	}
+
+	out := map[string]any{}
+	switch p := peer.(type) {
+	case *tg.InputPeerUser:
+		full, err := t.client.API().UsersGetFullUser(ctx, &tg.InputUser{
+			UserID:     p.UserID,
+			AccessHash: p.AccessHash,
+		})
+		if err != nil {
+			return "{}", err
+		}
+		if full.FullUser.About != "" {
+			out["bio"] = full.FullUser.About
+		}
+		for _, u := range full.Users {
+			if user, ok := u.(*tg.User); ok && user.ID == p.UserID {
+				if user.Username != "" {
+					out["username"] = "@" + user.Username
+				}
+				if user.Phone != "" {
+					out["phone"] = "+" + strings.TrimPrefix(user.Phone, "+")
+				}
+				if user.FirstName != "" {
+					out["firstName"] = user.FirstName
+				}
+				if user.LastName != "" {
+					out["lastName"] = user.LastName
+				}
+				break
+			}
+		}
+	case *tg.InputPeerChat:
+		full, err := t.client.API().MessagesGetFullChat(ctx, p.ChatID)
+		if err != nil {
+			return "{}", err
+		}
+		if cf, ok := full.FullChat.(*tg.ChatFull); ok {
+			if cf.About != "" {
+				out["bio"] = cf.About
+			}
+		}
+	case *tg.InputPeerChannel:
+		full, err := t.client.API().ChannelsGetFullChannel(ctx, &tg.InputChannel{
+			ChannelID:  p.ChannelID,
+			AccessHash: p.AccessHash,
+		})
+		if err != nil {
+			return "{}", err
+		}
+		if cf, ok := full.FullChat.(*tg.ChannelFull); ok {
+			if cf.About != "" {
+				out["bio"] = cf.About
+			}
+			if cf.ParticipantsCount > 0 {
+				out["participantsCount"] = cf.ParticipantsCount
+			}
+		}
+	}
+
+	data, err := json.Marshal(out)
+	if err != nil {
+		return "{}", err
+	}
+	return string(data), nil
+}
+
 // PinMessage pins or unpins a message in a Telegram chat via MTProto.
 func (t *TelegramClient) PinMessage(chatRemoteID string, messageID int, unpin bool) error {
 	baseCtx := t.currentRunCtx()
