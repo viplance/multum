@@ -25,6 +25,12 @@ public enum ConversationReadPolicy {
         if preview.count >= 8 && body.lowercased().hasPrefix(preview.prefix(32).lowercased()) {
             return true
         }
+        // A reaction can bump lastMessageAt and replace lastMessagePreview (e.g. "sender: ❤️")
+        // without creating a new message row. If the latest message already has that reaction,
+        // it is visibly displayed on screen.
+        if latestMessage.reactions.contains(where: { !$0.emoji.isEmpty && preview.contains($0.emoji) }) {
+            return true
+        }
         return false
     }
 }

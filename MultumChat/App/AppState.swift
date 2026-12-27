@@ -1004,7 +1004,7 @@ public final class AppState {
     private func finishOpeningConversation(_ id: UUID, generation: UUID, loaded: [Message], store: SQLiteStore) async {
         Task { @MainActor [weak self] in
             guard let self, self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
-            await self.markVisibleConversationRead()
+            await self.markVisibleConversationRead(force: true)
         }
         guard selectedConversationID == id, conversationSelectionGeneration == generation else { return }
         if let conversation = selectedConversation {
@@ -1119,8 +1119,8 @@ public final class AppState {
     // duplicate requests while its network acknowledgement is outstanding.
     private var pendingEmailReads: [UUID: (unread: Int, latest: Date)] = [:]
 
-    private func markVisibleConversationRead() async {
-        guard isSelectedChatNearBottom, let conversation = selectedConversation,
+    private func markVisibleConversationRead(force: Bool = false) async {
+        guard (force || isSelectedChatNearBottom), let conversation = selectedConversation,
               ConversationReadPolicy.canMarkRead(conversation, messages: messages), let store else { return }
         let displayed = messages
         if conversation.providerID == .email,
@@ -1156,6 +1156,7 @@ public final class AppState {
             }
             return
         }
+        let previousUnread = conversation.unreadCount
         try? await store.markConversationRead(conversationID: conversation.id)
         guard selectedConversationID == conversation.id else { return }
         if let index = conversations.firstIndex(where: { $0.id == conversation.id }) { conversations[index].unreadCount = 0 }
@@ -1168,6 +1169,14 @@ public final class AppState {
             do {
                 try await provider.markConversationRead(account: account, conversation: conversation, messages: displayed, credentials: keychain.load(for: account.id))
             } catch {
+                if previousUnread > 0 {
+                    let stored = try? await store.fetchConversations(accountID: account.id).first(where: { $0.id == conversation.id })
+                    let unread = max(previousUnread, stored?.unreadCount ?? 0)
+                    try? await store.setConversationUnreadCount(conversationID: conversation.id, unreadCount: unread)
+                    if let index = conversations.firstIndex(where: { $0.id == conversation.id }) {
+                        conversations[index].unreadCount = unread
+                    }
+                }
                 print("[AppState] markConversationRead failed for \(account.providerID.rawValue): \(error.localizedDescription)")
             }
         }
