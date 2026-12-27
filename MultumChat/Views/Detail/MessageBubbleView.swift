@@ -2088,7 +2088,8 @@ private struct NativeVideoPlayerView: NSViewRepresentable {
         if nsView.player !== player {
             nsView.player = player
         }
-        let targetStyle: AVPlayerViewControlsStyle = showsControls ? .inline : .none
+        let isFullScreen = nsView.window?.styleMask.contains(.fullScreen) == true
+        let targetStyle: AVPlayerViewControlsStyle = isFullScreen ? .floating : (showsControls ? .inline : .none)
         if nsView.controlsStyle != targetStyle {
             nsView.controlsStyle = targetStyle
         }
