@@ -1420,6 +1420,60 @@ func (t *TelegramClient) DeleteMessages(chatRemoteID string, messageIDsCSV strin
 	return err
 }
 
+// ForwardMessages forwards one or more messages inside Telegram via MTProto without re-uploading media.
+func (t *TelegramClient) ForwardMessages(fromChatRemoteID, toChatRemoteID, messageIDsCSV string) error {
+	baseCtx := t.currentRunCtx()
+	if baseCtx == nil {
+		return errors.New("telegram client is not running")
+	}
+
+	var ids []int
+	var randomIDs []int64
+	for idx, rawPart := range strings.Split(messageIDsCSV, ",") {
+		part := strings.TrimSpace(rawPart)
+		part = strings.TrimPrefix(part, "tg-")
+		if part == "" {
+			continue
+		}
+		if msgID, err := strconv.Atoi(part); err == nil && msgID > 0 {
+			ids = append(ids, msgID)
+			randomIDs = append(randomIDs, time.Now().UnixNano()+int64(idx))
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(baseCtx, 25*time.Second)
+	defer cancel()
+
+	fromPeer, ok := t.lookupPeer(fromChatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		fromPeer, ok = t.lookupPeer(fromChatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown source Telegram peer %s", fromChatRemoteID)
+	}
+
+	toPeer, ok := t.lookupPeer(toChatRemoteID)
+	if !ok {
+		_ = t.syncDialogsInternal(ctx, 80)
+		toPeer, ok = t.lookupPeer(toChatRemoteID)
+	}
+	if !ok {
+		return fmt.Errorf("unknown destination Telegram peer %s", toChatRemoteID)
+	}
+
+	_, err := t.client.API().MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{
+		FromPeer: fromPeer,
+		ToPeer:   toPeer,
+		ID:       ids,
+		RandomID: randomIDs,
+	})
+	return err
+}
+
 // PinMessage pins or unpins a message in a Telegram chat via MTProto.
 func (t *TelegramClient) PinMessage(chatRemoteID string, messageID int, unpin bool) error {
 	baseCtx := t.currentRunCtx()

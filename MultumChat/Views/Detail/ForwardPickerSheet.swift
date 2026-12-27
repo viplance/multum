@@ -25,9 +25,11 @@ struct ForwardPickerSheet: View {
 
     private var filteredConversations: [Conversation] {
         let activeAccountIDs = Set(appState.accounts.filter(\.isActive).map(\.id))
+        let archivedParentRemoteIDs = Set(appState.conversations.filter(\.isArchived).map(\.remoteID))
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = appState.conversations.filter { conv in
-            guard activeAccountIDs.contains(conv.accountID) else { return false }
+            guard activeAccountIDs.contains(conv.accountID), !conv.isArchived else { return false }
+            if let parentID = conv.parentRemoteID, archivedParentRemoteIDs.contains(parentID) { return false }
             if let selectedProvider, conv.providerID != selectedProvider {
                 return false
             }
