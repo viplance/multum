@@ -649,6 +649,7 @@ struct MessageBubbleView: View {
                     .padding(.top, isRoundVideoOnlyMessage ? -18 : 0)
                     }
                 }
+                .frame(maxWidth: (message.attachments.count == 1 && message.attachments[0].mimeType.hasPrefix("video/") && !message.attachments[0].isRoundVideo) ? 300 : nil, alignment: .leading)
                 .padding(.horizontal, usesFloatingMediaStyle ? 4 : 12)
                 .padding(.vertical, usesFloatingMediaStyle ? 4 : 8)
                 .background(
