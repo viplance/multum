@@ -434,7 +434,7 @@ public final class AppState {
 
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
-                for account in accounts where !account.isDemo { startLiveReceiverIfNeeded(account: account) }
+                for account in accounts where !account.isDemo && account.isActive { startLiveReceiverIfNeeded(account: account) }
                 startActiveTeamsChatPolling()
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(3))
@@ -3358,7 +3358,7 @@ public final class AppState {
     }
 
     public func syncWebAccounts() {
-        let liveWebAccounts = accounts.filter { !$0.isDemo }
+        let liveWebAccounts = accounts.filter { !$0.isDemo && $0.isActive }
         for acc in liveWebAccounts {
             guard let desc = registry.descriptor(for: acc.providerID),
                   shouldUseWebBridge(for: acc, descriptor: desc) else { continue }
