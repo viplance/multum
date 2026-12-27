@@ -52,6 +52,9 @@ private final class ScrollPerfTracer {
     var isRestoringOlderHistoryAnchor = false
     var pendingPrependAnchorID: UUID?
     var pendingPrependOldHeight: CGFloat = 0
+    var lastKnownContentHeight: CGFloat = 0
+    var cachedMessageCount = 0
+    var hasPendingRebuild = false
 
     func beginScroll(phase: String, groupCount: Int) {
         guard !isScrolling else { return }
@@ -192,6 +195,8 @@ struct ChatDetailView: View {
             preferredID: scrollPerf.visibleMessageGroupID
         )
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        scrollPerf.cachedMessageCount = messages.count
+        scrollPerf.hasPendingRebuild = false
         ScrollPerfTracer.logger.warning("rebuildCaches ms=\(String(format: "%.2f", elapsedMs), privacy: .public) msgs=\(messages.count) groups=\(cachedDisplayGroups.count)")
     }
 
@@ -825,6 +830,10 @@ struct ChatDetailView: View {
                 rebuildMessageCaches()
             }
             .onChange(of: appState.messages) { _, _ in
+                if scrollPerf.isScrolling && displayedMessages.count == scrollPerf.cachedMessageCount {
+                    scrollPerf.hasPendingRebuild = true
+                    return
+                }
                 rebuildMessageCaches()
             }
             .onChange(of: appState.selectedJoinedProvider(for: conversation)) { _, _ in
@@ -873,6 +882,9 @@ struct ChatDetailView: View {
                 }
                 if phase == .idle, wasUserScrolling {
                     scrollPerf.endScroll()
+                    if scrollPerf.hasPendingRebuild {
+                        rebuildMessageCaches()
+                    }
                 }
                 if phase == .idle, wasUserScrolling, !isNavigatingQuote {
                     let geometry = context.geometry
@@ -941,6 +953,7 @@ struct ChatDetailView: View {
                     }
                 }
                 let baselineHeight = scrollPerf.pendingPrependOldHeight > 0 ? scrollPerf.pendingPrependOldHeight : oldHeight
+                scrollPerf.lastKnownContentHeight = newHeight
                 guard let anchorID = scrollPerf.pendingPrependAnchorID,
                       newHeight > baselineHeight + 100 else { return }
                 scrollPerf.pendingPrependAnchorID = nil
@@ -1088,10 +1101,11 @@ struct ChatDetailView: View {
         guard nearTop, loadedStreamConversationID == conversation.id,
               !isNavigatingQuote, !scrollPerf.isRestoringOlderHistoryAnchor,
               !appState.messages.isEmpty else { return }
+        let effectiveOldHeight = currentContentHeight > 0 ? currentContentHeight : scrollPerf.lastKnownContentHeight
         scrollPerf.pendingPrependAnchorID = scrollPerf.visibleMessageGroupID ?? cachedDisplayGroups.first?.id
-        scrollPerf.pendingPrependOldHeight = currentContentHeight
+        scrollPerf.pendingPrependOldHeight = effectiveOldHeight
         let anchorLabel = scrollPerf.pendingPrependAnchorID?.uuidString.prefix(6).description ?? "nil"
-        ScrollPerfTracer.logger.warning("requestOlder count=\(appState.messages.count) oldH=\(Int(currentContentHeight)) anchor=\(anchorLabel, privacy: .public)")
+        ScrollPerfTracer.logger.warning("requestOlder count=\(appState.messages.count) oldH=\(Int(effectiveOldHeight)) anchor=\(anchorLabel, privacy: .public)")
         scrollPerf.isRestoringOlderHistoryAnchor = true
         appState.setSelectedChatNearBottom(false)
         appState.loadOlderMessagesForSelectedConversation()

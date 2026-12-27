@@ -582,7 +582,7 @@ struct MessageBubbleView: View {
                             }
                         if message.providerID == .email, EmailHTMLBodyView.looksLikeHTML(message.body) {
                             EmailHTMLBodyView(html: message.body, isExpanded: $emailExpanded, canExpand: $emailCanExpand)
-                        } else if message.body.count > 200 || message.body.contains("\n") {
+                        } else if message.providerID == .email && (message.body.count > 200 || message.body.contains("\n")) {
                             EmailPlainTextBodyView(text: message.body, isExpanded: $emailExpanded, canExpand: $emailCanExpand)
                                 .foregroundStyle(message.isOutgoing ? .white : .primary)
                         } else {
