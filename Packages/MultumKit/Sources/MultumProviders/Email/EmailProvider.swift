@@ -305,7 +305,24 @@ public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
         if EmailOAuthAPI.service(account) != nil {
             try await oauth.deleteMessages(account: account, credentials: credentials, messages: messages)
             await EmailInboxCache.shared.invalidate(accountID: account.id)
+            return
         }
+        let email = account.config["email"] ?? account.accountIdentifier
+        let imapHost = account.config["imapHost"] ?? ""
+        let imapPort = UInt16(account.config["imapPort"] ?? "993") ?? 993
+        let password = credentials.secrets["password"] ?? ""
+        guard !imapHost.isEmpty, !password.isEmpty else {
+            throw ProviderError.missingCredentials("IMAP host and app password are required to delete messages.")
+        }
+        let uids = messages.compactMap { msg -> String? in
+            guard msg.remoteID.hasPrefix("imap-") else { return nil }
+            let uid = String(msg.remoteID.dropFirst(5))
+            return uid.allSatisfy(\.isNumber) ? uid : nil
+        }
+        guard !uids.isEmpty else { return }
+        let imap = IMAPClient(host: imapHost, port: imapPort)
+        try await imap.deleteMessages(username: email, password: password, uids: uids)
+        await EmailInboxCache.shared.invalidate(accountID: account.id)
     }
 
     public func disconnect(account: Account) async {}

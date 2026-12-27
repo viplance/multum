@@ -624,9 +624,11 @@ public final class AppState {
         var historyMatches: [Conversation] = []
         let calendar = Calendar.current
         let lowerQuery = query.lowercased()
+        let activeAccountIDs = Set(accounts.filter(\.isActive).map(\.id))
         let accountNamesByID = matcher == nil ? [:] : Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.displayName) })
 
         for conversation in conversations {
+            if !activeAccountIDs.contains(conversation.accountID) { continue }
             if hiddenByJoin.contains(conversation.id) { continue }
             if let filter = selectedProviderFilter {
                 let members = joinedConversations(for: conversation)
@@ -695,7 +697,7 @@ public final class AppState {
                 activeConversations = []
             } else {
                 activeConversations = ranked.filter { $0.parentRemoteID == nil }
-                archivedConversations = conversations.filter { $0.isArchived && $0.parentRemoteID == nil && !hiddenByJoin.contains($0.id) }
+                archivedConversations = conversations.filter { $0.isArchived && $0.parentRemoteID == nil && !hiddenByJoin.contains($0.id) && activeAccountIDs.contains($0.accountID) }
             }
         } else {
             filteredConversations = filtered

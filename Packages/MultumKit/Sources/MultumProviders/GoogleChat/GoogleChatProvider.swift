@@ -380,6 +380,25 @@ public struct GoogleChatProvider: LocalClientProvider, MessageReceiptRefreshing,
         try await GoogleChatNativeAPI.shared.markRead(account: account, conversation: conversation, messages: messages, cookies: credentials.cookies)
     }
 
+    public func deleteMessages(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {
+        guard Self.trimmedToken(from: credentials) != nil else {
+            throw ProviderError.unsupportedCapability("Deleting Google Chat messages requires OAuth REST API access.")
+        }
+        for message in messages {
+            let messagePath = Self.spacePath(from: message.remoteID)
+            guard !messagePath.isEmpty,
+                  let deleteURL = URL(string: "https://chat.googleapis.com/v1/\(messagePath)") else {
+                throw ProviderError.protocolError("Invalid Google Chat REST message identifier for deletion.")
+            }
+            _ = try await requestJSON(url: deleteURL, method: "DELETE", account: account, credentials: credentials)
+        }
+    }
+
     public func toggleReaction(
         account: Account,
         conversation: Conversation,

@@ -216,6 +216,86 @@ public struct SlackProvider: LocalClientProvider, DirectConversationOpening {
         }
     }
 
+    public func deleteMessages(
+        account: Account,
+        conversation: Conversation,
+        messages: [Message],
+        credentials: AccountCredentials
+    ) async throws {
+        for message in messages {
+            try await deleteMessage(account: account, conversation: conversation, message: message, credentials: credentials)
+        }
+    }
+
+    public func editMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        newBody: String,
+        credentials: AccountCredentials
+    ) async throws {
+        let token = try requiredToken(from: credentials)
+        let json = try await apiRequest(
+            method: "POST",
+            path: "chat.update",
+            body: ["channel": conversation.remoteID, "ts": message.remoteID, "text": newBody],
+            token: token,
+            cookieD: credentials.secrets["cookie_d"]
+        )
+        guard (json["ok"] as? Bool) == true else {
+            let err = (json["error"] as? String) ?? "update_failed"
+            throw ProviderError.networkFailure("Slack chat.update failed: \(err)")
+        }
+    }
+
+    public func pinMessage(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        pinned: Bool,
+        credentials: AccountCredentials
+    ) async throws {
+        let token = try requiredToken(from: credentials)
+        let path = pinned ? "pins.add" : "pins.remove"
+        let json = try await apiRequest(
+            method: "POST",
+            path: path,
+            body: ["channel": conversation.remoteID, "timestamp": message.remoteID],
+            token: token,
+            cookieD: credentials.secrets["cookie_d"]
+        )
+        guard (json["ok"] as? Bool) == true else {
+            let err = (json["error"] as? String) ?? "pin_failed"
+            throw ProviderError.networkFailure("Slack \(path) failed: \(err)")
+        }
+    }
+
+    public func toggleReaction(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        emoji: String,
+        credentials: AccountCredentials
+    ) async throws {
+        let token = try requiredToken(from: credentials)
+        let trimmed = emoji.trimmingCharacters(in: CharacterSet(charactersIn: ":").union(.whitespacesAndNewlines))
+        let alreadyMine = message.reactions.contains { $0.isFromMe && ($0.emoji == emoji || $0.emoji == trimmed) }
+        let path = (trimmed.isEmpty || alreadyMine) ? "reactions.remove" : "reactions.add"
+        let name = trimmed.isEmpty ? (message.reactions.first(where: \.isFromMe)?.emoji.trimmingCharacters(in: CharacterSet(charactersIn: ":")) ?? "") : trimmed
+        guard !name.isEmpty else { return }
+        let json = try await apiRequest(
+            method: "POST",
+            path: path,
+            body: ["channel": conversation.remoteID, "timestamp": message.remoteID, "name": name],
+            token: token,
+            cookieD: credentials.secrets["cookie_d"]
+        )
+        guard (json["ok"] as? Bool) == true else {
+            let err = (json["error"] as? String) ?? "reaction_failed"
+            throw ProviderError.networkFailure("Slack \(path) failed: \(err)")
+        }
+    }
+
     public func initiateCall(
         account: Account,
         conversation: Conversation,
