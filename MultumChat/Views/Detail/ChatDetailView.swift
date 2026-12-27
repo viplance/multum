@@ -55,25 +55,46 @@ private final class ScrollPerfTracer {
     var lastKnownContentHeight: CGFloat = 0
     var cachedMessageCount = 0
     var hasPendingRebuild = false
+    private var hitchTimer: Timer?
+    private var lastTickTime: CFAbsoluteTime = 0
+    var hitchCount = 0
+    var maxHitchMs: Double = 0
 
     func beginScroll(phase: String, groupCount: Int) {
         guard !isScrolling else { return }
         isScrolling = true
         scrollStartTime = CFAbsoluteTimeGetCurrent()
+        lastTickTime = scrollStartTime
         resetCounters()
         activeSignpost = Self.signposter.beginInterval("ChatScroll")
         Self.logger.warning("scrollStart phase=\(phase, privacy: .public) groups=\(groupCount)")
+        hitchTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self, self.isScrolling else { return }
+            let now = CFAbsoluteTimeGetCurrent()
+            let gapMs = (now - self.lastTickTime) * 1000.0
+            self.lastTickTime = now
+            if gapMs > 28.0 {
+                self.hitchCount += 1
+                if gapMs > self.maxHitchMs { self.maxHitchMs = gapMs }
+                Self.logger.warning("hitch gapMs=\(String(format: "%.1f", gapMs), privacy: .public) rows=\(self.rowEvalCount) vis=\(self.visibilityChanges) pendingRebuild=\(self.hasPendingRebuild)")
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hitchTimer = timer
     }
 
     func endScroll() {
         guard isScrolling else { return }
+        hitchTimer?.invalidate()
+        hitchTimer = nil
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - scrollStartTime) * 1000
         if let state = activeSignpost {
             Self.signposter.endInterval("ChatScroll", state)
             activeSignpost = nil
         }
         Self.logger.warning(
-            "scrollEnd ms=\(Int(elapsedMs)) bodyEvals=\(self.bodyEvalCount) rowEvals=\(self.rowEvalCount) visibleIDChanges=\(self.visibleIDChanges) visibilityChanges=\(self.visibilityChanges) heightChanges=\(self.heightChanges) maxHeightDelta=\(Int(self.maxHeightDelta)) nearBottomChg=\(self.nearBottomChanges) nearTopChg=\(self.nearTopChanges)"
+            "scrollEnd ms=\(Int(elapsedMs)) bodyEvals=\(self.bodyEvalCount) rowEvals=\(self.rowEvalCount) visibleIDChanges=\(self.visibleIDChanges) visibilityChanges=\(self.visibilityChanges) heightChanges=\(self.heightChanges) maxHeightDelta=\(Int(self.maxHeightDelta)) hitches=\(self.hitchCount) maxHitchMs=\(String(format: "%.1f", self.maxHitchMs), privacy: .public) nearBottomChg=\(self.nearBottomChanges) nearTopChg=\(self.nearTopChanges)"
         )
         isScrolling = false
         resetCounters()
@@ -88,6 +109,8 @@ private final class ScrollPerfTracer {
         nearTopChanges = 0
         heightChanges = 0
         maxHeightDelta = 0
+        hitchCount = 0
+        maxHitchMs = 0
     }
 }
 
