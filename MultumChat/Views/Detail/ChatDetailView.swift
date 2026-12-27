@@ -82,7 +82,7 @@ struct ChatDetailView: View {
         )
     }
 
-    private func clearSelection() {
+    func clearSelection() {
         selectedMessageIDs.removeAll()
         selectedAttachments.removeAll()
     }
