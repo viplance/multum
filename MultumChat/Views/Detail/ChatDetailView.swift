@@ -9,7 +9,7 @@ import AppKit
 import UIKit
 #endif
 
-private struct PendingComposerAttachment: Identifiable, Equatable {
+struct PendingComposerAttachment: Identifiable, Equatable {
     let id = UUID()
     let url: URL
     let filename: String
