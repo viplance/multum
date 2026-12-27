@@ -33,13 +33,24 @@ struct ChatSidebarView: View {
     @State private var syncSpinnerHideTask: Task<Void, Never>? = nil
     @FocusState private var isSearchFocused: Bool
 
+    @State private var draggingProviderID: String?
+    @State private var draggingFavoriteKey: String?
+
     private var connectedDescriptors: [ProviderDescriptor] {
         let connectedIDs = Set(
             appState.accounts
                 .filter { $0.isActive && !appState.isAccountDisconnected($0.id) }
                 .map(\.providerID)
         )
-        return appState.registeredDescriptors.filter { connectedIDs.contains($0.id) }
+        let order = appState.favoriteChats.providerOrder
+        return appState.registeredDescriptors
+            .filter { connectedIDs.contains($0.id) }
+            .sorted { lhs, rhs in
+                let li = order.firstIndex(of: lhs.id.rawValue) ?? Int.max
+                let ri = order.firstIndex(of: rhs.id.rawValue) ?? Int.max
+                if li != ri { return li < ri }
+                return lhs.displayName < rhs.displayName
+            }
     }
 
     var body: some View {
@@ -309,6 +320,28 @@ struct ChatSidebarView: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(desc.displayName)
                                 .hoverTooltip(desc.displayName)
+                                .onLongPressGesture(minimumDuration: 2.0) {
+                                    draggingProviderID = desc.id.rawValue
+                                }
+                                .onDrag {
+                                    let id = desc.id.rawValue
+                                    draggingProviderID = id
+                                    return NSItemProvider(object: "provider:\(id)" as NSString)
+                                }
+                                .onDrop(
+                                    of: [.text],
+                                    delegate: SidebarReorderDropDelegate(
+                                        targetID: desc.id.rawValue,
+                                        getDraggingID: { draggingProviderID },
+                                        clearDragging: { draggingProviderID = nil },
+                                        onMove: { fromID, toID in
+                                            let currentOrder = connectedDescriptors.map { $0.id.rawValue }
+                                            withAnimation(.easeInOut(duration: 0.16)) {
+                                                appState.favoriteChats.moveProvider(fromID: fromID, toID: toID, currentOrder: currentOrder)
+                                            }
+                                        }
+                                    )
+                                )
                             }
                         }
                         .padding(.trailing, 12)
@@ -363,6 +396,27 @@ struct ChatSidebarView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(fav.title)
                             .hoverTooltip(fav.title)
+                            .onLongPressGesture(minimumDuration: 2.0) {
+                                draggingFavoriteKey = "\(fav.providerID.rawValue):\(fav.remoteID)"
+                            }
+                            .onDrag {
+                                let key = "\(fav.providerID.rawValue):\(fav.remoteID)"
+                                draggingFavoriteKey = key
+                                return NSItemProvider(object: "favorite:\(key)" as NSString)
+                            }
+                            .onDrop(
+                                of: [.text],
+                                delegate: SidebarReorderDropDelegate(
+                                    targetID: "\(fav.providerID.rawValue):\(fav.remoteID)",
+                                    getDraggingID: { draggingFavoriteKey },
+                                    clearDragging: { draggingFavoriteKey = nil },
+                                    onMove: { fromKey, toKey in
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            appState.favoriteChats.move(fromKey: fromKey, toKey: toKey)
+                                        }
+                                    }
+                                )
+                            )
                         }
                     }
                     .padding(.horizontal, 12)
@@ -973,3 +1027,24 @@ private struct ForwardChatDropDelegate: DropDelegate {
     }
 }
 #endif
+
+private struct SidebarReorderDropDelegate: DropDelegate {
+    let targetID: String
+    let getDraggingID: () -> String?
+    let clearDragging: () -> Void
+    let onMove: (String, String) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let fromID = getDraggingID(), fromID != targetID else { return }
+        onMove(fromID, targetID)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        clearDragging()
+        return true
+    }
+}

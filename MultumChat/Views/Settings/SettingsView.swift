@@ -152,7 +152,14 @@ struct SettingsView: View {
                         Text(L("No accounts configured yet. Tap Add above to connect Email, Telegram, WhatsApp, Teams, Zoom, and more."))
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(appState.accounts) { account in
+                        let providerOrder = appState.favoriteChats.providerOrder
+                        let sortedAccounts = appState.accounts.sorted { lhs, rhs in
+                            let li = providerOrder.firstIndex(of: lhs.providerID.rawValue) ?? Int.max
+                            let ri = providerOrder.firstIndex(of: rhs.providerID.rawValue) ?? Int.max
+                            if li != ri { return li < ri }
+                            return lhs.displayName < rhs.displayName
+                        }
+                        ForEach(sortedAccounts) { account in
                             accountRow(account)
                         }
                     }
