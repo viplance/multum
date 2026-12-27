@@ -19,36 +19,45 @@ struct ForwardPickerSheet: View {
     #endif
 
     private var connectedDescriptors: [ProviderDescriptor] {
-        let connectedIDs = Set(appState.accounts.map(\.providerID))
+        let connectedIDs = Set(appState.accounts.filter(\.isActive).map(\.providerID))
         return appState.registeredDescriptors.filter { connectedIDs.contains($0.id) }
     }
 
     private var filteredConversations: [Conversation] {
+        let activeAccountIDs = Set(appState.accounts.filter(\.isActive).map(\.id))
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = appState.conversations.filter { conv in
+            guard activeAccountIDs.contains(conv.accountID) else { return false }
             if let selectedProvider, conv.providerID != selectedProvider {
                 return false
             }
             return true
         }
-        guard !query.isEmpty else { return base }
+        guard !query.isEmpty else {
+            let favorites = base.filter { appState.isFavoriteConversation($0) }
+            let others = base.filter { !appState.isFavoriteConversation($0) }
+            return favorites + others
+        }
 
         let lowerQuery = query.lowercased()
         let matcher = ChatSearchMatcher(query: query)
+        var favPrefixMatches: [Conversation] = []
+        var favOtherMatches: [Conversation] = []
         var prefixMatches: [Conversation] = []
         var otherMatches: [Conversation] = []
         for conv in base {
+            let isFav = appState.isFavoriteConversation(conv)
             let hasWordPrefixMatch = conv.title
                 .lowercased()
                 .components(separatedBy: CharacterSet.alphanumerics.inverted)
                 .contains(where: { $0.hasPrefix(lowerQuery) })
             if hasWordPrefixMatch {
-                prefixMatches.append(conv)
+                if isFav { favPrefixMatches.append(conv) } else { prefixMatches.append(conv) }
             } else if matcher.matches(conv.title) {
-                otherMatches.append(conv)
+                if isFav { favOtherMatches.append(conv) } else { otherMatches.append(conv) }
             }
         }
-        return prefixMatches + otherMatches
+        return favPrefixMatches + favOtherMatches + prefixMatches + otherMatches
     }
 
     private var forwardedMessages: [Message] {

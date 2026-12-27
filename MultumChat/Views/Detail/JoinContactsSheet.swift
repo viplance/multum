@@ -17,9 +17,11 @@ struct JoinContactsSheet: View {
     }
 
     private var candidateConversations: [Conversation] {
+        let activeAccountIDs = Set(appState.accounts.filter(\.isActive).map(\.id))
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let matcher = query.isEmpty ? nil : ChatSearchMatcher(query: query)
         return appState.conversations.filter { conv in
+            guard activeAccountIDs.contains(conv.accountID) else { return false }
             guard conv.id != primaryConversation.id else { return false }
             if let selectedProvider, conv.providerID != selectedProvider { return false }
             if let matcher {

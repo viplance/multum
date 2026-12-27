@@ -310,6 +310,9 @@ struct AttachmentPreviewSheet: View {
     @State private var isDeleting = false
     @State private var confirmMessageDeletion = false
     @State private var actionError: String?
+    @State private var selectedItemIDs: Set<UUID> = []
+    @State private var pendingForwardPayload: ForwardDragPayload?
+    @State private var isReactionPickerPresented = false
     private var items: [AttachmentPreviewItem] {
         originalItems.filter { item in item.message.map { !deletedMessageIDs.contains($0.id) } ?? true }
     }
@@ -453,6 +456,21 @@ struct AttachmentPreviewSheet: View {
         } message: {
             Text(actionError ?? "")
         }
+        .sheet(item: $pendingForwardPayload) { payload in
+            if let appState {
+                ForwardPickerSheet(payload: payload) { recipients in
+                    Task {
+                        await appState.forward(
+                            messageIDs: payload.messageIDs,
+                            attachmentRefs: payload.attachments,
+                            to: recipients
+                        )
+                        selectedItemIDs.removeAll()
+                    }
+                }
+                .environment(appState)
+            }
+        }
         .onDisappear {
             videoPlayer?.pause()
             videoPlayer = nil
@@ -478,65 +496,140 @@ struct AttachmentPreviewSheet: View {
         return appState?.messages.first(where: { $0.id == original.id }) ?? original
     }
 
+    private func standardIconLabel(systemImage: String, tint: Color = .secondary, badgeCount: Int = 0) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(tint)
+            if badgeCount > 0 {
+                Text("\(badgeCount)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(tint)
+            }
+        }
+        .padding(.horizontal, badgeCount > 0 ? 8 : 0)
+        .frame(minWidth: 32, minHeight: 32)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.12)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+        )
+    }
+
     private func mediaActionsBar(message: Message, appState: AppState) -> some View {
         let descriptor = appState.registry.descriptor(for: message.providerID)
         let emojis = descriptor?.capabilities.contains(.reactions) == true ? (descriptor?.supportedReactions ?? []) : []
         let grouped = Dictionary(grouping: message.reactions, by: \.emoji)
-        return HStack(spacing: 10) {
+        let isSelected = selectedItemIDs.contains(item.id)
+        return HStack(spacing: 8) {
+            Button {
+                if isSelected {
+                    selectedItemIDs.remove(item.id)
+                } else {
+                    selectedItemIDs.insert(item.id)
+                }
+            } label: {
+                standardIconLabel(
+                    systemImage: isSelected ? "checkmark.circle.fill" : "checkmark.circle",
+                    tint: isSelected ? .accentColor : .secondary,
+                    badgeCount: selectedItemIDs.count
+                )
+            }
+            .buttonStyle(.plain)
+            .hoverTooltip(selectedItemIDs.isEmpty ? L("Select") : "\(L("Selected")) (\(selectedItemIDs.count))")
+            .accessibilityLabel(L("Select"))
+            .accessibilityIdentifier("previewSelectMedia")
+
+            Button {
+                presentForwardPicker()
+            } label: {
+                standardIconLabel(
+                    systemImage: "arrowshape.turn.up.right",
+                    tint: .secondary,
+                    badgeCount: selectedItemIDs.count
+                )
+            }
+            .buttonStyle(.plain)
+            .hoverTooltip(selectedItemIDs.isEmpty ? L("Forward") : "\(L("Forward")) (\(selectedItemIDs.count))")
+            .accessibilityLabel(L("Forward"))
+            .accessibilityIdentifier("previewForwardMedia")
+
             Button(role: .destructive) {
                 if message.attachments.count > 1 { confirmMessageDeletion = true }
                 else { deleteCurrentMessage() }
             } label: {
-                Label(isVideo ? L("Delete Video") : L("Delete Image"), systemImage: "trash")
+                standardIconLabel(systemImage: "trash", tint: .red)
             }
-            .tint(.red)
+            .buttonStyle(.plain)
             .disabled(isDeleting)
+            .hoverTooltip(isVideo ? L("Delete Video") : L("Delete Image"))
+            .accessibilityLabel(isVideo ? L("Delete Video") : L("Delete Image"))
             .accessibilityIdentifier("previewDeleteMedia")
             DebouncedMultumSpinner(isActive: isDeleting, height: 12)
             Spacer(minLength: 8)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(grouped.keys.sorted(), id: \.self) { emoji in
-                        let reactions = grouped[emoji] ?? []
-                        Button {
-                            guard emojis.contains(emoji) else { return }
-                            Task { await appState.toggleReaction(emoji: emoji, on: message) }
-                        } label: {
-                            Text("\(emoji) \(reactions.count)")
+            if !grouped.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(grouped.keys.sorted(), id: \.self) { emoji in
+                            let reactions = grouped[emoji] ?? []
+                            Button {
+                                guard emojis.contains(emoji) else { return }
+                                Task { await appState.toggleReaction(emoji: emoji, on: message) }
+                            } label: {
+                                Text("\(emoji) \(reactions.count)")
+                            }
+                            .tint(reactions.contains(where: \.isFromMe) ? .accentColor : .secondary)
+                            .help(reactions.map(\.senderName).joined(separator: ", "))
+                            .accessibilityLabel("\(emoji): \(reactions.count)")
                         }
-                        .tint(reactions.contains(where: \.isFromMe) ? .accentColor : .secondary)
-                        .help(reactions.map(\.senderName).joined(separator: ", "))
-                        .accessibilityLabel("\(emoji): \(reactions.count)")
                     }
                 }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            if emojis.contains("👍") {
-                Button {
-                    Task { await appState.toggleReaction(emoji: "👍", on: message) }
-                } label: {
-                    Image(systemName: message.reactions.contains(where: { $0.isFromMe && $0.emoji == "👍" }) ? "hand.thumbsup.fill" : "hand.thumbsup")
-                }
-                .help(L("Like"))
-                .accessibilityLabel(L("Like"))
-                .accessibilityIdentifier("previewLikeMedia")
+                .fixedSize(horizontal: true, vertical: true)
             }
             if !emojis.isEmpty {
-                Menu {
-                    ForEach(emojis, id: \.self) { emoji in
-                        Button(emoji) { Task { await appState.toggleReaction(emoji: emoji, on: message) } }
-                    }
+                Button {
+                    isReactionPickerPresented.toggle()
                 } label: {
-                    Image(systemName: "face.smiling")
+                    standardIconLabel(systemImage: "face.smiling", tint: .secondary)
                 }
-                .help(L("Reactions"))
+                .buttonStyle(.plain)
+                .hoverTooltip(L("Reactions"))
                 .accessibilityIdentifier("previewMediaReactions")
+                .popover(isPresented: $isReactionPickerPresented, arrowEdge: .top) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 6), count: 6), spacing: 6) {
+                        ForEach(emojis, id: \.self) { emoji in
+                            Button {
+                                isReactionPickerPresented = false
+                                Task { await appState.toggleReaction(emoji: emoji, on: message) }
+                            } label: {
+                                Text(emoji)
+                                    .font(.system(size: 20))
+                                    .frame(width: 32, height: 32)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(10)
+                }
             }
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
         .padding(12)
         .background(.bar)
+    }
+
+    private func presentForwardPicker() {
+        let targets = selectedItemIDs.isEmpty
+            ? [item]
+            : items.filter { selectedItemIDs.contains($0.id) }
+        guard !targets.isEmpty else { return }
+        let messageIDs = Array(Set(targets.compactMap { $0.message?.id }))
+        let attachmentRefs = targets.compactMap { target -> ForwardAttachmentRef? in
+            guard let msg = target.message else { return nil }
+            return ForwardAttachmentRef(messageID: msg.id, attachmentID: target.attachment.id)
+        }
+        pendingForwardPayload = ForwardDragPayload(messageIDs: messageIDs, attachments: attachmentRefs)
     }
 
     private func deleteCurrentMessage() {
@@ -647,14 +740,13 @@ struct AttachmentPreviewSheet: View {
             Spacer()
 
             if isImage {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     Button {
                         zoomOut()
                     } label: {
-                        Image(systemName: "minus.magnifyingglass")
+                        standardIconLabel(systemImage: "minus.magnifyingglass", tint: effectiveZoom <= 1.01 ? .secondary.opacity(0.45) : .secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                     .disabled(effectiveZoom <= 1.01)
                     .keyboardShortcut(.downArrow, modifiers: [])
                     .hoverTooltip("Zoom out (↓)")
@@ -663,11 +755,17 @@ struct AttachmentPreviewSheet: View {
                         resetZoom()
                     } label: {
                         Text("\(Int(round(effectiveZoom * 100)))%")
-                            .font(.caption.monospacedDigit())
-                            .frame(minWidth: 42)
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(effectiveZoom <= 1.01 ? Color.secondary.opacity(0.45) : Color.secondary)
+                            .padding(.horizontal, 8)
+                            .frame(minWidth: 48, minHeight: 32)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.12)))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+                            )
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                     .disabled(effectiveZoom <= 1.01)
                     .keyboardShortcut("0", modifiers: .command)
                     .hoverTooltip("Reset zoom to fit (⌘0)")
@@ -675,10 +773,9 @@ struct AttachmentPreviewSheet: View {
                     Button {
                         zoomIn()
                     } label: {
-                        Image(systemName: "plus.magnifyingglass")
+                        standardIconLabel(systemImage: "plus.magnifyingglass", tint: effectiveZoom >= 5.99 ? .secondary.opacity(0.45) : .secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                     .disabled(effectiveZoom >= 5.99)
                     .keyboardShortcut(.upArrow, modifiers: [])
                     .hoverTooltip("Zoom in (↑)")
@@ -689,35 +786,35 @@ struct AttachmentPreviewSheet: View {
             Button {
                 saveAttachmentToDisk(attachment: item.attachment, sourceURL: item.fileURL)
             } label: {
-                Label("Save As...", systemImage: "square.and.arrow.down")
+                standardIconLabel(systemImage: "square.and.arrow.down", tint: .secondary)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.plain)
+            .hoverTooltip(L("Save As..."))
+            .accessibilityLabel(L("Save As..."))
 
             Button {
                 NSWorkspace.shared.open(item.fileURL)
             } label: {
-                Label("Open", systemImage: "arrow.up.forward.app")
+                standardIconLabel(systemImage: "arrow.up.forward.app", tint: .secondary)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
+            .hoverTooltip(L("Open"))
+            .accessibilityLabel(L("Open"))
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([item.fileURL])
             } label: {
-                Label("Finder", systemImage: "folder")
+                standardIconLabel(systemImage: "folder", tint: .secondary)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
+            .hoverTooltip(L("Finder"))
+            .accessibilityLabel(L("Finder"))
             #else
             ShareLink(item: item.fileURL) {
                 Label("Save / Share", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(.borderedProminent)
             #endif
-
-            Button("Close") {
-                closePreview()
-            }
-            .buttonStyle(.bordered)
-            .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

@@ -1894,8 +1894,7 @@ public final class AppState {
 
         let selectedMessageIDSet = Set(orderedMessages.map(\.id))
         let standaloneRefs = attachmentRefs.filter { !selectedMessageIDSet.contains($0.messageID) }
-
-        var sentSomething = false
+        var resolvedURLCache: [UUID: URL] = [:]
 
         for msg in orderedMessages {
             let cleanBody = Self.forwardableBodyText(for: msg)
@@ -1903,12 +1902,14 @@ public final class AppState {
                 guard !cleanBody.isEmpty else { continue }
                 for recipient in recipients {
                     await sendMessage(text: cleanBody, targetConversation: recipient)
-                    sentSomething = true
                 }
             } else {
                 var resolvedURLs: [URL] = []
                 for att in msg.attachments {
-                    if let url = await resolveLocalFileURL(for: att, in: msg) {
+                    if let cached = resolvedURLCache[att.id] {
+                        resolvedURLs.append(cached)
+                    } else if let url = await resolveLocalFileURL(for: att, in: msg) {
+                        resolvedURLCache[att.id] = url
                         resolvedURLs.append(url)
                     }
                 }
@@ -1916,7 +1917,6 @@ public final class AppState {
                     if !cleanBody.isEmpty {
                         for recipient in recipients {
                             await sendMessage(text: cleanBody, targetConversation: recipient)
-                            sentSomething = true
                         }
                     }
                 } else {
@@ -1927,7 +1927,6 @@ public final class AppState {
                                 caption: idx == 0 ? cleanBody : "",
                                 targetConversation: recipient
                             )
-                            sentSomething = true
                         }
                     }
                 }
@@ -1939,23 +1938,23 @@ public final class AppState {
         var captionedMessageIDs = selectedMessageIDSet
         for ref in standaloneRefs {
             guard let parentMsg = messageByID[ref.messageID],
-                  let att = parentMsg.attachments.first(where: { $0.id == ref.attachmentID }),
-                  let fileURL = await resolveLocalFileURL(for: att, in: parentMsg) else {
+                  let att = parentMsg.attachments.first(where: { $0.id == ref.attachmentID }) else {
                 continue
             }
+            let fileURL: URL?
+            if let cached = resolvedURLCache[att.id] {
+                fileURL = cached
+            } else if let resolved = await resolveLocalFileURL(for: att, in: parentMsg) {
+                resolvedURLCache[att.id] = resolved
+                fileURL = resolved
+            } else {
+                fileURL = nil
+            }
+            guard let fileURL else { continue }
             let caption = captionedMessageIDs.insert(parentMsg.id).inserted
                 ? Self.forwardableBodyText(for: parentMsg) : ""
             for recipient in recipients {
                 await sendAttachment(fileURL: fileURL, caption: caption, targetConversation: recipient)
-                sentSomething = true
-            }
-        }
-
-        if sentSomething {
-            if recipients.count == 1 {
-                lastSyncBanner = "Forwarded to \(recipients[0].title)"
-            } else {
-                lastSyncBanner = "Forwarded to \(recipients.count) chats"
             }
         }
     }
