@@ -130,7 +130,7 @@ struct EmailOAuthAPI: Sendable {
             return "\(name): \(value)"
         }.joined(separator: "\r\n")
         var parsed = RFC5322Parser.parse(uid: "gmail-" + id, rawHeaders: rawHeaders,
-            rawBody: text(payload, mime: "text/plain") ?? text(payload, mime: "text/html") ?? (item["snippet"] as? String ?? ""))
+            rawBody: text(payload, mime: "text/html") ?? text(payload, mime: "text/plain") ?? (item["snippet"] as? String ?? ""))
         let isUnread = (item["labelIds"] as? [String])?.contains("UNREAD") == true
         parsed.isUnread = isUnread
         if let internalDateStr = item["internalDate"] as? String,
