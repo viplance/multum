@@ -22,6 +22,7 @@ public enum ProviderBootstrap {
         registry.register(ZoomProvider(keychain: keychain))
         registry.register(GoogleChatProvider(keychain: keychain))
         registry.register(SlackProvider())
+        registry.register(DiscordProvider())
         registry.register(iMessageProvider())
         registry.register(BiPProvider())
     }
