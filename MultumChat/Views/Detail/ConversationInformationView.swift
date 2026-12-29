@@ -15,8 +15,6 @@ struct ConversationInformationView: View {
     @State private var participantVisibleLimit = 20
     @State private var isHoveringHeaderAvatar = false
     @State private var autoForwardRules: [AutoForwardRule] = []
-    @State private var autoTranslateEnabled = false
-    @State private var autoTranslateTarget = MessageTranslationHelper.defaultTargetLanguageCode
 
     private var filteredParticipants: [ContactInformation] {
         let query = participantSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -201,27 +199,6 @@ struct ConversationInformationView: View {
                 } else if loading && !conversation.isGroup {
                     Section { MultumSpinnerView(height: 18, showsTrack: true) }
                 }
-                Section(L("Translation")) {
-                    Toggle(L("Auto-translate messages"), isOn: $autoTranslateEnabled)
-                        .onChange(of: autoTranslateEnabled) { _, enabled in
-                            let target = enabled ? autoTranslateTarget : nil
-                            Task {
-                                await appState.setAutoTranslateLanguage(target, for: activeConversation)
-                            }
-                        }
-                    if autoTranslateEnabled {
-                        Picker(L("Target language"), selection: $autoTranslateTarget) {
-                            ForEach(MessageTranslationHelper.supportedLanguages) { option in
-                                Text(option.localizedName).tag(option.code)
-                            }
-                        }
-                        .onChange(of: autoTranslateTarget) { _, newLang in
-                            Task {
-                                await appState.setAutoTranslateLanguage(newLang, for: activeConversation)
-                            }
-                        }
-                    }
-                }
                 if !autoForwardRules.isEmpty {
                     Section(L("Forward to")) {
                         ForEach(autoForwardRules) { rule in
@@ -273,13 +250,6 @@ struct ConversationInformationView: View {
                 loading = true
                 error = nil
                 autoForwardRules = await appState.autoForwardRules(for: activeConversation)
-                if let lang = activeConversation.autoTranslateLanguage, !lang.isEmpty {
-                    autoTranslateEnabled = true
-                    autoTranslateTarget = lang
-                } else {
-                    autoTranslateEnabled = false
-                    autoTranslateTarget = MessageTranslationHelper.defaultTargetLanguageCode
-                }
                 do {
                     let loaded = try await appState.loadConversationInformation(activeConversation)
                     guard !Task.isCancelled else { return }

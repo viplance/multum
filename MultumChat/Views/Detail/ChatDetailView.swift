@@ -23,6 +23,9 @@ struct ChatDetailView: View {
     let conversation: Conversation
 
     @State var draftText: String = ""
+    @State var showAutoTranslateSheet: Bool = false
+    @State var autoTranslationRetryToken = UUID()
+    @State var autoTranslationError: ChatTranslationFailure?
     @State var draftSubject: String = ""
     @State var previewItem: AttachmentPreviewItem?
     @State var isEmojiPickerPresented: Bool = false
@@ -232,6 +235,12 @@ struct ChatDetailView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .background {
+            ChatAutoTranslationWorker(conversationID: conversation.id,
+                targetLanguage: conversation.autoTranslateLanguage, retryToken: autoTranslationRetryToken,
+                errorMessage: $autoTranslationError)
+                .id(conversation.id)
+        }
         .sheet(item: $previewItem) { item in
             let gallery = mediaGalleryItems(including: item)
             AttachmentPreviewSheet(items: gallery.items, initialIndex: gallery.initialIndex, appState: appState)
@@ -351,6 +360,11 @@ struct ChatDetailView: View {
             .sharedBackgroundVisibility(.hidden)
 
             ToolbarItem(placement: .primaryAction) {
+                autoTranslateToolbarButton
+            }
+            .sharedBackgroundVisibility(.hidden)
+
+            ToolbarItem(placement: .primaryAction) {
                 summaryToolbarButton
             }
             .sharedBackgroundVisibility(.hidden)
@@ -392,6 +406,10 @@ struct ChatDetailView: View {
 
             ToolbarItem(placement: .primaryAction) {
                 archiveToolbarButton
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                autoTranslateToolbarButton
             }
 
             ToolbarItem(placement: .primaryAction) {
@@ -836,6 +854,8 @@ struct ChatDetailView: View {
             onToggleSelectMessage: { toggleSelectGroup(groupMessageIDs) },
             onForwardMessage: { forwardGroup(group, groupMessageIDs: groupMessageIDs) },
             onTogglePin: { Task { await appState.togglePinMessage(msg) } },
+            isAutoTranslateEnabled: (conversation.autoTranslateLanguage?.isEmpty == false),
+            autoTranslateTargetLanguage: conversation.autoTranslateLanguage,
             onToggleSelectAttachment: { att in
                 let sourceMsg = attachmentSourceByID[att.id] ?? msg
                 let ref = ForwardAttachmentRef(messageID: sourceMsg.id, attachmentID: att.id)

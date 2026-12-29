@@ -69,14 +69,20 @@ struct TranslationWorkRequest: Identifiable, Sendable {
 @MainActor
 extension AppState {
     /// Saves a translated message body into SQLite and updates the in-memory `messages` array.
-    public func saveMessageTranslation(messageID: UUID, translatedBody: String, language: String) async {
+    public func saveMessageTranslation(messageID: UUID, translatedBody: String, language: String, sourceBody: String? = nil) async {
         guard let store else { return }
-        try? await store.updateMessageTranslation(
+        if let sourceBody, let message = messages.first(where: { $0.id == messageID }), message.body != sourceBody { return }
+        do { try await store.updateMessageTranslation(
             id: messageID,
             translatedBody: translatedBody,
-            translatedLanguage: language
-        )
-        if let idx = messages.firstIndex(where: { $0.id == messageID }) {
+            translatedLanguage: language,
+            expectedBody: sourceBody
+        ) } catch {
+            lastSyncBanner = "Could not save translation: \(error.localizedDescription)"
+            return
+        }
+        if let idx = messages.firstIndex(where: { $0.id == messageID }),
+           sourceBody == nil || messages[idx].body == sourceBody {
             messages[idx] = messages[idx].updatingTranslation(translatedBody, language: language)
         }
     }
@@ -84,5 +90,521 @@ extension AppState {
     /// Returns the `autoTranslateLanguage` configured for `conversationID`, if any.
     public func autoTranslateLanguage(for conversationID: UUID) -> String? {
         conversations.first(where: { $0.id == conversationID })?.autoTranslateLanguage
+    }
+}
+
+struct ChatTranslationFailure: Equatable {
+    let sourceCode: String
+    let targetCode: String
+    let message: String
+}
+
+/// Owns one translation at a time using the chat's single, persisted language pair.
+struct ChatAutoTranslationWorker: View {
+    @Environment(AppState.self) private var appState
+    let conversationID: UUID
+    let targetLanguage: String?
+    let retryToken: UUID
+    @Binding var errorMessage: ChatTranslationFailure?
+    @State private var configuration: TranslationSession.Configuration?
+    @State private var request: TranslationWorkRequest?
+    @State private var attempted: Set<MessageTranslationIdentity> = []
+    @State private var sourceLanguage: String?
+
+    private var inputs: [MessageTranslationIdentity] {
+        guard let targetLanguage, !targetLanguage.isEmpty else { return [] }
+        return appState.messages.filter { $0.conversationID == conversationID }
+            .filter { MessageTranslationPolicy.needsTranslation($0, targetLanguage: targetLanguage) }
+            .map { MessageTranslationIdentity(message: $0, targetLanguage: targetLanguage) }
+    }
+
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            .onChange(of: inputs, initial: true) { _, _ in scheduleNext() }
+            .onChange(of: targetLanguage) { _, _ in restart() }
+            .onChange(of: retryToken) { _, _ in restart() }
+            .translationTask(configuration) { session in
+                guard let current = request,
+                      MessageTranslationHelper.isSameLanguage(session.sourceLanguage?.languageCode?.identifier, current.sourceCode ?? ""),
+                      MessageTranslationHelper.isSameLanguage(session.targetLanguage?.languageCode?.identifier, current.targetCode) else { return }
+                do {
+                    let availability = await LanguageAvailability().status(
+                        from: Locale.Language(identifier: current.sourceCode ?? ""),
+                        to: Locale.Language(identifier: current.targetCode))
+                    try Task.checkCancellation()
+                    guard request?.id == current.id else { return }
+                    guard availability == .installed else {
+                        throw NSError(domain: "MultumTranslation", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                            "\((current.sourceCode ?? "").uppercased()) → \(current.targetCode.uppercased()): "
+                            + L("Download the selected language dictionaries in auto-translate settings.")])
+                    }
+                    let response = try await session.translate(current.text)
+                    try Task.checkCancellation()
+                    guard request?.id == current.id,
+                          appState.autoTranslateLanguage(for: conversationID) == current.targetCode else { return }
+                    guard MessageTranslationHelper.isSameLanguage(response.targetLanguage.languageCode?.identifier, current.targetCode),
+                          !response.targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw TranslationError.internalError
+                    }
+                    await appState.saveMessageTranslation(messageID: current.messageID,
+                        translatedBody: response.targetText, language: current.targetCode, sourceBody: current.text)
+                } catch is CancellationError {
+                    // Stop, language changes and leaving the chat cancel the current job.
+                } catch {
+                    if !Task.isCancelled && request?.id == current.id {
+                        errorMessage = ChatTranslationFailure(sourceCode: current.sourceCode ?? "",
+                            targetCode: current.targetCode, message: error.localizedDescription)
+                    }
+                }
+                guard request?.id == current.id else { return }
+                request = nil
+                scheduleNext()
+            }
+    }
+
+    private func restart() {
+        request = nil
+        sourceLanguage = nil
+        attempted.removeAll()
+        errorMessage = nil
+        scheduleNext()
+    }
+
+    private func scheduleNext() {
+        guard let targetLanguage, !targetLanguage.isEmpty else {
+            configuration = nil
+            request = nil
+            attempted.removeAll()
+            return
+        }
+        if let request {
+            if inputs.contains(where: { $0.messageID == request.messageID && $0.sourceBody == request.text && $0.targetLanguage == request.targetCode }) { return }
+            self.request = nil
+        }
+        let pending = appState.messages.filter { $0.conversationID == conversationID }
+            .sorted { $0.timestamp > $1.timestamp }
+        if sourceLanguage == nil {
+            let key = "multum.translation.source.\(conversationID.uuidString)"
+            let sample = pending.prefix(30).map(\.body).joined(separator: " ")
+            sourceLanguage = MessageTranslationPolicy.chatSourceLanguage(
+                stored: UserDefaults.standard.string(forKey: key),
+                detectedFromChat: MessageTranslationHelper.detectLanguageCode(for: sample))
+            if let sourceLanguage { UserDefaults.standard.set(sourceLanguage, forKey: key) }
+        }
+        guard let source = sourceLanguage,
+              !MessageTranslationHelper.isSameLanguage(source, targetLanguage) else { return }
+        for message in pending {
+            let identity = MessageTranslationIdentity(message: message, targetLanguage: targetLanguage)
+            guard MessageTranslationPolicy.needsTranslation(message, targetLanguage: targetLanguage),
+                  attempted.insert(identity).inserted else { continue }
+            request = TranslationWorkRequest(messageID: message.id, text: message.body, sourceCode: source, targetCode: targetLanguage)
+            if var config = configuration {
+                config.source = Locale.Language(identifier: source)
+                config.target = Locale.Language(identifier: targetLanguage)
+                config.invalidate()
+                configuration = config
+            } else {
+                configuration = TranslationSession.Configuration(source: Locale.Language(identifier: source), target: Locale.Language(identifier: targetLanguage))
+            }
+            return
+        }
+    }
+}
+
+/// Custom translation window powered by Apple's on-device `TranslationSession`.
+/// Includes a Copy icon button and the per-chat "Auto translate messages" checkbox to its right.
+struct MessageTranslationSheet: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+
+    let message: Message
+
+    @State private var targetLanguage: String = MessageTranslationHelper.defaultTargetLanguageCode
+    @State private var translatedText: String = ""
+    @State private var isTranslating = false
+    @State private var errorMessage: String?
+    @State private var didCopy = false
+    @State private var autoTranslateEnabled = false
+    @State private var showClassicTranslation = false
+    @State private var translationConfig: TranslationSession.Configuration?
+
+    private var conversation: Conversation? {
+        appState.conversations.first(where: { $0.id == message.conversationID })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L("Translate"))
+                    .font(.headline)
+                Spacer()
+                Picker(L("Target language"), selection: $targetLanguage) {
+                    ForEach(MessageTranslationHelper.supportedLanguages) { option in
+                        Text(option.localizedName).tag(option.code)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 160)
+                .onChange(of: targetLanguage) { _, newLang in
+                    if autoTranslateEnabled, let conv = conversation {
+                        Task { await appState.setAutoTranslateLanguage(newLang, for: conv) }
+                        triggerTranslation(to: newLang)
+                    }
+                }
+            }
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(message.body)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Divider()
+
+                    if isTranslating {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(L("Translating…"))
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let errorMessage {
+                        Text(errorMessage)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                    } else if !translatedText.isEmpty {
+                        Text(translatedText)
+                            .font(.body)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Button(L("Translate")) {
+                            if autoTranslateEnabled {
+                                triggerTranslation(to: targetLanguage)
+                            } else {
+                                showClassicTranslation = true
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .frame(minHeight: 100, maxHeight: 260)
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Button {
+                    let textToCopy = translatedText.isEmpty ? message.body : translatedText
+                    #if os(macOS)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(textToCopy, forType: .string)
+                    #else
+                    UIPasteboard.general.string = textToCopy
+                    #endif
+                    didCopy = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        didCopy = false
+                    }
+                } label: {
+                    Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                .help(L("Copy translation"))
+                .accessibilityLabel(L("Copy translation"))
+
+                Toggle(L("Auto translate messages"), isOn: $autoTranslateEnabled)
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #endif
+                    .onChange(of: autoTranslateEnabled) { _, enabled in
+                        guard let conv = conversation else { return }
+                        let target = enabled ? targetLanguage : nil
+                        Task { await appState.setAutoTranslateLanguage(target, for: conv) }
+                        if enabled && translatedText.isEmpty {
+                            triggerTranslation(to: targetLanguage)
+                        }
+                    }
+
+                Spacer(minLength: 0)
+
+                Button(L("Cancel")) {
+                    translationConfig = nil
+                    isTranslating = false
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(L("Start")) {
+                    Task {
+                        if autoTranslateEnabled, let conv = conversation {
+                            await appState.setAutoTranslateLanguage(targetLanguage, for: conv)
+                        }
+                        if autoTranslateEnabled, !translatedText.isEmpty, translatedText != message.body {
+                            await appState.saveMessageTranslation(
+                                messageID: message.id,
+                                translatedBody: translatedText,
+                                language: targetLanguage
+                            )
+                        }
+                        dismiss()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isTranslating)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 360, idealWidth: 420)
+        .translationPresentation(isPresented: $showClassicTranslation, text: message.body)
+        .onAppear {
+            if let existingLang = conversation?.autoTranslateLanguage, !existingLang.isEmpty {
+                autoTranslateEnabled = true
+                targetLanguage = existingLang
+            } else {
+                autoTranslateEnabled = false
+                targetLanguage = MessageTranslationHelper.defaultTargetLanguageCode
+            }
+            if let cached = message.translatedBody, !cached.isEmpty,
+               message.translatedLanguage == targetLanguage {
+                translatedText = cached
+            } else if autoTranslateEnabled {
+                triggerTranslation(to: targetLanguage)
+            }
+        }
+        .translationTask(translationConfig) { session in
+            isTranslating = true
+            errorMessage = nil
+            do {
+                let response = try await session.translate(message.body)
+                translatedText = response.targetText
+            } catch is CancellationError {
+                errorMessage = nil
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isTranslating = false
+        }
+    }
+
+    private func triggerTranslation(to targetCode: String) {
+        let sourceCode = MessageTranslationHelper.detectLanguageCode(for: message.body)
+        let sourceLang = sourceCode.map { Locale.Language(identifier: $0) }
+        let targetLang = Locale.Language(identifier: targetCode)
+        isTranslating = true
+        errorMessage = nil
+        if var config = translationConfig {
+            config.source = sourceLang
+            config.target = targetLang
+            config.invalidate()
+            translationConfig = config
+        } else {
+            translationConfig = TranslationSession.Configuration(source: sourceLang, target: targetLang)
+        }
+    }
+}
+
+/// Dedicated per-chat auto-translation settings sheet with source/target language pickers
+/// and Apple's on-device dictionary download trigger (`prepareTranslation()`).
+struct ChatAutoTranslateSheet: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+
+    let conversation: Conversation
+    var translationError: ChatTranslationFailure? = nil
+    var onStart: (() -> Void)? = nil
+
+    @State private var sourceLanguage: String = "en"
+    @State private var targetLanguage: String = MessageTranslationHelper.defaultTargetLanguageCode
+    @State private var isPreparing = false
+    @State private var pairStatus: LanguageAvailability.Status?
+    @State private var statusMessage: String?
+    @State private var errorMessage: String?
+    @State private var translationConfig: TranslationSession.Configuration?
+
+    private var isEnabled: Bool {
+        conversation.autoTranslateLanguage?.isEmpty == false
+    }
+
+    private var canStart: Bool {
+        !isPreparing && pairStatus == .installed && effectiveSourceLanguage != targetLanguage
+    }
+
+    private var canDownload: Bool {
+        !isPreparing && pairStatus == .supported
+    }
+
+    private var effectiveSourceLanguage: String? { sourceLanguage }
+
+    private var currentPairError: String? {
+        guard let translationError, translationError.sourceCode == sourceLanguage,
+              translationError.targetCode == targetLanguage else { return nil }
+        return translationError.message
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L("Auto-translate"))
+                .font(.headline)
+
+            Form {
+                Picker(L("From"), selection: $sourceLanguage) {
+                    ForEach(MessageTranslationHelper.supportedLanguages) { option in
+                        Text(option.localizedName).tag(option.code)
+                    }
+                }
+                .onChange(of: sourceLanguage) { _, _ in
+                    Task { await checkAvailability() }
+                }
+                Picker(L("To"), selection: $targetLanguage) {
+                    ForEach(MessageTranslationHelper.supportedLanguages) { option in
+                        Text(option.localizedName).tag(option.code)
+                    }
+                }
+                .onChange(of: targetLanguage) { _, _ in
+                    Task { await checkAvailability() }
+                }
+            }
+            .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)
+
+            if isPreparing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(L("Downloading language dictionaries…"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let errorMessage = errorMessage ?? currentPairError {
+                Text(errorMessage)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            } else if let pairStatus {
+                switch pairStatus {
+                case .installed:
+                    Label(L("Languages downloaded and ready"), systemImage: "checkmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.green)
+                case .supported:
+                    Label(L("Download required for this language pair"), systemImage: "arrow.down.circle")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                case .unsupported:
+                    Label(L("Language pair is not supported on device"), systemImage: "xmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                @unknown default:
+                    EmptyView()
+                }
+            }
+
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+
+                Button(L("Cancel")) {
+                    translationConfig = nil
+                    isPreparing = false
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(L("Download")) {
+                    prepareDictionaries()
+                }
+                .disabled(!canDownload)
+
+                if isEnabled {
+                    Button(L("Stop"), role: .destructive) {
+                        Task {
+                            await appState.setAutoTranslateLanguage(nil, for: conversation)
+                            dismiss()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                }
+                Button(L(isEnabled ? "Apply" : "Start")) {
+                    Task {
+                        UserDefaults.standard.set(sourceLanguage, forKey: "multum.translation.source.\(conversation.id.uuidString)")
+                        await appState.setAutoTranslateLanguage(targetLanguage, for: conversation)
+                        onStart?()
+                        dismiss()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canStart)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 380, idealWidth: 420)
+        .onAppear {
+            if let existing = conversation.autoTranslateLanguage, !existing.isEmpty {
+                targetLanguage = existing
+            } else {
+                targetLanguage = MessageTranslationHelper.defaultTargetLanguageCode
+            }
+            let sample = appState.messages.filter { $0.conversationID == conversation.id }
+                .sorted { $0.timestamp > $1.timestamp }.prefix(30).map(\.body).joined(separator: " ")
+            if let resolved = MessageTranslationPolicy.chatSourceLanguage(
+                stored: UserDefaults.standard.string(forKey: "multum.translation.source.\(conversation.id.uuidString)"),
+                detectedFromChat: MessageTranslationHelper.detectLanguageCode(for: sample)) {
+                sourceLanguage = resolved
+            }
+            Task { await checkAvailability() }
+        }
+        .translationTask(translationConfig) { session in
+            isPreparing = true
+            statusMessage = nil
+            errorMessage = nil
+            do {
+                try await session.prepareTranslation()
+                await checkAvailability()
+            } catch is CancellationError {
+                statusMessage = nil
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isPreparing = false
+        }
+    }
+
+    private func checkAvailability() async {
+        errorMessage = nil
+        pairStatus = nil
+        let selection = (sourceLanguage, targetLanguage)
+        let target = Locale.Language(identifier: targetLanguage)
+        let availability = LanguageAvailability()
+        guard let sourceCode = effectiveSourceLanguage else {
+            errorMessage = L("Choose a source language to download its dictionaries.")
+            return
+        }
+        let source = Locale.Language(identifier: sourceCode)
+        let status = await availability.status(from: source, to: target)
+        guard selection.0 == sourceLanguage && selection.1 == targetLanguage else { return }
+        pairStatus = status
+    }
+
+    private func prepareDictionaries() {
+        guard let sourceCode = effectiveSourceLanguage else { return }
+        let sourceLang = Locale.Language(identifier: sourceCode)
+        let targetLang = Locale.Language(identifier: targetLanguage)
+        isPreparing = true
+        statusMessage = nil
+        errorMessage = nil
+        if var config = translationConfig {
+            config.source = sourceLang
+            config.target = targetLang
+            config.invalidate()
+            translationConfig = config
+        } else {
+            translationConfig = TranslationSession.Configuration(source: sourceLang, target: targetLang)
+        }
     }
 }

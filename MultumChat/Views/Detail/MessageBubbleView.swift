@@ -85,9 +85,11 @@ struct MessageBubbleView: View {
     var onForwardMessage: (() -> Void)? = nil
     var onTogglePin: (() -> Void)? = nil
     var isAutoTranslateEnabled: Bool = false
+    var autoTranslateTargetLanguage: String? = nil
     var onTranslate: ((String?) -> Void)? = nil
     var onToggleShowOriginal: (() -> Void)? = nil
     var isShowingOriginal: Bool = false
+    @State private var locallyShowingOriginal = false
     var onToggleSelectAttachment: ((MessageAttachment) -> Void)? = nil
     var onForwardAttachment: ((MessageAttachment) -> Void)? = nil
     var dragPayload: String? = nil
@@ -880,8 +882,18 @@ struct MessageBubbleView: View {
     }
 
     private var mentionedBody: AttributedString {
-        let body = callEventPresentation?.text ?? message.body
-        guard let mentions = message.mentions, !mentions.isEmpty else {
+        let activeBody: String = {
+            if isAutoTranslateEnabled && !isShowingOriginal && !locallyShowingOriginal,
+               let translated = MessageTranslationPolicy.cachedTranslation(for: message, targetLanguage: autoTranslateTargetLanguage),
+               !translated.isEmpty,
+               translated != message.body.trimmingCharacters(in: .whitespacesAndNewlines) {
+                return translated
+            }
+            return message.body
+        }()
+        let body = callEventPresentation?.text ?? activeBody
+        guard !(isAutoTranslateEnabled && !isShowingOriginal && !locallyShowingOriginal && activeBody != message.body),
+              let mentions = message.mentions, !mentions.isEmpty else {
             return Self.linkifiedBody(body, isOutgoing: message.isOutgoing)
         }
         let text = body as NSString
@@ -986,13 +998,16 @@ struct MessageBubbleView: View {
                     onEdit()
                 }
             }
-            if let translated = message.translatedBody, !translated.isEmpty,
-               (isAutoTranslateEnabled || !isShowingOriginal) {
+            if isAutoTranslateEnabled,
+               let translated = MessageTranslationPolicy.cachedTranslation(for: message, targetLanguage: autoTranslateTargetLanguage),
+               !translated.isEmpty,
+               translated != trimmedBody {
                 Button(
-                    isShowingOriginal ? L("Show Translation") : L("Show Original"),
+                    (isShowingOriginal || locallyShowingOriginal) ? L("Show Translation") : L("Show Original"),
                     systemImage: "globe"
                 ) {
-                    onToggleShowOriginal?()
+                    if let onToggleShowOriginal { onToggleShowOriginal() }
+                    else { locallyShowingOriginal.toggle() }
                 }
             } else {
                 Button(L("Translate"), systemImage: "translate") {
@@ -1061,13 +1076,16 @@ struct MessageBubbleView: View {
                     onEdit()
                 })
             }
-            if let translated = message.translatedBody, !translated.isEmpty,
-               (isAutoTranslateEnabled || !isShowingOriginal) {
+            if isAutoTranslateEnabled,
+               let translated = MessageTranslationPolicy.cachedTranslation(for: message, targetLanguage: autoTranslateTargetLanguage),
+               !translated.isEmpty,
+               translated != trimmedBody {
                 items.append(.action(
-                    title: isShowingOriginal ? L("Show Translation") : L("Show Original"),
+                    title: (isShowingOriginal || locallyShowingOriginal) ? L("Show Translation") : L("Show Original"),
                     systemImage: "globe"
                 ) {
-                    onToggleShowOriginal?()
+                    if let onToggleShowOriginal { onToggleShowOriginal() }
+                    else { locallyShowingOriginal.toggle() }
                 })
             } else {
                 items.append(.action(title: L("Translate"), systemImage: "translate") {

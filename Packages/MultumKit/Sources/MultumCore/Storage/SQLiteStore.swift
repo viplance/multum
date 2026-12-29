@@ -847,13 +847,15 @@ public actor SQLiteStore {
         }
     }
 
-    public func updateMessageTranslation(id: UUID, translatedBody: String?, translatedLanguage: String?) throws {
-        let sql = "UPDATE messages SET translated_body = ?, translated_language = ? WHERE id = ?;"
+    public func updateMessageTranslation(id: UUID, translatedBody: String?, translatedLanguage: String?, expectedBody: String? = nil) throws {
+        let sql = "UPDATE messages SET translated_body = ?, translated_language = ? WHERE id = ? AND (? IS NULL OR body = ?);"
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         bindOptionalText(stmt, 1, translatedBody)
         bindOptionalText(stmt, 2, translatedLanguage)
         sqlite3_bind_text(stmt, 3, id.uuidString, -1, SQLITE_TRANSIENT)
+        bindOptionalText(stmt, 4, expectedBody)
+        bindOptionalText(stmt, 5, expectedBody)
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
         }

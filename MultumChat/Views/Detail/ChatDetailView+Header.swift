@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 import MultumCore
 #if os(macOS)
 import AppKit
@@ -146,6 +147,37 @@ extension ChatDetailView {
         .hoverTooltip(conversation.isArchived ? "Unarchive chat" : "Move to Archive")
     }
 
+    var autoTranslateToolbarButton: some View {
+        let isEnabled = (conversation.autoTranslateLanguage?.isEmpty == false)
+        return Button {
+            showAutoTranslateSheet = true
+        } label: {
+            Label(isEnabled ? L("Auto-translate settings") : L("Enable auto-translate"),
+                  systemImage: "globe")
+                .font(.system(size: 14))
+                .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.45))
+                .frame(width: 20, height: 20)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel(isEnabled ? L("Auto-translate settings") : L("Enable auto-translate"))
+        .hoverTooltip(isEnabled ? L("Auto-translate settings") : L("Auto-translate"))
+        .sheet(isPresented: $showAutoTranslateSheet) {
+            ChatAutoTranslateSheet(conversation: conversation, translationError: autoTranslationError) {
+                autoTranslationRetryToken = UUID()
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if autoTranslationError != nil {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 8)).foregroundStyle(.orange)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     var summaryToolbarButton: some View {
         Button {
             Task { await appState.summarizeSelectedConversation() }
@@ -198,6 +230,7 @@ extension ChatDetailView {
                 videoCallToolbarButton
             }
             archiveToolbarButton
+            autoTranslateToolbarButton
             summaryToolbarButton
             if !smartRepliesEnabled {
                 smartRepliesToolbarButton
