@@ -499,7 +499,23 @@ public enum TeamsChatServiceClient: Sendable {
             throw ProviderError.missingCredentials("Microsoft Teams session token is missing.")
         }
         let base = baseURL(from: credentials)
-        let convID = normalizeConversationID(conversation.remoteID)
+        let baseConvID = normalizeConversationID(conversation.remoteID)
+        let isChannelReply = replyTo != nil
+            && !(replyTo?.remoteID.isEmpty ?? true)
+            && baseConvID.lowercased().contains("@thread.tacv2")
+            && !baseConvID.lowercased().contains(";messageid=")
+        let convID: String
+        if isChannelReply, let replyTo {
+            var threadRoot = replyTo.threadID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if threadRoot?.isEmpty != false {
+                let recent = (try? await syncMessages(account: account, conversation: conversation, credentials: credentials)) ?? []
+                threadRoot = recent.first(where: { $0.remoteID == replyTo.remoteID })?.threadID
+            }
+            let effectiveRoot = (threadRoot?.isEmpty == false) ? threadRoot! : replyTo.remoteID
+            convID = "\(baseConvID);messageid=\(effectiveRoot)"
+        } else {
+            convID = baseConvID
+        }
         let encodedID = encodePathSegment(convID)
         guard !encodedID.isEmpty,
               let url = URL(string: "\(base)/users/ME/conversations/\(encodedID)/messages") else {
@@ -530,7 +546,7 @@ public enum TeamsChatServiceClient: Sendable {
             "clientmessageid": clientID,
             "imdisplayname": account.displayName.isEmpty ? "You" : account.displayName
         ]
-        if let replyTo, !replyTo.remoteID.isEmpty {
+        if !isChannelReply, let replyTo, !replyTo.remoteID.isEmpty {
             payload["properties"] = ["quoteMessageId": replyTo.remoteID]
         }
 
@@ -999,6 +1015,7 @@ public enum TeamsChatServiceClient: Sendable {
 
             let reactions = parseReactions(from: props, normalizedSelfMRI: normalizedSelf)
             let isPinned = (props?["isPinned"] as? Bool) ?? false
+            let threadRootID = extractThreadRootID(from: dict, properties: props)
 
             results.append(Message(
                 conversationID: conversation.id,
@@ -1014,6 +1031,7 @@ public enum TeamsChatServiceClient: Sendable {
                 replyToMessageID: replyToID,
                 replyToSenderName: replySenderName,
                 replyToPreview: replyPreview,
+                threadID: threadRootID,
                 attachments: attachments,
                 reactions: reactions,
                 reactionsAreAuthoritative: reactionSnapshot(from: props) != nil,
@@ -1726,6 +1744,8 @@ public enum TeamsChatServiceClient: Sendable {
             throw ProviderError.authenticationFailed("Microsoft Teams rejected the session token (HTTP 401). Open Teams sign-in in Settings if automatic renewal cannot restore access.")
         }
         if status >= 400 {
+            let bodyText = String(data: data, encoding: .utf8).map { String($0.prefix(300)) } ?? ""
+            logger.error("Teams chatsvc HTTP \(status, privacy: .public) \(method, privacy: .public) \(url.path, privacy: .public) body=\(bodyText, privacy: .public)")
             throw ProviderError.networkFailure("Teams chatsvc HTTP \(status)")
         }
         return (data, response as? HTTPURLResponse)
@@ -1742,6 +1762,25 @@ public enum TeamsChatServiceClient: Sendable {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: ":@/")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    private static func extractThreadRootID(from dict: [String: Any], properties: [String: Any]?) -> String? {
+        for candidate in [
+            dict["conversationid"] as? String,
+            dict["conversationLink"] as? String,
+            dict["threadid"] as? String,
+            properties?["rootMessageId"] as? String,
+            properties?["rootmessageid"] as? String
+        ].compactMap({ $0 }) {
+            if let range = candidate.lowercased().range(of: ";messageid=") {
+                let tail = candidate[range.upperBound...]
+                let id = tail.prefix { $0.isNumber }
+                if !id.isEmpty { return String(id) }
+            } else if !candidate.isEmpty, candidate.allSatisfy(\.isNumber) {
+                return candidate
+            }
+        }
+        return nil
     }
 
     private static func extractMRI(from raw: String) -> String {
