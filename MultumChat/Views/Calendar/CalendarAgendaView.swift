@@ -147,6 +147,7 @@ struct CalendarAgendaView: View {
                                                 fallbackID: event.providerID,
                                                 size: 28
                                             )
+                                            .saturation(event.end <= now ? 0 : 1)
                                             .accessibilityElement(children: .ignore)
                                             .accessibilityLabel(appState.registry.descriptor(for: event.providerID)?.displayName ?? event.providerID.rawValue)
                                             .accessibilityIdentifier("calendarEventProviderIcon")
