@@ -28,6 +28,7 @@ struct ChatDetailView: View {
     @State var isEmojiPickerPresented: Bool = false
     @State var composerSelection: NSRange = NSRange(location: 0, length: 0)
     @State var isStickerPickerPresented: Bool = false
+    @State var isTeamsStickerPickerPresented: Bool = false
     @State var isHoveringSendButton: Bool = false
     @State var telegramStickers: [TelegramNativeSession.StickerItem] = []
     @State var isLoadingTelegramStickers: Bool = false

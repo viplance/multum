@@ -258,6 +258,25 @@ extension ChatDetailView {
                             isLoadingTelegramStickers = false
                         }
                     }
+                } else if conversation.providerID == .teams || appState.joinedConversations(for: conversation).contains(where: { $0.providerID == .teams }) {
+                    Button {
+                        isTeamsStickerPickerPresented.toggle()
+                    } label: {
+                        Image(systemName: "face.dashed")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 32)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.12)))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("Stickers"))
+                    .popover(isPresented: $isTeamsStickerPickerPresented, arrowEdge: .top) {
+                        teamsStickerPickerPopover
+                    }
                 }
 
                 composerField
@@ -405,6 +424,60 @@ extension ChatDetailView {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.10)))
+    }
+
+    @ViewBuilder
+    private var teamsStickerPickerPopover: some View {
+        let target = appState.joinedConversations(for: conversation).first(where: { $0.providerID == .teams }) ?? conversation
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 6), count: 5), spacing: 6) {
+                ForEach(TeamsChatServiceClient.builtInStickers) { sticker in
+                    Button {
+                        isTeamsStickerPickerPresented = false
+                        guard let acc = appState.account(for: target.accountID) else { return }
+                        Task {
+                            let creds = KeychainStore.shared.load(for: acc.id)
+                            if let sent = try? await TeamsChatServiceClient.sendSticker(
+                                account: acc,
+                                conversation: target,
+                                sticker: sticker,
+                                credentials: creds
+                            ) {
+                                try? await appState.store?.upsertMessages([sent])
+                                await appState.refreshSelectedMessages(conversationID: target.id)
+                                await appState.reloadAll()
+                            }
+                        }
+                    } label: {
+                        Group {
+                            if let urlString = sticker.imageURL, let url = URL(string: urlString) {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .scaledToFit()
+                                            .padding(4)
+                                    } else {
+                                        Text(sticker.emoji)
+                                            .font(.system(size: 24))
+                                    }
+                                }
+                            } else {
+                                Text(sticker.emoji)
+                                    .font(.system(size: 24))
+                            }
+                        }
+                        .frame(width: 44, height: 44)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(sticker.label)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 268, height: 244)
     }
 
     func insertEmojiIntoComposer(_ emoji: String) {

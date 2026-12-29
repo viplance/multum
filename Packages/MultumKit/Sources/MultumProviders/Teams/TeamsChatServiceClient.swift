@@ -574,6 +574,105 @@ public enum TeamsChatServiceClient: Sendable {
         )
     }
 
+    public struct TeamsStickerItem: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let label: String
+        public let emoji: String
+        public let imageURL: String?
+
+        public init(id: String, label: String, emoji: String, imageURL: String? = nil) {
+            self.id = id
+            self.label = label
+            self.emoji = emoji
+            self.imageURL = imageURL
+        }
+    }
+
+    public static let builtInStickers: [TeamsStickerItem] = [
+        TeamsStickerItem(id: "like", label: "Like", emoji: "👍", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/like/default/100_f.png"),
+        TeamsStickerItem(id: "heart", label: "Heart", emoji: "❤️", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/100_f.png"),
+        TeamsStickerItem(id: "clap", label: "Clap", emoji: "👏", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/clap/default/100_f.png"),
+        TeamsStickerItem(id: "party", label: "Party", emoji: "🎉", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/party/default/100_f.png"),
+        TeamsStickerItem(id: "fire", label: "Fire", emoji: "🔥", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/fire/default/100_f.png"),
+        TeamsStickerItem(id: "laugh", label: "Laugh", emoji: "😂", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/100_f.png"),
+        TeamsStickerItem(id: "smile", label: "Smile", emoji: "🙂", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/smile/default/100_f.png"),
+        TeamsStickerItem(id: "wink", label: "Wink", emoji: "😉", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/wink/default/100_f.png"),
+        TeamsStickerItem(id: "cool", label: "Cool", emoji: "😎", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/cool/default/100_f.png"),
+        TeamsStickerItem(id: "star", label: "Star", emoji: "⭐", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/star/default/100_f.png"),
+        TeamsStickerItem(id: "think", label: "Think", emoji: "🤔", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/think/default/100_f.png"),
+        TeamsStickerItem(id: "salute", label: "Salute", emoji: "🫡", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/salute/default/100_f.png"),
+        TeamsStickerItem(id: "muscle", label: "Muscle", emoji: "💪", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/muscle/default/100_f.png"),
+        TeamsStickerItem(id: "coffee", label: "Coffee", emoji: "☕", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/coffee/default/100_f.png"),
+        TeamsStickerItem(id: "hi", label: "Hi", emoji: "👋", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/hi/default/100_f.png"),
+        TeamsStickerItem(id: "hug", label: "Hug", emoji: "🤗", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/hug/default/100_f.png"),
+        TeamsStickerItem(id: "dance", label: "Dance", emoji: "💃", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/dance/default/100_f.png"),
+        TeamsStickerItem(id: "unicorn", label: "Unicorn", emoji: "🦄", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/unicorn/default/100_f.png"),
+        TeamsStickerItem(id: "cat", label: "Cat", emoji: "🐱", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/cat/default/100_f.png"),
+        TeamsStickerItem(id: "dog", label: "Dog", emoji: "🐶", imageURL: "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/dog/default/100_f.png")
+    ]
+
+    public static func sendSticker(
+        account: Account,
+        conversation: Conversation,
+        sticker: TeamsStickerItem,
+        credentials: AccountCredentials
+    ) async throws -> Message {
+        guard let token = skypeToken(from: credentials) else {
+            throw ProviderError.missingCredentials("Microsoft Teams session token is missing.")
+        }
+        let base = baseURL(from: credentials)
+        let convID = normalizeConversationID(conversation.remoteID)
+        let encodedID = encodePathSegment(convID)
+        guard !encodedID.isEmpty,
+              let url = URL(string: "\(base)/users/ME/conversations/\(encodedID)/messages") else {
+            throw ProviderError.protocolError("Invalid Teams conversation identifier: \(conversation.remoteID)")
+        }
+
+        let clientID = "\(Int64(Date().timeIntervalSince1970 * 1000))"
+        let htmlContent: String
+        let attachments: [MessageAttachment]
+        let fallbackBody: String
+        if let imageURL = sticker.imageURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !imageURL.isEmpty {
+            htmlContent = "<p><img src=\"\(escapeHTML(imageURL))\" alt=\"\(escapeHTML(sticker.label))\" itemtype=\"http://schema.skype.com/Sticker\" /></p>"
+            attachments = [MessageAttachment(filename: "sticker.png", mimeType: "image/png", remotePayload: imageURL)]
+            fallbackBody = "🖼️ Sticker"
+        } else {
+            htmlContent = "<p>\(escapeHTML(sticker.emoji))</p>"
+            attachments = []
+            fallbackBody = sticker.emoji
+        }
+
+        let payload: [String: Any] = [
+            "content": htmlContent,
+            "messagetype": "RichText/Html",
+            "contenttype": "text",
+            "clientmessageid": clientID,
+            "imdisplayname": account.displayName.isEmpty ? "You" : account.displayName
+        ]
+
+        let data = try await performRequest(url: url, method: "POST", token: token, jsonBody: payload)
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let arrivalMillis = (json["OriginalArrivalTime"] as? Double)
+            ?? (json["arrivalTime"] as? Double)
+        let remoteID = try sentMessageID(json, arrivalMillis: arrivalMillis)
+        let timestamp = arrivalMillis.map { Date(timeIntervalSince1970: $0 / 1000.0) } ?? Date()
+
+        return Message(
+            conversationID: conversation.id,
+            accountID: account.id,
+            providerID: .teams,
+            remoteID: remoteID,
+            senderID: selfMRI(from: credentials) ?? account.accountIdentifier,
+            senderName: "You",
+            body: fallbackBody,
+            timestamp: timestamp,
+            isOutgoing: true,
+            deliveryStatus: .sent,
+            attachments: attachments
+        )
+    }
+
     static func sentMessageID(_ json: [String: Any], arrivalMillis: Double?) throws -> String {
         if let id = json["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return id }
         if let id = json["id"] as? NSNumber { return id.stringValue }
@@ -802,8 +901,8 @@ public enum TeamsChatServiceClient: Sendable {
                     let lastFiles = parseFilesProperty(from: lastMsg?["properties"] as? [String: Any])
                     if let firstFile = lastFiles.first {
                         preview = "📎 \(firstFile.filename)"
-                    } else if !extractInlineImages(from: quoteRemoved).isEmpty {
-                        preview = "🖼️ Photo"
+                    } else if let inline = extractInlineImages(from: quoteRemoved).first {
+                        preview = inline.filename.lowercased().hasPrefix("sticker") ? "🖼️ Sticker" : "🖼️ Photo"
                     } else {
                         preview = ""
                     }
@@ -1225,34 +1324,67 @@ public enum TeamsChatServiceClient: Sendable {
     }
 
     public static func extractInlineImages(from html: String) -> [MessageAttachment] {
-        let pattern = "<img[^>]*\\bsrc=[\"']([^\"']+)[\"'][^>]*>"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+        let tagPattern = "<img\\b([^>]*)>"
+        let srcPattern = "\\bsrc=[\"']([^\"']+)[\"']"
+        guard let tagRegex = try? NSRegularExpression(pattern: tagPattern, options: [.caseInsensitive]),
+              let srcRegex = try? NSRegularExpression(pattern: srcPattern, options: [.caseInsensitive]) else {
             return []
         }
         let nsHTML = html as NSString
-        let matches = regex.matches(in: html, options: [], range: NSRange(location: 0, length: nsHTML.length))
+        let matches = tagRegex.matches(in: html, options: [], range: NSRange(location: 0, length: nsHTML.length))
         var seen: Set<String> = []
         var result: [MessageAttachment] = []
 
         for match in matches where match.numberOfRanges > 1 {
-            let src = nsHTML.substring(with: match.range(at: 1))
+            let attrs = nsHTML.substring(with: match.range(at: 1))
+            let nsAttrs = attrs as NSString
+            guard let srcMatch = srcRegex.firstMatch(in: attrs, options: [], range: NSRange(location: 0, length: nsAttrs.length)),
+                  srcMatch.numberOfRanges > 1 else {
+                continue
+            }
+            let src = nsAttrs.substring(with: srcMatch.range(at: 1))
                 .replacingOccurrences(of: "&amp;", with: "&")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let lower = src.lowercased()
+            let lowerAttrs = attrs.lowercased()
+            let isSticker = lowerAttrs.contains("schema.skype.com/sticker")
+                || lowerAttrs.contains("class=\"sticker\"")
+                || lowerAttrs.contains("class='sticker'")
+                || lower.contains("/pes/")
+                || lower.contains("/sticker")
+            let isAllowedHost = lower.contains("asm.skype.com")
+                || lower.contains("asyncgw.teams.microsoft.com")
+                || lower.contains("teams.microsoft.com")
+                || lower.contains("teams.cloud.microsoft")
+                || lower.contains("sharepoint.com")
+                || (isSticker && (lower.contains("static.teams.cdn.office.net") || lower.contains("statics.teams.cdn.office.net")))
             guard lower.hasPrefix("https://"),
-                  (lower.contains("asm.skype.com")
-                    || lower.contains("teams.microsoft.com")
-                    || lower.contains("teams.cloud.microsoft")
-                    || lower.contains("sharepoint.com")),
-                  !lower.contains("/pes/"),
+                  isAllowedHost,
                   !lower.contains("emoticon"),
                   !lower.contains("emoji"),
                   seen.insert(src).inserted else {
                 continue
             }
+            let filename: String
+            let mimeType: String
+            if isSticker {
+                if lower.contains(".gif") {
+                    filename = "sticker.gif"
+                    mimeType = "image/gif"
+                } else if lower.contains(".webp") {
+                    filename = "sticker.webp"
+                    mimeType = "image/webp"
+                } else {
+                    filename = "sticker.png"
+                    mimeType = "image/png"
+                }
+            } else {
+                filename = "image.png"
+                mimeType = "image/png"
+            }
             result.append(MessageAttachment(
-                filename: "image.png",
-                mimeType: "image/png",
+                filename: filename,
+                mimeType: mimeType,
                 remotePayload: src
             ))
         }
