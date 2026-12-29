@@ -8,7 +8,7 @@ import MultumCore
 /// Groups conversations by normalized sender address (`EmailThreadingEngine.canonicalSenderKey`)
 /// and preserves RFC 5322 `Message-ID`, `In-Reply-To`, and `References` headers so emails
 /// within each sender's conversation are linked into reply trees.
-public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing {
+public struct EmailProvider: MessengerProvider, AccountHistoryRefreshPreparing, AuthoritativeUnreadCountProviding {
     public let descriptor = ProviderDescriptor(
         id: .email,
         displayName: "Email",

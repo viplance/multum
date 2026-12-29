@@ -119,10 +119,14 @@ public actor SyncCoordinator {
                 )
 
                 let conversations = try await provider.syncConversations(account: account, credentials: credentials)
-                for conv in conversations {
-                    guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
-                    try await store.upsertConversation(conv, authoritativePreview: provider is any AuthoritativeConversationPreviewProviding)
-                    convCount += 1
+                guard canPersistSync(accountID: account.id, epoch: epoch) else { continue accountLoop }
+                if !conversations.isEmpty {
+                    try await store.upsertConversations(
+                        conversations,
+                        authoritativePreview: provider is any AuthoritativeConversationPreviewProviding,
+                        authoritativeUnreadCount: provider is any AuthoritativeUnreadCountProviding
+                    )
+                    convCount += conversations.count
                 }
                 // Publish this account's sidebar before waiting for receipts,
                 // message history or any subsequent account's network requests.

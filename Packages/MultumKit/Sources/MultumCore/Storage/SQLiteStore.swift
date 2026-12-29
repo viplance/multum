@@ -565,7 +565,7 @@ public actor SQLiteStore {
 
     // MARK: - Conversations
 
-    public func upsertConversation(_ conv: Conversation, authoritativePreview: Bool = false) throws {
+    public func upsertConversation(_ conv: Conversation, authoritativePreview: Bool = false, authoritativeUnreadCount: Bool = false) throws {
         let sql = """
         INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence, participant_count)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -584,7 +584,10 @@ public actor SQLiteStore {
             is_group = excluded.is_group,
             participants_json = excluded.participants_json,
             participant_count = COALESCE(excluded.participant_count, conversations.participant_count),
-            unread_count = MAX(conversations.unread_count, excluded.unread_count),
+            unread_count = CASE
+                WHEN \(authoritativeUnreadCount ? 1 : 0) = 1 THEN excluded.unread_count
+                ELSE MAX(conversations.unread_count, excluded.unread_count)
+            END,
             last_message_at = CASE
                 WHEN \(authoritativePreview ? 1 : 0) = 1 THEN excluded.last_message_at
                 WHEN excluded.last_message_at <= 0 AND conversations.last_message_preview = '' THEN excluded.last_message_at
@@ -651,12 +654,12 @@ public actor SQLiteStore {
     }
 
     /// Batch-upserts conversations in a single SQLite transaction to avoid per-row WAL fsync/checkpoint storms.
-    public func upsertConversations(_ conversations: [Conversation], authoritativePreview: Bool = false) throws {
+    public func upsertConversations(_ conversations: [Conversation], authoritativePreview: Bool = false, authoritativeUnreadCount: Bool = false) throws {
         guard !conversations.isEmpty else { return }
         try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
         do {
             for conv in conversations {
-                try upsertConversation(conv, authoritativePreview: authoritativePreview)
+                try upsertConversation(conv, authoritativePreview: authoritativePreview, authoritativeUnreadCount: authoritativeUnreadCount)
             }
             try Self.executeRaw(db: db, sql: "COMMIT;")
         } catch {

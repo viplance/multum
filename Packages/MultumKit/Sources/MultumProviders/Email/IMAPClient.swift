@@ -44,7 +44,7 @@ public actor IMAPClient {
 
         let uidRange = "\(recentUIDs.first!):\(recentUIDs.last!)"
         let fetchResponse = try await sendCommandRaw(
-            "UID FETCH \(uidRange) (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)] BODY.PEEK[TEXT])"
+            "UID FETCH \(uidRange) (UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)] BODY.PEEK[TEXT])"
         )
         _ = try? await sendCommand("LOGOUT")
 
@@ -181,7 +181,11 @@ public actor IMAPClient {
             let parts = block.components(separatedBy: "\r\n\r\n")
             let headers = parts.first ?? ""
             let body = parts.dropFirst().joined(separator: "\r\n\r\n")
-            envelopes.append(RFC5322Parser.parse(uid: uid, rawHeaders: headers, rawBody: body))
+            var envelope = RFC5322Parser.parse(uid: uid, rawHeaders: headers, rawBody: body)
+            if let flags = extractFlags(from: headers) {
+                envelope.isUnread = !flags.contains(where: { $0.caseInsensitiveCompare("\\Seen") == .orderedSame })
+            }
+            envelopes.append(envelope)
         }
         return envelopes
     }
@@ -191,6 +195,13 @@ public actor IMAPClient {
         let suffix = block[range.upperBound...]
         let digits = suffix.prefix(while: \.isNumber)
         return digits.isEmpty ? nil : String(digits)
+    }
+
+    private func extractFlags(from headerSection: String) -> [String]? {
+        guard let start = headerSection.range(of: "FLAGS (") else { return nil }
+        let suffix = headerSection[start.upperBound...]
+        guard let end = suffix.firstIndex(of: ")") else { return nil }
+        return suffix[..<end].split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
     private func escape(_ s: String) -> String {

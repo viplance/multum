@@ -209,3 +209,7 @@ public extension MessengerProvider {
 /// A direct protocol supplies authoritative message timestamps and preview fields.
 /// Allows correcting estimates previously captured by a web transport.
 public protocol AuthoritativeConversationPreviewProviding: MessengerProvider {}
+
+/// A provider whose `syncConversations` returns authoritative `unreadCount` values,
+/// allowing read state changed in another client to clear local unread counts.
+public protocol AuthoritativeUnreadCountProviding: MessengerProvider {}
