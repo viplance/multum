@@ -574,6 +574,42 @@ struct MessageBubbleView: View {
                     }
 
                     if shouldRenderBodyText {
+                        if let meetingCard = Self.parseMeetingRecapCard(from: message.body) {
+                            let title = meetingCard.title
+                            let detail = meetingCard.detail
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "calendar")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                    Text(title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                }
+                                if let detail {
+                                    Divider()
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "doc.text")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(Color.accentColor)
+                                        Text(detail)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 12)
+                            .frame(minWidth: 210, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.primary.opacity(0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
+                            )
+                        } else {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             if let call = callEventPresentation {
                                 Image(systemName: call.symbol)
@@ -607,6 +643,7 @@ struct MessageBubbleView: View {
                             .tint(message.isOutgoing ? .white : .accentColor)
                         }
                     }
+                        }
                     }
 
                     if message.providerID != .email {
@@ -780,6 +817,39 @@ struct MessageBubbleView: View {
         .modifier(OptionalSelectionTapModifier(isEnabled: isSelectionMode) {
             onToggleSelectMessage?()
         })
+    }
+
+    private static func parseMeetingRecapCard(from body: String) -> (title: String, detail: String?)? {
+        if body.hasPrefix("📅 Meeting") {
+            let lines = body
+                .replacingOccurrences(of: "📅 ", with: "")
+                .components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return (lines.first ?? "Meeting", lines.dropFirst().first)
+        }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasSuffix("Play"), trimmed.count > 4 {
+            let prefix = String(trimmed.dropLast(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty, let last = prefix.last, last.isLetter || last.isNumber {
+                return (prefix, "▶ Play")
+            }
+        }
+        let normalized = trimmed.replacingOccurrences(of: "\\\"", with: "\"")
+        let lower = normalized.lowercased()
+        guard lower.hasPrefix("{"), lower.hasSuffix("}"),
+              lower.contains("\"meetingtenantid\"")
+                  || (lower.contains("\"icaluid\"") && lower.contains("\"callid\""))
+                  || (lower.contains("\"storageid\"") && lower.contains("\"meetingorganizerid\"")) else {
+            return nil
+        }
+        if lower.contains("\"isdeleted\":true") {
+            return ("Meeting notification removed", nil)
+        }
+        if lower.contains("\"isexportedtoodsp\":true") {
+            return ("Meeting recap", "1 transcript")
+        }
+        return ("Meeting", nil)
     }
 
     private var mentionedBody: AttributedString {

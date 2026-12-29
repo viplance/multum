@@ -1063,10 +1063,35 @@ public enum TeamsChatServiceClient: Sendable {
             return true
         }
         let lower = content.lowercased()
-        return lower.contains("<partlist") || lower.contains("<callended") || lower.contains("<callstarted")
+        if lower.contains("<partlist") || lower.contains("<callended") || lower.contains("<callstarted") {
+            return true
+        }
+        return isMeetingNotificationJSON(content)
+    }
+
+    private static func isMeetingNotificationJSON(_ content: String) -> Bool {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"), trimmed.hasSuffix("}") else { return false }
+        let lower = trimmed.replacingOccurrences(of: "\\\"", with: "\"").lowercased()
+        return lower.contains("\"meetingtenantid\"")
+            || (lower.contains("\"icaluid\"") && lower.contains("\"callid\""))
+            || (lower.contains("\"storageid\"") && lower.contains("\"meetingorganizerid\""))
     }
 
     public static func parseCallEventSummary(_ xml: String) -> String {
+        if isMeetingNotificationJSON(xml),
+           let data = xml.trimmingCharacters(in: .whitespacesAndNewlines)
+               .replacingOccurrences(of: "\\\"", with: "\"")
+               .data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if (json["isDeleted"] as? Bool) == true {
+                return "📅 Meeting notification removed"
+            }
+            if (json["isExportedToOdsp"] as? Bool) == true {
+                return "📅 Meeting recap\n1 transcript"
+            }
+            return "📅 Meeting"
+        }
         let lower = xml.lowercased()
         let eventType = firstMatch(pattern: "<partlist[^>]*\\btype=[\"']([^\"']+)[\"']", in: xml)?.lowercased() ?? ""
 
