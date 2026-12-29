@@ -283,11 +283,25 @@ public actor SQLiteStore {
             is_pinned INTEGER NOT NULL DEFAULT 0,
             is_edited INTEGER NOT NULL DEFAULT 0,
             mentions_json TEXT,
+            forward_logs TEXT NOT NULL DEFAULT '[]',
             UNIQUE(account_id, remote_id)
         );
 
         CREATE INDEX IF NOT EXISTS idx_messages_conv_time
             ON messages(conversation_id, timestamp ASC);
+
+        CREATE TABLE IF NOT EXISTS auto_forward_rules (
+            id TEXT PRIMARY KEY,
+            from_provider TEXT NOT NULL,
+            from_id TEXT NOT NULL,
+            to_provider TEXT NOT NULL,
+            to_id TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            UNIQUE(from_provider, from_id, to_provider, to_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_auto_forward_from
+            ON auto_forward_rules(from_provider, from_id);
 
         CREATE TABLE IF NOT EXISTS calendar_events (
             id TEXT PRIMARY KEY,
@@ -346,6 +360,9 @@ public actor SQLiteStore {
         }
         if !columns.contains("is_edited") {
             try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN is_edited INTEGER NOT NULL DEFAULT 0;")
+        }
+        if !columns.contains("forward_logs") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN forward_logs TEXT NOT NULL DEFAULT '[]';")
         }
 
         var convStmt: OpaquePointer?
@@ -1971,6 +1988,158 @@ public actor SQLiteStore {
             }
         }
         return result
+    }
+
+    // MARK: - Auto Forward Rules
+
+    public func upsertAutoForwardRule(_ rule: AutoForwardRule) throws {
+        let sql = """
+        INSERT INTO auto_forward_rules (id, from_provider, from_id, to_provider, to_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(from_provider, from_id, to_provider, to_id) DO NOTHING;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, rule.id.uuidString, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, rule.fromProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 3, rule.fromID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 4, rule.toProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 5, rule.toID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_double(stmt, 6, rule.createdAt.timeIntervalSince1970)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    public func deleteAutoForwardRule(
+        fromProvider: ProviderID,
+        fromID: String,
+        toProvider: ProviderID,
+        toID: String
+    ) throws {
+        let sql = """
+        DELETE FROM auto_forward_rules
+        WHERE from_provider = ? AND from_id = ? AND to_provider = ? AND to_id = ?;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, fromProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, fromID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 3, toProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 4, toID, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    public func deleteAutoForwardRule(id: UUID) throws {
+        let sql = "DELETE FROM auto_forward_rules WHERE id = ?;"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, id.uuidString, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    public func fetchAutoForwardRules(fromProvider: ProviderID, fromID: String) throws -> [AutoForwardRule] {
+        let sql = """
+        SELECT id, from_provider, from_id, to_provider, to_id, created_at
+        FROM auto_forward_rules
+        WHERE from_provider = ? AND from_id = ?
+        ORDER BY created_at ASC;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, fromProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, fromID, -1, SQLITE_TRANSIENT)
+        return readAutoForwardRules(stmt)
+    }
+
+    public func fetchAllAutoForwardRules() throws -> [AutoForwardRule] {
+        let sql = """
+        SELECT id, from_provider, from_id, to_provider, to_id, created_at
+        FROM auto_forward_rules
+        ORDER BY created_at ASC;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(stmt) }
+        return readAutoForwardRules(stmt)
+    }
+
+    private func readAutoForwardRules(_ stmt: OpaquePointer?) -> [AutoForwardRule] {
+        var rules: [AutoForwardRule] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let idStr = colText(stmt, 0),
+                  let id = UUID(uuidString: idStr),
+                  let fromProviderStr = colText(stmt, 1),
+                  let fromID = colText(stmt, 2),
+                  let toProviderStr = colText(stmt, 3),
+                  let toID = colText(stmt, 4) else {
+                continue
+            }
+            let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
+            rules.append(AutoForwardRule(
+                id: id,
+                fromProvider: ProviderID(rawValue: fromProviderStr),
+                fromID: fromID,
+                toProvider: ProviderID(rawValue: toProviderStr),
+                toID: toID,
+                createdAt: createdAt
+            ))
+        }
+        return rules
+    }
+
+    public func fetchForwardLogs(messageID: UUID) throws -> Set<String> {
+        let sql = "SELECT forward_logs FROM messages WHERE id = ?;"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, messageID.uuidString, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(stmt) == SQLITE_ROW,
+              let json = colText(stmt, 0),
+              let data = json.data(using: .utf8),
+              let arr = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return Set(arr)
+    }
+
+    public func appendForwardLog(messageID: UUID, targetKey: String) throws {
+        var logs = try fetchForwardLogs(messageID: messageID)
+        guard logs.insert(targetKey).inserted else { return }
+        let sorted = logs.sorted()
+        let data = try JSONEncoder().encode(sorted)
+        let json = String(data: data, encoding: .utf8) ?? "[]"
+        let sql = "UPDATE messages SET forward_logs = ? WHERE id = ?;"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, json, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, messageID.uuidString, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
     }
 
     private func colText(_ stmt: OpaquePointer?, _ index: Int32) -> String? {

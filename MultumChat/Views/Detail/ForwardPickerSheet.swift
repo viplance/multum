@@ -14,9 +14,31 @@ struct ForwardPickerSheet: View {
     @State private var searchText = ""
     @State private var selectedProvider: ProviderID? = nil
     @State private var selectedRecipientIDs: Set<UUID> = []
+    @State private var autoForwardAllIncoming = false
+    @State private var existingAutoForwardTargetKeys: Set<String> = []
     #if os(macOS)
     @State private var outsideClickMonitor: Any?
     #endif
+
+    private var sourceConversation: Conversation? {
+        if let firstMsg = forwardedMessages.first {
+            return appState.conversations.first(where: { $0.id == firstMsg.conversationID })
+        }
+        return appState.selectedConversation
+    }
+
+    private func recipientTargetKey(_ conv: Conversation) -> String {
+        AutoForwardRule.targetKey(toProvider: conv.providerID, toID: conv.remoteID)
+    }
+
+    private func syncAutoForwardCheckbox() {
+        let chosen = appState.conversations.filter { selectedRecipientIDs.contains($0.id) }
+        guard !chosen.isEmpty else {
+            autoForwardAllIncoming = false
+            return
+        }
+        autoForwardAllIncoming = chosen.allSatisfy { existingAutoForwardTargetKeys.contains(recipientTargetKey($0)) }
+    }
 
     private var connectedDescriptors: [ProviderDescriptor] {
         let connectedIDs = Set(appState.accounts.filter(\.isActive).map(\.providerID))
@@ -179,6 +201,7 @@ struct ForwardPickerSheet: View {
                             } else {
                                 selectedRecipientIDs.insert(conv.id)
                             }
+                            syncAutoForwardCheckbox()
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -220,13 +243,57 @@ struct ForwardPickerSheet: View {
 
             Divider()
 
-            HStack {
+            HStack(spacing: 12) {
                 Text(selectedRecipientIDs.isEmpty ? "Select one or more recipients" : "\(selectedRecipientIDs.count) selected")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if sourceConversation != nil {
+                    Toggle(
+                        L("all incoming messages"),
+                        isOn: Binding(
+                            get: { autoForwardAllIncoming },
+                            set: { newValue in
+                                autoForwardAllIncoming = newValue
+                                guard let source = sourceConversation else { return }
+                                let chosen = appState.conversations.filter { selectedRecipientIDs.contains($0.id) }
+                                guard !chosen.isEmpty else { return }
+                                Task {
+                                    if newValue {
+                                        await appState.addAutoForwardRules(from: source, to: chosen)
+                                        for c in chosen {
+                                            existingAutoForwardTargetKeys.insert(recipientTargetKey(c))
+                                        }
+                                    } else {
+                                        await appState.removeAutoForwardRules(from: source, to: chosen)
+                                        for c in chosen {
+                                            existingAutoForwardTargetKeys.remove(recipientTargetKey(c))
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    )
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #endif
+                    .font(.caption)
+                    .disabled(selectedRecipientIDs.isEmpty)
+                    .fixedSize()
+                }
                 Button {
                     let chosen = appState.conversations.filter { selectedRecipientIDs.contains($0.id) }
+                    if let source = sourceConversation {
+                        let shouldAutoForward = autoForwardAllIncoming
+                        Task {
+                            if shouldAutoForward {
+                                await appState.addAutoForwardRules(from: source, to: chosen)
+                            } else {
+                                await appState.removeAutoForwardRules(from: source, to: chosen)
+                            }
+                        }
+                    }
                     onForward(chosen)
                     dismiss()
                 } label: {
@@ -242,6 +309,13 @@ struct ForwardPickerSheet: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .background(.bar)
+        }
+        .task {
+            if let source = sourceConversation {
+                let rules = await appState.autoForwardRules(for: source)
+                existingAutoForwardTargetKeys = Set(rules.map(\.targetKey))
+                syncAutoForwardCheckbox()
+            }
         }
         #if os(macOS)
         .frame(width: 440, height: 520)

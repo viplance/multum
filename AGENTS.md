@@ -100,6 +100,7 @@ multum/
 - **Never hardcode messenger switch-statements in UI or `MultumCore`.** Always query `ProviderRegistry.shared` and `ProviderDescriptor` (`brandColorHex`, `sfSymbolName`, `capabilities`, `authFields`).
 - **Keep `MultumCore` platform-clean** (must compile for both `macOS 15+` and `iOS 18+` without AppKit-only or UIKit-only symbols unless guarded by `#if os(macOS)` / `#if os(iOS)`).
 - **Run `pnpm run test` and `pnpm run build:ios` after every change** to verify both platforms and the Swift package test suite.
+- **Always verify the macOS app build via `pnpm start`** (especially after adding/moving Swift files or modifying `MultumChat/` views/AppState; `swift test` alone only covers `MultumKit`).
 
 - **Use `pnpm run test:sandbox -- --filter <Name>` for targeted runs inside the sandbox.** A full unfiltered `pnpm run test:sandbox` hangs on WebKit tests (`WebAccountDataStoreTests` / `Teams sign-in reads HttpOnly Skype and encoded Spaces bearer cookies`) due to blocked `~/Library/WebKit` writes and Mach/file sandbox extensions (`EPERM`), and LaunchServices-dependent tests (`GoogleChatNativeAPITests`, `TeamsChatServiceTests`) fail with `kLSDataUnavailableErr (-10813)`. Run the full suite outside the sandbox.
 

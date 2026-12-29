@@ -1152,6 +1152,7 @@ public final class AppState {
                     try Task.checkCancellation()
                     guard self.account(for: account.id) != nil, !self.refreshingAccountIDs.contains(account.id) else { return }
                     try await store.upsertMessages(fetched)
+                    self.scheduleAutoForwardIfNeeded(for: fetched)
                 }
                 if let selected = self.selectedConversation,
                    self.joinedConversations(for: selected).contains(where: { $0.id == conversation.id }) {
@@ -1943,11 +1944,15 @@ public final class AppState {
     public func forward(
         messageIDs: [UUID],
         attachmentRefs: [ForwardAttachmentRef],
-        to recipients: [Conversation]
+        to recipients: [Conversation],
+        prefetchedMessages: [Message] = []
     ) async {
         guard !recipients.isEmpty else { return }
 
         var messageByID: [UUID: Message] = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        for msg in prefetchedMessages where messageByID[msg.id] == nil {
+            messageByID[msg.id] = msg
+        }
         let neededIDs = Set(messageIDs).union(attachmentRefs.map(\.messageID))
         let missingIDs = neededIDs.filter { messageByID[$0] == nil }
         if !missingIDs.isEmpty, let selID = selectedConversationID, let dbMsgs = try? await store?.fetchMessages(conversationID: selID) {
@@ -2376,6 +2381,7 @@ public final class AppState {
                 try Task.checkCancellation()
                 // A bounded history page supplements local history; it never replaces it.
                 try await store.upsertMessages(fetched)
+                self.scheduleAutoForwardIfNeeded(for: fetched)
                 guard !Task.isCancelled, let visible = self.selectedConversation,
                       self.joinedConversations(for: visible).contains(where: { $0.id == conversation.id }) else { return }
                 await self.refreshSelectedMessages(conversationID: visible.id)
@@ -2873,6 +2879,7 @@ public final class AppState {
             if !mapped.isEmpty {
                 do {
                     try await store.upsertMessages(mapped)
+                    self.scheduleAutoForwardIfNeeded(for: mapped)
                 } catch {
                     Logger(subsystem: "enotix.MultumChat", category: "TelegramDiag").error("upsertMessages failed conv=\(convRemoteID, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }

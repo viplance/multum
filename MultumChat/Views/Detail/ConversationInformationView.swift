@@ -14,6 +14,7 @@ struct ConversationInformationView: View {
     @State private var participantSearch = ""
     @State private var participantVisibleLimit = 20
     @State private var isHoveringHeaderAvatar = false
+    @State private var autoForwardRules: [AutoForwardRule] = []
 
     private var filteredParticipants: [ContactInformation] {
         let query = participantSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -198,6 +199,37 @@ struct ConversationInformationView: View {
                 } else if loading && !conversation.isGroup {
                     Section { MultumSpinnerView(height: 18, showsTrack: true) }
                 }
+                if !autoForwardRules.isEmpty {
+                    Section(L("Forward to")) {
+                        ForEach(autoForwardRules) { rule in
+                            let targetConv = appState.targetConversation(for: rule)
+                            let desc = appState.registry.descriptor(for: rule.toProvider)
+                            HStack(spacing: 10) {
+                                MessengerBadgeView(descriptor: desc, fallbackID: rule.toProvider, size: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(targetConv?.title ?? rule.toID)
+                                        .font(.subheadline)
+                                        .lineLimit(1)
+                                    Text(desc?.displayName ?? rule.toProvider.rawValue)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Button {
+                                    Task {
+                                        await appState.deleteAutoForwardRule(rule)
+                                        autoForwardRules.removeAll { $0.id == rule.id }
+                                    }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help(L("Remove auto-forward rule"))
+                            }
+                        }
+                    }
+                }
             }
             #if os(macOS)
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -217,6 +249,7 @@ struct ConversationInformationView: View {
             .task(id: attempt) {
                 loading = true
                 error = nil
+                autoForwardRules = await appState.autoForwardRules(for: activeConversation)
                 do {
                     let loaded = try await appState.loadConversationInformation(activeConversation)
                     guard !Task.isCancelled else { return }
