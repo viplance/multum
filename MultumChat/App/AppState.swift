@@ -409,6 +409,7 @@ public final class AppState {
     private var prefetchTask: Task<Void, Never>?
     private var prefetchConversationID: UUID?
     private var activeTeamsPollTask: Task<Void, Never>?
+    private var calendarRefreshTask: Task<Void, Never>?
     private var unreadPrefetchTask: Task<Void, Never>?
     private var unreadPrefetchTimestamps: [UUID: Date] = [:]
     private var bufferedConversationsByAccount: [UUID: [NativeConversationUpdate]] = [:]
@@ -470,6 +471,10 @@ public final class AppState {
             await reloadAll()
             hasCompletedInitialLoad = true
 
+            if storageProfile == .personal {
+                startBackgroundCalendarRefresh()
+            }
+
             if storageProfile == .personal, accounts.contains(where: { !$0.isDemo }) {
                 connectNativeAccounts()
                 for account in accounts where !account.isDemo && account.isActive { startLiveReceiverIfNeeded(account: account) }
@@ -501,6 +506,21 @@ public final class AppState {
             hasCompletedInitialLoad = true
             scheduleUnreadConversationsPrefetch()
             lastSyncBanner = "Storage error: \(error.localizedDescription)"
+        }
+    }
+
+    private func startBackgroundCalendarRefresh() {
+        calendarRefreshTask?.cancel()
+        calendarRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { break }
+                await self.refreshCalendar()
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    return
+                }
+            }
         }
     }
 
