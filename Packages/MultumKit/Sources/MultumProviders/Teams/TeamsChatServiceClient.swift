@@ -970,8 +970,16 @@ public enum TeamsChatServiceClient: Sendable {
             let rawDisplayName = (dict["imdisplayname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
             let isOutgoing: Bool = {
-                if let normalizedSelf, !normalizedSelf.isEmpty, senderMRI.lowercased() == normalizedSelf {
-                    return true
+                if let normalizedSelf, !normalizedSelf.isEmpty {
+                    let lowerSender = senderMRI.lowercased()
+                    if lowerSender == normalizedSelf {
+                        return true
+                    }
+                    let bareSelf = stripMRIPrefix(normalizedSelf)
+                    let bareSender = stripMRIPrefix(lowerSender)
+                    if !bareSelf.isEmpty, bareSender == bareSelf {
+                        return true
+                    }
                 }
                 if !accountIdent.isEmpty {
                     if !rawDisplayName.isEmpty && rawDisplayName.lowercased() == accountIdent {

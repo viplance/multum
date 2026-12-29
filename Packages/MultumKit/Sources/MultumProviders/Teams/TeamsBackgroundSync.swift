@@ -199,6 +199,9 @@ actor TeamsBackgroundSync {
         for incoming in snapshot.conversations where incoming.accountID == account.id {
             try Task.checkCancellation()
             try await store.upsertConversation(incoming)
+            if incoming.unreadCount == 0, let old = byRemoteID[incoming.remoteID], old.unreadCount > 0 {
+                try await store.setConversationUnreadCount(conversationID: old.id, unreadCount: 0)
+            }
         }
         let persisted = try await store.fetchConversations(accountID: account.id)
         let persistedByRemoteID = Dictionary(persisted.map { ($0.remoteID, $0) }, uniquingKeysWith: { first, _ in first })
