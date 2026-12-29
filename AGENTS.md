@@ -84,6 +84,7 @@ multum/
 | `pnpm run start` | Build and launch macOS `MultumChat.app` with clean personal DB (`multum.sqlite`). |
 | `pnpm run start:demo` | Build and launch macOS `MultumChat.app` with isolated demo DB (`multum-demo.sqlite`, `--demo`). |
 | `pnpm run test` | Run `swift test --package-path Packages/MultumKit` (`:memory:` DB) + macOS `--self-test` binary check. |
+| `pnpm run test:sandbox` | Run `swift test --package-path Packages/MultumKit` with `/tmp` module/SPM caches and `--disable-sandbox` (for sandboxed environments; append `-- --filter <Name>` to target a suite). |
 | `pnpm run test:ui` | Run macOS end-to-end UI tests against the built app. |
 | `pnpm run release` | Build, Developer ID sign (`--options runtime --timestamp`), package DMG, notarize (`falcon-notary`), staple. |
 | `pnpm run release:local` | Package signed local DMG without Apple notarization (`--skip-notarize`). |

@@ -1,6 +1,9 @@
 import Foundation
+import OSLog
 import MultumCore
 import WebKit
+
+private let googleCalendarLogger = Logger(subsystem: "enotix.MultumChat", category: "GoogleCalendar")
 
 extension GoogleChatProvider: CalendarEventProviding {
     public func calendarEvents(account: Account, credentials: AccountCredentials, interval: DateInterval) async throws -> [CalendarEvent] {
@@ -82,9 +85,19 @@ public enum GoogleCalendarClient {
         request.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 { throw ProviderError.authenticationFailed("Sign in to Google again in Accounts to load calendar events.") }
-        if status == 403 { throw ProviderError.authenticationFailed("This Google session does not have calendar access.") }
-        guard (200..<300).contains(status) else { throw ProviderError.networkFailure("Google Calendar is unavailable (HTTP \(status)).") }
+        let contentType = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
+        if status == 401 {
+            googleCalendarLogger.warning("Google Calendar HTTP 401 contentType=\(contentType, privacy: .public) bytes=\(data.count, privacy: .public)")
+            throw ProviderError.authenticationFailed("Sign in to Google again in Accounts to load calendar events.")
+        }
+        if status == 403 {
+            googleCalendarLogger.warning("Google Calendar HTTP 403 contentType=\(contentType, privacy: .public) bytes=\(data.count, privacy: .public)")
+            throw ProviderError.authenticationFailed("This Google session does not have calendar access.")
+        }
+        guard (200..<300).contains(status) else {
+            googleCalendarLogger.error("Google Calendar HTTP \(status, privacy: .public) contentType=\(contentType, privacy: .public) bytes=\(data.count, privacy: .public)")
+            throw ProviderError.networkFailure("Google Calendar is unavailable (HTTP \(status)).")
+        }
         return data
     }
 
@@ -103,12 +116,17 @@ public enum GoogleCalendarClient {
         request.timeoutInterval = 25
         request.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
         let (page, response) = try await session.data(for: request)
-        guard response.url?.host == "accounts.google.com", response.url?.path == "/ServiceLogin" else { return }
+        guard response.url?.host == "accounts.google.com", response.url?.path == "/ServiceLogin" else {
+            googleCalendarLogger.info("Calendar bootstrap did not redirect to ServiceLogin (host=\(response.url?.host ?? "nil", privacy: .public))")
+            return
+        }
         guard let exchange = try sessionExchangeRequest(page) else {
+            googleCalendarLogger.warning("Calendar bootstrap redirected to ServiceLogin without SetOSID form (bytes=\(page.count, privacy: .public))")
             throw ProviderError.authenticationFailed("Sign in to Google again in Accounts to load calendar events.")
         }
         // Google auto-submits this form with JavaScript. URLSession follows HTTP redirects only.
         _ = try await session.data(for: exchange)
+        googleCalendarLogger.info("Calendar bootstrap completed SetOSID exchange")
     }
 
     static func sessionExchangeRequest(_ page: Data) throws -> URLRequest? {
@@ -174,6 +192,7 @@ public enum GoogleCalendarClient {
             let data = try await read(request)
             guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let items = root["items"] as? [[String: Any]] else {
+                googleCalendarLogger.error("Google OAuth calendar unreadable accountID=\(account.id.uuidString, privacy: .public) bytes=\(data.count, privacy: .public)")
                 throw ProviderError.protocolError("Google returned an unreadable calendar.")
             }
             events += parseOAuthEvents(items, account: account)
@@ -203,12 +222,23 @@ public enum GoogleCalendarClient {
 
     public static func parseSessionEvents(_ data: Data, account: Account) throws -> [CalendarEvent] {
         var text = String(decoding: data, as: UTF8.self)
-        if text.hasPrefix(")]}'") { text = String(text.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let root = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[Any]], let envelope = root.first else {
+        let hadXSSI = text.hasPrefix(")]}'")
+        if hadXSSI { text = String(text.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        let jsonObject: Any
+        do {
+            jsonObject = try JSONSerialization.jsonObject(with: Data(text.utf8))
+        } catch {
+            let looksHTML = text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<")
+            googleCalendarLogger.error("Google session calendar JSON parse failed accountID=\(account.id.uuidString, privacy: .public) bytes=\(data.count, privacy: .public) xssi=\(hadXSSI, privacy: .public) looksHTML=\(looksHTML, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            throw error
+        }
+        guard let root = jsonObject as? [[Any]], let envelope = root.first else {
+            googleCalendarLogger.error("Google session calendar root unreadable accountID=\(account.id.uuidString, privacy: .public) bytes=\(data.count, privacy: .public) xssi=\(hadXSSI, privacy: .public) rootType=\(String(describing: type(of: jsonObject)), privacy: .public)")
             throw ProviderError.protocolError("Google returned an unreadable calendar.")
         }
         if envelope.first as? String == "er" {
             let status = envelope.count > 5 ? (envelope[5] as? NSNumber)?.intValue ?? 0 : 0
+            googleCalendarLogger.warning("Google session calendar RPC error accountID=\(account.id.uuidString, privacy: .public) status=\(status, privacy: .public)")
             switch status {
             case 401:
                 throw ProviderError.authenticationFailed("Sign in to Google again in Accounts to load calendar events.")
@@ -222,17 +252,23 @@ public enum GoogleCalendarClient {
         }
         guard envelope.first as? String == "prefetcheventrangeaction.perr", envelope.count > 2,
               let payload = envelope[2] as? [Any], payload.count > 1, let blocks = payload[1] as? [[Any]], !blocks.isEmpty else {
+            let tag = envelope.first as? String ?? String(describing: type(of: envelope.first))
+            googleCalendarLogger.warning("Google session calendar inaccessible accountID=\(account.id.uuidString, privacy: .public) tag=\(tag, privacy: .public) envelopeCount=\(envelope.count, privacy: .public)")
             throw ProviderError.protocolError("Google did not return an accessible calendar.")
         }
         var result: [CalendarEvent] = []
         var seen = Set<String>()
-        for block in blocks {
-            guard block.count > 1, let entries = block[1] as? [[Any]] else { throw ProviderError.protocolError("Google returned an unreadable calendar.") }
+        for (blockIndex, block) in blocks.enumerated() {
+            guard block.count > 1, let entries = block[1] as? [[Any]] else {
+                googleCalendarLogger.error("Google session calendar block unreadable accountID=\(account.id.uuidString, privacy: .public) blockIndex=\(blockIndex, privacy: .public) blockCount=\(block.count, privacy: .public)")
+                throw ProviderError.protocolError("Google returned an unreadable calendar.")
+            }
             for entry in entries {
                 if entry.count > 1, (entry[1] as? NSNumber)?.intValue == 2 { continue }
                 guard entry.count > 36, let id = entry[0] as? String,
                       let startTuple = entry[35] as? [Any], let endTuple = entry[36] as? [Any],
                       let (start, allDay) = timestamp(startTuple), let (end, _) = timestamp(endTuple), end >= start else {
+                    googleCalendarLogger.error("Google session calendar event unreadable accountID=\(account.id.uuidString, privacy: .public) blockIndex=\(blockIndex, privacy: .public) entryCount=\(entry.count, privacy: .public)")
                     throw ProviderError.protocolError("Google returned an unreadable calendar event.")
                 }
                 let uid = entry.count > 18 ? entry[18] as? String ?? id : id

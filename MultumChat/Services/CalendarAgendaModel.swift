@@ -1,6 +1,9 @@
 import Foundation
 import Observation
+import OSLog
 import MultumCore
+
+private let calendarAgendaLogger = Logger(subsystem: "enotix.MultumChat", category: "CalendarAgenda")
 
 @MainActor
 @Observable
@@ -79,8 +82,10 @@ final class CalendarAgendaModel {
                     events += fresh.filter { $0.start < interval.end && $0.end >= interval.start }
                 } else if let error = result.error {
                     let provider = registry.descriptor(for: result.account.providerID)?.displayName ?? result.account.providerID.rawValue
+                    let label = Self.formattedAccountLabel(provider: provider, account: result.account)
+                    calendarAgendaLogger.error("Calendar source issue accountID=\(result.account.id.uuidString, privacy: .public) source=\(label, privacy: .public): \(error, privacy: .public)")
                     issues.append(SourceIssue(id: result.account.id,
-                                              accountLabel: Self.formattedAccountLabel(provider: provider, account: result.account),
+                                              accountLabel: label,
                                               message: error))
                 }
                 events.sort { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }

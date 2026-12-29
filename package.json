@@ -17,6 +17,7 @@
     "start": "node ./scripts/start.mjs",
     "start:demo": "node ./scripts/start.mjs --demo",
     "test": "node ./scripts/test.mjs",
+    "test:sandbox": "CLANG_MODULE_CACHE_PATH=/tmp/multum-clang-cache SWIFT_MODULECACHE_PATH=/tmp/multum-swift-cache swift test --package-path Packages/MultumKit --disable-sandbox --cache-path /tmp/multum-spm-cache",
     "test:ui": "node ./scripts/test-ui-macos.mjs",
     "release": "node ./scripts/build-release.mjs",
     "release:local": "node ./scripts/build-release.mjs --skip-notarize",
