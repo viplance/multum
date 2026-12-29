@@ -689,6 +689,7 @@ struct ChatSidebarView: View {
             combinedPresence: appState.joinedPresence(for: conv),
             isSwiped: swipedConversationID == conv.id,
             isFavorite: appState.isFavoriteConversation(conv),
+            hasUnreadMention: appState.hasUnreadMention(for: conv),
             onFavorite: {
                 appState.toggleFavoriteConversation(conv)
             },

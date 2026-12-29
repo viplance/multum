@@ -15,6 +15,7 @@ struct ChatRowView: View {
     var combinedPresence: UserPresence? = nil
     var isSwiped: Bool = false
     var isFavorite: Bool = false
+    var hasUnreadMention: Bool = false
     var onFavorite: (() -> Void)? = nil
     var onPin: (() -> Void)? = nil
     var onArchive: (() -> Void)? = nil
@@ -100,12 +101,23 @@ struct ChatRowView: View {
                             .padding(.leading, previewLeadingInset)
                         Spacer()
                         if conversation.unreadCount > 0 {
-                            Text("\(conversation.unreadCount)")
-                                .font(.caption2.bold())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.accentColor))
+                            HStack(spacing: 4) {
+                                if hasUnreadMention {
+                                    Text("@")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.accentColor))
+                                        .accessibilityLabel(L("Unread mention or reply"))
+                                }
+                                Text("\(conversation.unreadCount)")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.accentColor))
+                            }
                         }
                         if conversation.hasSubchats {
                             Image(systemName: "chevron.right")

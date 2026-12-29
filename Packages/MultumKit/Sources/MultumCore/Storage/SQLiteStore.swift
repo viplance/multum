@@ -650,6 +650,21 @@ public actor SQLiteStore {
 
     }
 
+    /// Batch-upserts conversations in a single SQLite transaction to avoid per-row WAL fsync/checkpoint storms.
+    public func upsertConversations(_ conversations: [Conversation], authoritativePreview: Bool = false) throws {
+        guard !conversations.isEmpty else { return }
+        try Self.executeRaw(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            for conv in conversations {
+                try upsertConversation(conv, authoritativePreview: authoritativePreview)
+            }
+            try Self.executeRaw(db: db, sql: "COMMIT;")
+        } catch {
+            try? Self.executeRaw(db: db, sql: "ROLLBACK;")
+            throw error
+        }
+    }
+
     /// Merge provider-confirmed aliases within one account, retaining the canonical chat's identity and name.
     @discardableResult
     public func mergeConversationAliases(accountID: UUID, canonicalRemoteID: String, aliases: [String]) throws -> UUID? {
@@ -1837,6 +1852,122 @@ public actor SQLiteStore {
     public func vacuum() throws {
         try? Self.executeRaw(db: db, sql: "PRAGMA wal_checkpoint(TRUNCATE);")
         try Self.executeRaw(db: db, sql: "VACUUM;")
+    }
+
+    /// Returns IDs of conversations whose unread incoming messages contain a mention or quote/reply to the user.
+    public func unreadMentionConversationIDs(for accounts: [Account]) throws -> Set<UUID> {
+        let accountMap = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0) })
+        let convSQL = "SELECT id, account_id, unread_count FROM conversations WHERE unread_count > 0;"
+        var convStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, convSQL, -1, &convStmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(convStmt) }
+
+        var unreadConversations: [(id: UUID, accountID: UUID, unreadCount: Int)] = []
+        while sqlite3_step(convStmt) == SQLITE_ROW {
+            guard let idStr = colText(convStmt, 0), let id = UUID(uuidString: idStr),
+                  let accStr = colText(convStmt, 1), let accID = UUID(uuidString: accStr) else { continue }
+            let unread = Int(sqlite3_column_int(convStmt, 2))
+            if unread > 0 {
+                unreadConversations.append((id: id, accountID: accID, unreadCount: unread))
+            }
+        }
+        guard !unreadConversations.isEmpty else { return [] }
+
+        let msgSQL = """
+        SELECT m.mentions_json, m.reply_to_message_id, m.reply_to_sender,
+               EXISTS (
+                   SELECT 1 FROM messages r
+                   WHERE r.conversation_id = m.conversation_id
+                     AND r.is_outgoing = 1
+                     AND m.reply_to_message_id IS NOT NULL
+                     AND m.reply_to_message_id != ''
+                     AND (r.remote_id = m.reply_to_message_id OR r.id = m.reply_to_message_id)
+               ) AS replies_to_me
+        FROM messages m
+        WHERE m.conversation_id = ? AND m.is_outgoing = 0
+        ORDER BY m.timestamp DESC
+        LIMIT ?;
+        """
+        var msgStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, msgSQL, -1, &msgStmt, nil) == SQLITE_OK else {
+            throw SQLiteStoreError.prepareFailed(lastErrorMessage())
+        }
+        defer { sqlite3_finalize(msgStmt) }
+
+        let decoder = JSONDecoder()
+        var result: Set<UUID> = []
+        for entry in unreadConversations {
+            let account = accountMap[entry.accountID]
+            let selfNames: Set<String> = {
+                var set: Set<String> = []
+                if let name = account?.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !name.isEmpty {
+                    set.insert(name)
+                }
+                if let ident = account?.accountIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !ident.isEmpty {
+                    set.insert(ident)
+                }
+                return set
+            }()
+            let selfIDs: Set<String> = {
+                var set: Set<String> = []
+                if let ident = account?.accountIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !ident.isEmpty {
+                    set.insert(ident)
+                }
+                if let config = account?.config {
+                    for key in ["selfID", "userID", "selfMRI", "meID"] {
+                        if let val = config[key]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !val.isEmpty {
+                            set.insert(val)
+                        }
+                    }
+                }
+                return set
+            }()
+
+            sqlite3_reset(msgStmt)
+            sqlite3_clear_bindings(msgStmt)
+            sqlite3_bind_text(msgStmt, 1, entry.id.uuidString, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int(msgStmt, 2, Int32(min(entry.unreadCount, 100)))
+
+            var matched = false
+            while sqlite3_step(msgStmt) == SQLITE_ROW {
+                if sqlite3_column_int(msgStmt, 3) != 0 {
+                    matched = true
+                    break
+                }
+                if let replySender = colText(msgStmt, 2)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                   !replySender.isEmpty, selfNames.contains(replySender) {
+                    matched = true
+                    break
+                }
+                if let mentionsJSON = colText(msgStmt, 0),
+                   let data = mentionsJSON.data(using: .utf8),
+                   let mentions = try? decoder.decode([MessageMention].self, from: data) {
+                    for mention in mentions {
+                        if mention.kind == .everyone {
+                            matched = true
+                            break
+                        }
+                        if let pid = mention.participantID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                           !pid.isEmpty, selfIDs.contains(pid) {
+                            matched = true
+                            break
+                        }
+                        let dname = mention.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if !dname.isEmpty, selfNames.contains(dname) {
+                            matched = true
+                            break
+                        }
+                    }
+                    if matched { break }
+                }
+            }
+            if matched {
+                result.insert(entry.id)
+            }
+        }
+        return result
     }
 
     private func colText(_ stmt: OpaquePointer?, _ index: Int32) -> String? {

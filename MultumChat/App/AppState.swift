@@ -123,6 +123,43 @@ public final class AppState {
     private var optimisticConversationMutations: [UUID: [ConversationMutationField: PendingUIConversationMutation]] = [:]
     @ObservationIgnored private var conversationMutationTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var conversationMutationOperations: [UUID: UUID] = [:]
+    public private(set) var unreadMentionConversationIDs: Set<UUID> = []
+    @ObservationIgnored private var unreadMentionRefreshTask: Task<Void, Never>?
+
+    public func hasUnreadMention(for conversation: Conversation) -> Bool {
+        let members = joinedConversations(for: conversation)
+        if members.isEmpty {
+            return unreadMentionConversationIDs.contains(conversation.id)
+        }
+        return members.contains { unreadMentionConversationIDs.contains($0.id) }
+    }
+
+    public func scheduleUnreadMentionsRefresh() {
+        guard unreadMentionRefreshTask == nil else { return }
+        unreadMentionRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.unreadMentionRefreshTask = nil }
+            try? await Task.sleep(for: .milliseconds(150))
+            await self.refreshUnreadMentions()
+        }
+    }
+
+    public func refreshUnreadMentions() async {
+        let currentAccounts = accounts
+        let hasAnyUnread = storedConversations.contains { $0.unreadCount > 0 }
+        guard hasAnyUnread else {
+            if !unreadMentionConversationIDs.isEmpty {
+                unreadMentionConversationIDs = []
+            }
+            return
+        }
+        guard let store,
+              let ids = try? await store.unreadMentionConversationIDs(for: currentAccounts) else { return }
+        if ids != unreadMentionConversationIDs {
+            unreadMentionConversationIDs = ids
+        }
+    }
+
     public private(set) var conversations: [Conversation] {
         get {
             OutgoingMessageProjection.conversations(stored: storedConversations, pending: pendingOutgoingPreviews).map { original in
@@ -143,6 +180,7 @@ public final class AppState {
                 }
             }
             rebuildSidebarConversations()
+            scheduleUnreadMentionsRefresh()
         }
     }
 
@@ -878,18 +916,19 @@ public final class AppState {
         guard let store else { return }
         do {
             accounts = try await store.fetchAccounts()
-            let previousConversations = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            conversations = try await store.fetchConversations()
-            for conversation in conversations where ConversationRefreshPolicy.shouldRefresh(
+            let previousConversations = Dictionary(storedConversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var nextConversations = try await store.fetchConversations()
+            for index in nextConversations.indices {
+                if let pending = pendingEmailReads[nextConversations[index].id],
+                   nextConversations[index].lastMessageAt <= pending.latest {
+                    nextConversations[index].unreadCount = 0
+                }
+            }
+            conversations = nextConversations
+            for conversation in nextConversations where ConversationRefreshPolicy.shouldRefresh(
                 conversation, previous: previousConversations[conversation.id]
             ) {
                 requestConversationRefresh(conversation)
-            }
-            for index in conversations.indices {
-                if let pending = pendingEmailReads[conversations[index].id],
-                   conversations[index].lastMessageAt <= pending.latest {
-                    conversations[index].unreadCount = 0
-                }
             }
             dbStats = try await store.statsSummary()
             if let selID = selectedConversationID {
