@@ -144,6 +144,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
     public let isPinned: Bool
     public let isEdited: Bool
     public let mentions: [MessageMention]?
+    public let translatedBody: String?
+    public let translatedLanguage: String?
 
     public init(
         id: UUID = UUID(),
@@ -171,7 +173,9 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         reactionsAreAuthoritative: Bool? = nil,
         isPinned: Bool = false,
         isEdited: Bool = false,
-        mentions: [MessageMention]? = nil
+        mentions: [MessageMention]? = nil,
+        translatedBody: String? = nil,
+        translatedLanguage: String? = nil
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -199,6 +203,42 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         self.isPinned = isPinned
         self.isEdited = isEdited
         self.mentions = mentions
+        self.translatedBody = translatedBody
+        self.translatedLanguage = translatedLanguage
+    }
+
+    /// Returns a copy with an updated cached translation while keeping all other fields unchanged.
+    public func updatingTranslation(_ newTranslatedBody: String?, language: String?) -> Message {
+        Message(
+            id: id,
+            conversationID: conversationID,
+            accountID: accountID,
+            providerID: providerID,
+            remoteID: remoteID,
+            senderID: senderID,
+            senderName: senderName,
+            senderAddress: senderAddress,
+            body: body,
+            subject: subject,
+            timestamp: timestamp,
+            isOutgoing: isOutgoing,
+            deliveryStatus: deliveryStatus,
+            replyToMessageID: replyToMessageID,
+            replyToSenderName: replyToSenderName,
+            replyToPreview: replyToPreview,
+            emailMessageID: emailMessageID,
+            inReplyToHeader: inReplyToHeader,
+            referencesHeader: referencesHeader,
+            threadID: threadID,
+            attachments: attachments,
+            reactions: reactions,
+            reactionsAreAuthoritative: reactionsAreAuthoritative,
+            isPinned: isPinned,
+            isEdited: isEdited,
+            mentions: mentions,
+            translatedBody: newTranslatedBody,
+            translatedLanguage: language
+        )
     }
 
     /// Returns a copy with updated reactions while keeping all other fields unchanged.

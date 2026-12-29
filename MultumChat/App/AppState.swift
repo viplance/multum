@@ -3889,6 +3889,15 @@ public final class AppState {
         await mutateConversation(conversation, field: .pinned, value: pinned)
     }
 
+    /// Sets or clears the per-chat auto-translate target language and persists it in SQLite.
+    public func setAutoTranslateLanguage(_ language: String?, for conversation: Conversation) async {
+        guard let store else { return }
+        try? await store.setConversationAutoTranslate(conversationID: conversation.id, language: language)
+        if let idx = conversations.firstIndex(where: { $0.id == conversation.id }) {
+            conversations[idx].autoTranslateLanguage = language
+        }
+    }
+
     private func persistConversationMutation(_ conversation: Conversation, field: ConversationMutationField, value: Bool) async throws {
         guard let store else { return }
         switch field {

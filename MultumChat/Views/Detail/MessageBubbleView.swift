@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import ImageIO
 import SwiftUI
+import Translation
 import MultumCore
 import MultumProviders
 #if os(macOS)
@@ -83,6 +84,10 @@ struct MessageBubbleView: View {
     var onToggleSelectMessage: (() -> Void)? = nil
     var onForwardMessage: (() -> Void)? = nil
     var onTogglePin: (() -> Void)? = nil
+    var isAutoTranslateEnabled: Bool = false
+    var onTranslate: ((String?) -> Void)? = nil
+    var onToggleShowOriginal: (() -> Void)? = nil
+    var isShowingOriginal: Bool = false
     var onToggleSelectAttachment: ((MessageAttachment) -> Void)? = nil
     var onForwardAttachment: ((MessageAttachment) -> Void)? = nil
     var dragPayload: String? = nil
@@ -94,6 +99,7 @@ struct MessageBubbleView: View {
     @State private var reactionUsageVersion = 0
     @State private var emailExpanded = false
     @State private var emailCanExpand = false
+    @State private var showSystemTranslation = false
 
     @MainActor
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
@@ -475,6 +481,9 @@ struct MessageBubbleView: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .translationPresentation(isPresented: $showSystemTranslation, text: message.body)
             if message.isOutgoing {
                 Spacer(minLength: 48)
                 if isSelectionMode {
@@ -977,6 +986,23 @@ struct MessageBubbleView: View {
                     onEdit()
                 }
             }
+            if let translated = message.translatedBody, !translated.isEmpty,
+               (isAutoTranslateEnabled || !isShowingOriginal) {
+                Button(
+                    isShowingOriginal ? L("Show Translation") : L("Show Original"),
+                    systemImage: "globe"
+                ) {
+                    onToggleShowOriginal?()
+                }
+            } else {
+                Button(L("Translate"), systemImage: "translate") {
+                    if let onTranslate {
+                        onTranslate(nil)
+                    } else {
+                        showSystemTranslation = true
+                    }
+                }
+            }
         }
         if includeForwardAndSelect, let onForwardMessage {
             Button(L("Forward"), systemImage: "arrowshape.turn.up.right") {
@@ -1033,6 +1059,23 @@ struct MessageBubbleView: View {
                let onEdit {
                 items.append(.action(title: L("Edit Text"), systemImage: "pencil") {
                     onEdit()
+                })
+            }
+            if let translated = message.translatedBody, !translated.isEmpty,
+               (isAutoTranslateEnabled || !isShowingOriginal) {
+                items.append(.action(
+                    title: isShowingOriginal ? L("Show Translation") : L("Show Original"),
+                    systemImage: "globe"
+                ) {
+                    onToggleShowOriginal?()
+                })
+            } else {
+                items.append(.action(title: L("Translate"), systemImage: "translate") {
+                    if let onTranslate {
+                        onTranslate(nil)
+                    } else {
+                        showSystemTranslation = true
+                    }
                 })
             }
         }

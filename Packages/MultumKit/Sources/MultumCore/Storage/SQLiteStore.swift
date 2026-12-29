@@ -125,7 +125,7 @@ public actor SQLiteStore {
             SELECT id, conversation_id, account_id, provider_id, remote_id,
                    sender_id, sender_name, sender_address, body, subject,
                    timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-                   email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json
+                   email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language
             FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;
             """)
         defer { sqlite3_finalize(stmt) }
@@ -251,6 +251,7 @@ public actor SQLiteStore {
             parent_remote_id TEXT,
             has_subchats INTEGER NOT NULL DEFAULT 0,
             presence TEXT NOT NULL DEFAULT 'unknown',
+            auto_translate_language TEXT,
             UNIQUE(account_id, remote_id)
         );
 
@@ -283,6 +284,8 @@ public actor SQLiteStore {
             is_pinned INTEGER NOT NULL DEFAULT 0,
             is_edited INTEGER NOT NULL DEFAULT 0,
             mentions_json TEXT,
+            translated_body TEXT,
+            translated_language TEXT,
             forward_logs TEXT NOT NULL DEFAULT '[]',
             UNIQUE(account_id, remote_id)
         );
@@ -364,6 +367,12 @@ public actor SQLiteStore {
         if !columns.contains("forward_logs") {
             try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN forward_logs TEXT NOT NULL DEFAULT '[]';")
         }
+        if !columns.contains("translated_body") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN translated_body TEXT;")
+        }
+        if !columns.contains("translated_language") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN translated_language TEXT;")
+        }
 
         var convStmt: OpaquePointer?
         if sqlite3_prepare_v2(db, "PRAGMA table_info(conversations);", -1, &convStmt, nil) == SQLITE_OK {
@@ -391,6 +400,9 @@ public actor SQLiteStore {
             }
             if !convCols.contains("presence") {
                 try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN presence TEXT NOT NULL DEFAULT 'unknown';")
+            }
+            if !convCols.contains("auto_translate_language") {
+                try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN auto_translate_language TEXT;")
             }
         }
         // Repair 1:1 Teams chats that were titled with the account owner's own name.
@@ -584,8 +596,8 @@ public actor SQLiteStore {
 
     public func upsertConversation(_ conv: Conversation, authoritativePreview: Bool = false, authoritativeUnreadCount: Bool = false) throws {
         let sql = """
-        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence, participant_count)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO conversations (id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence, participant_count, auto_translate_language)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             title = CASE
                 WHEN TRIM(excluded.title) = '' OR excluded.title = excluded.remote_id
@@ -627,7 +639,8 @@ public actor SQLiteStore {
             presence = CASE
                 WHEN excluded.presence != 'unknown' THEN excluded.presence
                 ELSE conversations.presence
-            END;
+            END,
+            auto_translate_language = COALESCE(excluded.auto_translate_language, conversations.auto_translate_language);
         """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
@@ -655,6 +668,7 @@ public actor SQLiteStore {
         sqlite3_bind_text(stmt, 18, conv.presence.rawValue, -1, SQLITE_TRANSIENT)
         if let count = conv.participantCount, count > 0 { sqlite3_bind_int64(stmt, 19, Int64(count)) }
         else { sqlite3_bind_null(stmt, 19) }
+        bindOptionalText(stmt, 20, conv.autoTranslateLanguage)
 
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -757,7 +771,7 @@ public actor SQLiteStore {
         }
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let sql = """
-        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence, participant_count
+        SELECT id, account_id, provider_id, remote_id, title, subtitle, sender_address, is_group, participants_json, unread_count, last_message_at, last_message_preview, is_pinned, is_archived, avatar_url, parent_remote_id, has_subchats, presence, participant_count, auto_translate_language
         FROM conversations \(whereSQL)
         ORDER BY is_pinned DESC, last_message_at DESC;
         """
@@ -815,10 +829,34 @@ public actor SQLiteStore {
                 parentRemoteID: colText(stmt, 15),
                 hasSubchats: sqlite3_column_int(stmt, 16) != 0,
                 presence: UserPresence(rawValue: colText(stmt, 17) ?? "") ?? .unknown,
-                participantCount: sqlite3_column_type(stmt, 18) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(stmt, 18))
+                participantCount: sqlite3_column_type(stmt, 18) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(stmt, 18)),
+                autoTranslateLanguage: colText(stmt, 19)
             ))
         }
         return results
+    }
+
+    public func setConversationAutoTranslate(conversationID: UUID, language: String?) throws {
+        let sql = "UPDATE conversations SET auto_translate_language = ? WHERE id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        bindOptionalText(stmt, 1, language)
+        sqlite3_bind_text(stmt, 2, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    public func updateMessageTranslation(id: UUID, translatedBody: String?, translatedLanguage: String?) throws {
+        let sql = "UPDATE messages SET translated_body = ?, translated_language = ? WHERE id = ?;"
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        bindOptionalText(stmt, 1, translatedBody)
+        bindOptionalText(stmt, 2, translatedLanguage)
+        sqlite3_bind_text(stmt, 3, id.uuidString, -1, SQLITE_TRANSIENT)
+        if sqlite3_step(stmt) != SQLITE_DONE {
+            throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
     }
 
     public func setConversationArchived(conversationID: UUID, archived: Bool) throws {
@@ -942,8 +980,8 @@ public actor SQLiteStore {
             id, conversation_id, account_id, provider_id, remote_id,
             sender_id, sender_name, sender_address, body, subject,
             timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             body = excluded.body,
             subject = excluded.subject,
@@ -961,7 +999,9 @@ public actor SQLiteStore {
             reactions_json = CASE WHEN ? THEN excluded.reactions_json ELSE messages.reactions_json END,
             is_pinned = CASE WHEN excluded.provider_id = 'telegram' THEN excluded.is_pinned ELSE MAX(messages.is_pinned, excluded.is_pinned) END,
             is_edited = MAX(messages.is_edited, excluded.is_edited),
-            mentions_json = CASE WHEN excluded.mentions_json IS NOT NULL THEN excluded.mentions_json WHEN excluded.body != messages.body THEN NULL ELSE messages.mentions_json END;
+            mentions_json = CASE WHEN excluded.mentions_json IS NOT NULL THEN excluded.mentions_json WHEN excluded.body != messages.body THEN NULL ELSE messages.mentions_json END,
+            translated_body = CASE WHEN excluded.translated_body IS NOT NULL THEN excluded.translated_body WHEN excluded.body != messages.body THEN NULL ELSE messages.translated_body END,
+            translated_language = CASE WHEN excluded.translated_language IS NOT NULL THEN excluded.translated_language WHEN excluded.body != messages.body THEN NULL ELSE messages.translated_language END;
         """
         let ftsDeleteSQL = "DELETE FROM messages_fts WHERE message_id = ?;"
         let ftsInsertSQL = "INSERT INTO messages_fts (message_id, conversation_id, sender_name, subject, body) VALUES (?, ?, ?, ?, ?);"
@@ -1058,7 +1098,9 @@ public actor SQLiteStore {
                 // the message. A prior read/merge would race another writer.
                 let replaceReactions = m.reactionsAreAuthoritative ?? !reactions.isEmpty
                 bindOptionalText(msgStmt, 25, try m.mentions.map { String(decoding: try encoder.encode($0), as: UTF8.self) })
-                sqlite3_bind_int(msgStmt, 26, replaceReactions ? 1 : 0)
+                bindOptionalText(msgStmt, 26, m.translatedBody)
+                bindOptionalText(msgStmt, 27, m.translatedLanguage)
+                sqlite3_bind_int(msgStmt, 28, replaceReactions ? 1 : 0)
 
                 if sqlite3_step(msgStmt) != SQLITE_DONE {
                     throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -1604,7 +1646,7 @@ public actor SQLiteStore {
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
                timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language
         FROM messages
         \(whereClause)
         ORDER BY timestamp DESC
@@ -1638,7 +1680,7 @@ public actor SQLiteStore {
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
                timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language
         FROM messages WHERE conversation_id IN (\(placeholders))\(cursor)
         ORDER BY timestamp DESC, id DESC LIMIT ?;
         """)
@@ -1751,6 +1793,8 @@ public actor SQLiteStore {
             let isPinned = sqlite3_column_int(stmt, 22) != 0
             let isEdited = sqlite3_column_int(stmt, 23) != 0
             let mentions = colText(stmt, 24).flatMap { try? decoder.decode([MessageMention].self, from: Data($0.utf8)) }
+            let translatedBody = colText(stmt, 25)
+            let translatedLanguage = colText(stmt, 26)
 
             results.append(Message(
                 id: id,
@@ -1777,7 +1821,9 @@ public actor SQLiteStore {
                 reactions: reactions,
                 isPinned: isPinned,
                 isEdited: isEdited,
-                mentions: mentions
+                mentions: mentions,
+                translatedBody: translatedBody,
+                translatedLanguage: translatedLanguage
             ))
         }
         return results

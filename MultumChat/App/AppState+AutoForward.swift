@@ -104,11 +104,17 @@ extension AppState {
                     let targetKeyConv = "\(rule.toProvider.rawValue):\(rule.toID)"
                     let recipient = convByKey[targetKeyConv]
                     if let recipient {
+                        let forwardedMsg: Message
+                        if let translated = msg.translatedBody, !translated.isEmpty {
+                            forwardedMsg = msg.updatingBody(translated, isEdited: msg.isEdited)
+                        } else {
+                            forwardedMsg = msg
+                        }
                         await self.forward(
                             messageIDs: [msg.id],
                             attachmentRefs: [],
                             to: [recipient],
-                            prefetchedMessages: [msg]
+                            prefetchedMessages: [forwardedMsg]
                         )
                         try? await store.appendForwardLog(messageID: msg.id, targetKey: targetKey)
                     }

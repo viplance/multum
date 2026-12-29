@@ -28,6 +28,8 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
     public var hasSubchats: Bool
     public var presence: UserPresence
     public var participantCount: Int?
+    /// Target BCP-47 language code (e.g. "ru", "en") when auto-translation is enabled for this chat.
+    public var autoTranslateLanguage: String?
 
     public init(
         id: UUID = UUID(),
@@ -48,7 +50,8 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         parentRemoteID: String? = nil,
         hasSubchats: Bool = false,
         presence: UserPresence = .unknown,
-        participantCount: Int? = nil
+        participantCount: Int? = nil,
+        autoTranslateLanguage: String? = nil
     ) {
         self.id = id
         self.accountID = accountID
@@ -69,6 +72,7 @@ public struct Conversation: Identifiable, Hashable, Codable, Sendable {
         self.hasSubchats = hasSubchats
         self.presence = presence
         self.participantCount = participantCount.flatMap { $0 > 0 ? $0 : nil }
+        self.autoTranslateLanguage = autoTranslateLanguage
     }
 
     /// Group presentation is shared by every provider; partial name lists are not member counts.
