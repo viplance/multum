@@ -793,7 +793,16 @@ struct ChatDetailView: View {
             onMentionTap: makeMentionTap(for: msg),
             onQuoteTap: msg.replyToMessageID.map { remoteID in { navigateToQuote(remoteID: remoteID, proxy: proxy) } },
             isQuoteTargetHighlighted: highlightedQuoteTargetID.map { groupMessageIDs.contains($0) } ?? false,
-            onReact: supportsReactions ? { emoji in handleReaction(emoji, on: msg) } : nil,
+            onReact: supportsReactions ? { emoji in
+                if group.isGallery {
+                    handleGroupReaction(emoji, on: group.messages, revealAnchor: msg)
+                } else {
+                    handleReaction(emoji, on: msg)
+                }
+            } : nil,
+            onReactItem: supportsReactions ? { itemMsg, emoji in
+                handleReaction(emoji, on: itemMsg)
+            } : nil,
             reactionRevealToken: reactionRevealRequest?.messageID == msg.id ? reactionRevealRequest?.token : nil,
             onRevealReactions: {
                 guard reactionRevealRequest?.messageID == msg.id else { return }
@@ -932,6 +941,35 @@ struct ChatDetailView: View {
             .reactions.first(where: \.isFromMe)?.emoji
         reactionRevealRequest = ownEmoji == emoji ? nil : (msg.id, UUID())
         Task { await appState.toggleReaction(emoji: emoji, on: msg) }
+    }
+
+    private func handleGroupReaction(_ emoji: String, on groupMessages: [Message], revealAnchor: Message) {
+        var seen = Set<UUID>()
+        let unique = groupMessages.filter { seen.insert($0.id).inserted }
+        guard unique.count > 1 else {
+            if let only = unique.first {
+                handleReaction(emoji, on: only)
+            }
+            return
+        }
+        let allHaveOwn = unique.allSatisfy { msg in
+            let current = appState.messages.first(where: { $0.id == msg.id }) ?? msg
+            return current.reactions.contains(where: { $0.isFromMe && $0.emoji == emoji })
+        }
+        reactionRevealRequest = allHaveOwn ? nil : (revealAnchor.id, UUID())
+        Task {
+            for msg in unique {
+                let current = appState.messages.first(where: { $0.id == msg.id }) ?? msg
+                let ownEmoji = current.reactions.first(where: \.isFromMe)?.emoji ?? ""
+                if allHaveOwn {
+                    if ownEmoji == emoji {
+                        await appState.toggleReaction(emoji: emoji, on: msg)
+                    }
+                } else if ownEmoji.isEmpty {
+                    await appState.toggleReaction(emoji: emoji, on: msg)
+                }
+            }
+        }
     }
 
     private func selectedAttachmentIDs(in groupMessageIDs: Set<UUID>) -> Set<UUID> {

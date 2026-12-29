@@ -68,6 +68,7 @@ struct MessageBubbleView: View {
     var onQuoteTap: (() -> Void)? = nil
     var isQuoteTargetHighlighted = false
     var onReact: ((String) -> Void)? = nil
+    var onReactItem: ((Message, String) -> Void)? = nil
     var reactionRevealToken: UUID? = nil
     var onRevealReactions: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
@@ -236,14 +237,20 @@ struct MessageBubbleView: View {
     static func groupedReactions(for reactions: [MessageReaction]) -> [(emoji: String, count: Int, isMine: Bool, imageURL: String?)] {
         var order: [String] = []
         var counts: [String: Int] = [:]
+        var seenSenders: [String: Set<String>] = [:]
         var mine: Set<String> = []
         var imageURLs: [String: String] = [:]
         for item in reactions where !item.emoji.isEmpty {
             let emoji = normalizedReactionEmoji(item.emoji)
             if counts[emoji] == nil {
                 order.append(emoji)
+                counts[emoji] = 0
+                seenSenders[emoji] = []
             }
-            counts[emoji, default: 0] += 1
+            let senderKey = item.isFromMe ? "__me__" : item.senderID
+            if senderKey.isEmpty || seenSenders[emoji]?.insert(senderKey).inserted == true {
+                counts[emoji, default: 0] += 1
+            }
             if item.isFromMe {
                 mine.insert(emoji)
             }
@@ -253,12 +260,19 @@ struct MessageBubbleView: View {
             }
         }
         return order.map { emoji in
-            (emoji: emoji, count: counts[emoji] ?? 1, isMine: mine.contains(emoji), imageURL: imageURLs[emoji])
+            (emoji: emoji, count: max(1, counts[emoji] ?? 1), isMine: mine.contains(emoji), imageURL: imageURLs[emoji])
         }
     }
 
     private var groupedReactions: [(emoji: String, count: Int, isMine: Bool, imageURL: String?)] {
-        Self.groupedReactions(for: message.reactions)
+        if let items = resolvedGalleryItems {
+            var seen = Set<UUID>()
+            let distinct = items.map(\.message).filter { seen.insert($0.id).inserted }
+            if distinct.count > 1 {
+                return []
+            }
+        }
+        return Self.groupedReactions(for: message.reactions)
     }
 
     private var quoteSenderDisplay: String {
@@ -542,12 +556,16 @@ struct MessageBubbleView: View {
                             items: items,
                             chatAreaWidth: chatAreaWidth,
                             isOutgoing: message.isOutgoing,
+                            brandHex: brandHex,
                             downloadingAttachmentIDs: downloadingAttachmentIDs,
                             selectedAttachmentIDs: selectedAttachmentIDs,
                             isSelectionMode: isSelectionMode,
                             onDownload: { att in onDownloadAttachment?(att) },
                             onPreview: { att, url in onPreviewAttachment?(att, url) },
                             onToggleSelect: { att in onToggleSelectAttachment?(att) },
+                            onReactItem: onReactItem,
+                            onReactionUsed: { reactionUsageVersion += 1 },
+                            messageActionSpecs: { messageActionMenuSpecs() },
                             attachmentDragPayloads: attachmentDragPayloads
                         )
                     } else if !message.attachments.isEmpty {
@@ -731,7 +749,7 @@ struct MessageBubbleView: View {
                     .padding(.horizontal, 4)
                 }
 
-                if resolvedGalleryItems == nil && !groupedReactions.isEmpty {
+                if !groupedReactions.isEmpty {
                     let reactionsRow = HStack(spacing: 4) {
                         ForEach(groupedReactions, id: \.emoji) { entry in
                             Button {
@@ -2630,12 +2648,16 @@ private struct MediaGalleryGridView: View {
     let items: [MediaGalleryItem]
     let chatAreaWidth: CGFloat
     let isOutgoing: Bool
+    let brandHex: String
     let downloadingAttachmentIDs: Set<UUID>
     let selectedAttachmentIDs: Set<UUID>
     let isSelectionMode: Bool
     let onDownload: (MessageAttachment) -> Void
     let onPreview: (MessageAttachment, URL) -> Void
     let onToggleSelect: (MessageAttachment) -> Void
+    let onReactItem: ((Message, String) -> Void)?
+    let onReactionUsed: () -> Void
+    let messageActionSpecs: () -> [ContextMenuItemSpec]
     let attachmentDragPayloads: [UUID: String]
 
     @State private var isExpanded = false
@@ -2665,6 +2687,7 @@ private struct MediaGalleryGridView: View {
                     isSelectionMode: isSelectionMode,
                     overflowCount: isOverflowTile ? (hiddenCount + 1) : 0,
                     accountID: item.message.accountID,
+                    brandHex: brandHex,
                     reactions: MessageBubbleView.groupedReactions(for: item.message.reactions),
                     onTap: {
                         if isOverflowTile {
@@ -2680,6 +2703,9 @@ private struct MediaGalleryGridView: View {
                             onDownload(item.attachment)
                         }
                     },
+                    onReact: onReactItem.map { handler in { emoji in handler(item.message, emoji) } },
+                    onReactionUsed: onReactionUsed,
+                    messageActionSpecs: messageActionSpecs,
                     dragPayload: attachmentDragPayloads[item.attachment.id]
                 )
             }
@@ -2696,8 +2722,12 @@ private struct MediaGalleryTileView: View {
     let isSelectionMode: Bool
     let overflowCount: Int
     let accountID: UUID
+    let brandHex: String
     let reactions: [(emoji: String, count: Int, isMine: Bool, imageURL: String?)]
     let onTap: () -> Void
+    let onReact: ((String) -> Void)?
+    let onReactionUsed: () -> Void
+    let messageActionSpecs: () -> [ContextMenuItemSpec]
     let dragPayload: String?
 
     @State private var previewImage: Image?
@@ -2759,27 +2789,29 @@ private struct MediaGalleryTileView: View {
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.white)
                 }
-
+            }
+            .frame(width: tileSize, height: tileSize)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(alignment: .topTrailing) {
                 if isSelectionMode {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 18))
-                                .foregroundStyle(isSelected ? Color.accentColor : Color.white)
-                                .shadow(radius: 2)
-                                .padding(5)
-                        }
-                        Spacer()
-                    }
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.white)
+                        .shadow(radius: 2)
+                        .padding(5)
                 }
-
+            }
+            .overlay(alignment: .bottomTrailing) {
                 if overflowCount == 0 && !reactions.isEmpty {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 3) {
-                            Spacer(minLength: 0)
-                            ForEach(reactions.prefix(3), id: \.emoji) { entry in
+                    HStack(spacing: 3) {
+                        ForEach(reactions.prefix(3), id: \.emoji) { entry in
+                            Button {
+                                if !entry.isMine {
+                                    ReactionUsageStore.shared.recordUsage(of: entry.emoji)
+                                    onReactionUsed()
+                                }
+                                onReact?(entry.emoji)
+                            } label: {
                                 HStack(spacing: 2) {
                                     if let imageURL = entry.imageURL {
                                         TeamsCustomEmojiView(
@@ -2799,17 +2831,30 @@ private struct MediaGalleryTileView: View {
                                 }
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.black.opacity(0.62)))
+                                .background(
+                                    Capsule()
+                                        .fill(entry.isMine ? Color(hex: brandHex).opacity(0.82) : Color.black.opacity(0.62))
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(entry.isMine ? Color.white.opacity(0.85) : Color.clear, lineWidth: 0.75)
+                                )
                             }
+                            .buttonStyle(.plain)
                         }
-                        .padding(5)
                     }
+                    .padding(5)
                 }
             }
-            .frame(width: tileSize, height: tileSize)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
+        .nativeReactionContextMenu(
+            priority: 1,
+            onReact: onReact,
+            onReactionUsed: onReactionUsed,
+            macItems: messageActionSpecs,
+            fallbackMenu: { AnyView(EmptyView()) }
+        )
         .onDrag {
             if let dragPayload {
                 return NSItemProvider(object: dragPayload as NSString)
