@@ -422,6 +422,8 @@ struct ChatAutoTranslateSheet: View {
 
     @State private var sourceLanguage: String = "en"
     @State private var targetLanguage: String = MessageTranslationHelper.defaultTargetLanguageCode
+    @State private var initialSourceLanguage: String = "en"
+    @State private var initialTargetLanguage: String = MessageTranslationHelper.defaultTargetLanguageCode
     @State private var isPreparing = false
     @State private var pairStatus: LanguageAvailability.Status?
     @State private var statusMessage: String?
@@ -430,6 +432,10 @@ struct ChatAutoTranslateSheet: View {
 
     private var isEnabled: Bool {
         conversation.autoTranslateLanguage?.isEmpty == false
+    }
+
+    private var hasChanges: Bool {
+        sourceLanguage != initialSourceLanguage || targetLanguage != initialTargetLanguage
     }
 
     private var canStart: Bool {
@@ -449,11 +455,16 @@ struct ChatAutoTranslateSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(L("Auto-translate"))
-                .font(.headline)
+        VStack(spacing: 0) {
+            PopupHeaderView(title: L("Auto-translate")) {
+                translationConfig = nil
+                isPreparing = false
+                dismiss()
+            }
+            Divider()
 
-            Form {
+            VStack(alignment: .leading, spacing: 14) {
+                Form {
                 Picker(L("From"), selection: $sourceLanguage) {
                     ForEach(MessageTranslationHelper.supportedLanguages) { option in
                         Text(option.localizedName).tag(option.code)
@@ -508,13 +519,6 @@ struct ChatAutoTranslateSheet: View {
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
 
-                Button(L("Cancel")) {
-                    translationConfig = nil
-                    isPreparing = false
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-
                 Button(L("Download")) {
                     prepareDictionaries()
                 }
@@ -530,20 +534,23 @@ struct ChatAutoTranslateSheet: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
                 }
-                Button(L(isEnabled ? "Apply" : "Start")) {
-                    Task {
-                        UserDefaults.standard.set(sourceLanguage, forKey: "multum.translation.source.\(conversation.id.uuidString)")
-                        await appState.setAutoTranslateLanguage(targetLanguage, for: conversation)
-                        onStart?()
-                        dismiss()
+                if !isEnabled || hasChanges {
+                    Button(L(isEnabled ? "Apply" : "Start")) {
+                        Task {
+                            UserDefaults.standard.set(sourceLanguage, forKey: "multum.translation.source.\(conversation.id.uuidString)")
+                            await appState.setAutoTranslateLanguage(targetLanguage, for: conversation)
+                            onStart?()
+                            dismiss()
+                        }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canStart)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canStart)
             }
+            }
+            .padding(16)
         }
-        .padding(16)
-        .frame(minWidth: 380, idealWidth: 420)
+        .frame(minWidth: 260, idealWidth: 290)
         .onAppear {
             if let existing = conversation.autoTranslateLanguage, !existing.isEmpty {
                 targetLanguage = existing
@@ -557,6 +564,8 @@ struct ChatAutoTranslateSheet: View {
                 detectedFromChat: MessageTranslationHelper.detectLanguageCode(for: sample)) {
                 sourceLanguage = resolved
             }
+            initialSourceLanguage = sourceLanguage
+            initialTargetLanguage = targetLanguage
             Task { await checkAvailability() }
         }
         .translationTask(translationConfig) { session in

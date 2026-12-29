@@ -164,7 +164,7 @@ extension ChatDetailView {
         .fixedSize()
         .accessibilityLabel(isEnabled ? L("Auto-translate settings") : L("Enable auto-translate"))
         .hoverTooltip(isEnabled ? L("Auto-translate settings") : L("Auto-translate"))
-        .sheet(isPresented: $showAutoTranslateSheet) {
+        .popover(isPresented: $showAutoTranslateSheet, arrowEdge: .bottom) {
             ChatAutoTranslateSheet(conversation: conversation, translationError: autoTranslationError) {
                 autoTranslationRetryToken = UUID()
             }
