@@ -2033,6 +2033,7 @@ public enum TeamsChatServiceClient: Sendable {
             "yes": "👍",
             "heart": "❤️",
             "redheart": "❤️",
+            "brokenheart": "💔",
             "laugh": "😂",
             "facewithtearsofjoy": "😂",
             "surprised": "😮",
