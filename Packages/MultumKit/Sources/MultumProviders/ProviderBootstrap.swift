@@ -25,5 +25,6 @@ public enum ProviderBootstrap {
         registry.register(DiscordProvider())
         registry.register(iMessageProvider())
         registry.register(BiPProvider())
+        registry.register(BiPNativeProvider())
     }
 }

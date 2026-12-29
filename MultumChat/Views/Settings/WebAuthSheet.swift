@@ -94,7 +94,8 @@ struct WebAuthSheet: View {
                     MultumSpinnerView(height: 18)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    IsolatedWebView(url: recoverySession?.url ?? loginURL, dataStore: dataStore, holder: webViewHolder, recoverySession: recoverySession)
+                    IsolatedWebView(url: recoverySession?.url ?? loginURL, dataStore: dataStore, holder: webViewHolder, recoverySession: recoverySession,
+                        bootstrapScript: (ProviderRegistry.shared.provider(for: descriptor.id) as? any WebSignInSessionCapturing)?.signInBootstrapJavaScript)
                         .id(signInAttemptID)
                 }
             }
@@ -227,6 +228,10 @@ struct WebAuthSheet: View {
     @MainActor
     private func checkSignInState() async -> SignInProbeState {
         guard let webView = webViewHolder.webView else { return .waiting }
+
+        if let capture = ProviderRegistry.shared.provider(for: descriptor.id) as? any WebSignInSessionCapturing {
+            return await probeState(js: capture.signInProbeJavaScript, in: webView)
+        }
 
         switch descriptor.id {
         case .bip:
@@ -528,6 +533,21 @@ struct WebAuthSheet: View {
         } else {
             for cookie in cookies { map[cookie.name] = cookie.value }
         }
+        if let capture = ProviderRegistry.shared.provider(for: descriptor.id) as? any WebSignInSessionCapturing {
+            guard let webView = webViewHolder.webView else { return }
+            do {
+                guard let snapshot = try await webView.callAsyncJavaScript("return await \(capture.signInSnapshotJavaScript)",
+                    arguments: [:], in: nil, in: .page) as? String,
+                      !snapshot.isEmpty else {
+                    throw ProviderError.authenticationFailed("The provider has not finished saving its sign-in session.")
+                }
+                map[capture.signInSnapshotKey] = snapshot
+            } catch {
+                signInError = error.localizedDescription
+                statusText = "Could not capture the signed-in protocol session."
+                return
+            }
+        }
         if descriptor.id == .slack, let webView = webViewHolder.webView {
             let tokenJS = """
             (() => {
@@ -640,7 +660,7 @@ struct WebAuthSheet: View {
                         Logger(subsystem: "enotix.MultumChat", category: "WebSessionBridge").warning("BiP saved storage snapshot bytes=\(snapshot.count, privacy: .public)")
                     }
                 }
-            } else {
+            } else if !(ProviderRegistry.shared.provider(for: descriptor.id) is any WebSignInSessionCapturing) {
                 let identifier = try await WebAccountDataStore.persist(cookies: currentCookies)
                 map[WebAccountDataStore.identifierKey] = identifier.uuidString
             }
@@ -1059,11 +1079,15 @@ private final class WebAuthNavigationDelegate: NSObject, WKNavigationDelegate {
 }
 
 @MainActor
-private func makeConfiguredWebView(url: URL, dataStore: WKWebsiteDataStore, holder: WebViewHolder, recoverySession: (any WebAccountRecoverySession)?) -> WKWebView {
+private func makeConfiguredWebView(url: URL, dataStore: WKWebsiteDataStore, holder: WebViewHolder, recoverySession: (any WebAccountRecoverySession)?, bootstrapScript: String?) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = dataStore
     config.applicationNameForUserAgent = "Version/26.2 Safari/605.1.15"
     config.defaultWebpagePreferences.preferredContentMode = .desktop
+    if let bootstrapScript {
+        config.userContentController.addUserScript(WKUserScript(source: bootstrapScript,
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+    }
     recoverySession?.configure(config)
 
     let webView = WKWebView(frame: .zero, configuration: config)
@@ -1091,9 +1115,10 @@ private struct IsolatedWebView: NSViewRepresentable {
     let dataStore: WKWebsiteDataStore
     let holder: WebViewHolder
     let recoverySession: (any WebAccountRecoverySession)?
+    let bootstrapScript: String?
 
     func makeNSView(context: Context) -> WKWebView {
-        makeConfiguredWebView(url: url, dataStore: dataStore, holder: holder, recoverySession: recoverySession)
+        makeConfiguredWebView(url: url, dataStore: dataStore, holder: holder, recoverySession: recoverySession, bootstrapScript: bootstrapScript)
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
@@ -1104,9 +1129,10 @@ private struct IsolatedWebView: UIViewRepresentable {
     let dataStore: WKWebsiteDataStore
     let holder: WebViewHolder
     let recoverySession: (any WebAccountRecoverySession)?
+    let bootstrapScript: String?
 
     func makeUIView(context: Context) -> WKWebView {
-        makeConfiguredWebView(url: url, dataStore: dataStore, holder: holder, recoverySession: recoverySession)
+        makeConfiguredWebView(url: url, dataStore: dataStore, holder: holder, recoverySession: recoverySession, bootstrapScript: bootstrapScript)
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
