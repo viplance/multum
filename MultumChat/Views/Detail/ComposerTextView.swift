@@ -8,6 +8,7 @@ struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
     let focusTick: Int
+    var selection: Binding<NSRange>? = nil
     let onSubmit: () -> Void
 
     static let maxLines = 5
@@ -51,6 +52,12 @@ struct ComposerTextView: NSViewRepresentable {
         textView.placeholder = placeholder
         if textView.string != text, !textView.hasMarkedText() {
             textView.string = text
+            if let range = selection?.wrappedValue {
+                let maxLength = (text as NSString).length
+                let loc = min(max(0, range.location), maxLength)
+                let len = min(max(0, range.length), maxLength - loc)
+                textView.setSelectedRange(NSRange(location: loc, length: len))
+            }
             textView.needsDisplay = true
         }
         if context.coordinator.lastFocusTick != focusTick {
@@ -95,9 +102,18 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
             if parent.text != tv.string { parent.text = tv.string }
+            parent.selection?.wrappedValue = tv.selectedRange()
             tv.needsDisplay = true
             // Keep the caret visible after the field has resized.
             DispatchQueue.main.async { tv.scrollRangeToVisible(tv.selectedRange()) }
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            let range = tv.selectedRange()
+            if let binding = parent.selection, binding.wrappedValue != range {
+                binding.wrappedValue = range
+            }
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {

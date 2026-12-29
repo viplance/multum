@@ -166,7 +166,7 @@ extension ChatDetailView {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 6), count: 6), spacing: 6) {
                         ForEach(Self.composerEmojis, id: \.self) { emoji in
                             Button {
-                                draftText += emoji
+                                insertEmojiIntoComposer(emoji)
                             } label: {
                                 Text(emoji)
                                     .font(.title3)
@@ -336,6 +336,7 @@ extension ChatDetailView {
             text: $draftText,
             placeholder: L("Write a message"),
             focusTick: composerFocusTick,
+            selection: $composerSelection,
             onSubmit: { sendCurrentDraft() }
         )
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.08)))
@@ -404,5 +405,20 @@ extension ChatDetailView {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.10)))
+    }
+
+    func insertEmojiIntoComposer(_ emoji: String) {
+        #if os(macOS)
+        let current = draftText as NSString
+        let loc = min(max(0, composerSelection.location), current.length)
+        let len = min(max(0, composerSelection.length), current.length - loc)
+        let range = NSRange(location: loc, length: len)
+        let updated = current.replacingCharacters(in: range, with: emoji)
+        let newLoc = loc + (emoji as NSString).length
+        composerSelection = NSRange(location: newLoc, length: 0)
+        draftText = updated
+        #else
+        draftText += emoji
+        #endif
     }
 }

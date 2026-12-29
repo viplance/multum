@@ -26,6 +26,7 @@ struct ChatDetailView: View {
     @State var draftSubject: String = ""
     @State var previewItem: AttachmentPreviewItem?
     @State var isEmojiPickerPresented: Bool = false
+    @State var composerSelection: NSRange = NSRange(location: 0, length: 0)
     @State var isStickerPickerPresented: Bool = false
     @State var isHoveringSendButton: Bool = false
     @State var telegramStickers: [TelegramNativeSession.StickerItem] = []
