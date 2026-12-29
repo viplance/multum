@@ -344,7 +344,7 @@ public struct SlackProvider: LocalClientProvider, DirectConversationOpening {
 
     // MARK: - Helpers
 
-    private struct SlackUserInfo {
+    struct SlackUserInfo: Sendable {
         let name: String
         let avatarURL: String?
     }
@@ -432,6 +432,9 @@ public struct SlackProvider: LocalClientProvider, DirectConversationOpening {
     }
 
     private func fetchUsers(token: String, cookieD: String? = nil) async -> [String: SlackUserInfo] {
+        if let cached = await SlackUserCache.shared.get(token: token) {
+            return cached
+        }
         guard let json = try? await apiRequest(
             method: "GET",
             path: "users.list",
@@ -454,6 +457,7 @@ public struct SlackProvider: LocalClientProvider, DirectConversationOpening {
             let avatar = (profile?["image_192"] as? String) ?? (profile?["image_72"] as? String)
             map[id] = SlackUserInfo(name: name, avatarURL: avatar)
         }
+        await SlackUserCache.shared.set(map, for: token)
         return map
     }
 
@@ -504,5 +508,26 @@ public struct SlackProvider: LocalClientProvider, DirectConversationOpening {
             slackLogger.notice("Slack \(path, privacy: .public) ok=true HTTP=\(http.statusCode)")
         }
         return json
+    }
+}
+
+private actor SlackUserCache {
+    static let shared = SlackUserCache()
+    private static let ttl: TimeInterval = 300
+    private struct Entry {
+        let users: [String: SlackProvider.SlackUserInfo]
+        let fetchedAt: Date
+    }
+    private var entries: [String: Entry] = [:]
+
+    func get(token: String) -> [String: SlackProvider.SlackUserInfo]? {
+        guard let entry = entries[token], Date().timeIntervalSince(entry.fetchedAt) < Self.ttl else {
+            return nil
+        }
+        return entry.users
+    }
+
+    func set(_ users: [String: SlackProvider.SlackUserInfo], for token: String) {
+        entries[token] = Entry(users: users, fetchedAt: Date())
     }
 }
