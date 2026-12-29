@@ -259,8 +259,13 @@ public enum GoogleCalendarClient {
         var result: [CalendarEvent] = []
         var seen = Set<String>()
         for (blockIndex, block) in blocks.enumerated() {
+            if block.count > 1, block[1] is NSNull {
+                googleCalendarLogger.info("Google session calendar block has null entries accountID=\(account.id.uuidString, privacy: .public) blockIndex=\(blockIndex, privacy: .public) blockCount=\(block.count, privacy: .public)")
+                continue
+            }
             guard block.count > 1, let entries = block[1] as? [[Any]] else {
-                googleCalendarLogger.error("Google session calendar block unreadable accountID=\(account.id.uuidString, privacy: .public) blockIndex=\(blockIndex, privacy: .public) blockCount=\(block.count, privacy: .public)")
+                let elementType = block.count > 1 ? String(describing: type(of: block[1])) : "missing"
+                googleCalendarLogger.error("Google session calendar block unreadable accountID=\(account.id.uuidString, privacy: .public) blockIndex=\(blockIndex, privacy: .public) blockCount=\(block.count, privacy: .public) elementType=\(elementType, privacy: .public)")
                 throw ProviderError.protocolError("Google returned an unreadable calendar.")
             }
             for entry in entries {

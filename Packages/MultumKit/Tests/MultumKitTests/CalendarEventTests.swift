@@ -131,6 +131,8 @@ struct CalendarEventTests {
         let account = Account(providerID: .googleChat, displayName: "Google", accountIdentifier: "test@example.com")
         let empty: [Any] = [["prefetcheventrangeaction.perr", 0, ["sync", [["test@example.com", [Any]()]]]]]
         #expect(try GoogleCalendarClient.parseSessionEvents(JSONSerialization.data(withJSONObject: empty), account: account).isEmpty)
+        let nullBlock: [Any] = [["prefetcheventrangeaction.perr", 0, ["sync", [["test@example.com", NSNull(), NSNull(), NSNull()]]]]]
+        #expect(try GoogleCalendarClient.parseSessionEvents(JSONSerialization.data(withJSONObject: nullBlock), account: account).isEmpty)
         let expired: [Any] = [["er", NSNull(), NSNull(), NSNull(), NSNull(), 401]]
         #expect(throws: ProviderError.self) {
             try GoogleCalendarClient.parseSessionEvents(JSONSerialization.data(withJSONObject: expired), account: account)
