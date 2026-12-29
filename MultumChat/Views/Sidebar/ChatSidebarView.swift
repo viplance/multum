@@ -56,16 +56,17 @@ struct ChatSidebarView: View {
     var body: some View {
         @Bindable var state = appState
 
-        List(selection: Binding(
-            get: { appState.selectedConversationID },
-            set: { newID in
-                // List may transiently drop selection while sync reorders rows
-                // or changes the representative of a joined conversation.
-                // Only an actual chat selection should replace the detail pane.
-                guard let newID else { return }
-                Task { await appState.selectConversation(newID) }
-            }
-        )) {
+        ScrollViewReader { scrollProxy in
+            List(selection: Binding(
+                get: { appState.selectedConversationID },
+                set: { newID in
+                    // List may transiently drop selection while sync reorders rows
+                    // or changes the representative of a joined conversation.
+                    // Only an actual chat selection should replace the detail pane.
+                    guard let newID else { return }
+                    Task { await appState.selectConversation(newID) }
+                }
+            )) {
                 if let opening = appState.openingPersonalConversation {
                     HStack(spacing: 10) {
                         Text(opening.title).lineLimit(1)
@@ -190,6 +191,20 @@ struct ChatSidebarView: View {
                     showingArchivedChats = false
                 }
             }
+            .onChange(of: appState.searchText) { _, _ in
+                let firstID: UUID?
+                if let parent = activeParentConversation {
+                    firstID = appState.subchats(for: parent).first?.id
+                } else if showingArchivedChats {
+                    firstID = appState.archivedConversations.first?.id
+                } else {
+                    firstID = appState.activeConversations.first?.id
+                }
+                if let firstID {
+                    scrollProxy.scrollTo(firstID, anchor: .top)
+                }
+            }
+        }
         .sheet(item: $joinTargetConversation) { target in
             JoinContactsSheet(primaryConversation: target)
         }

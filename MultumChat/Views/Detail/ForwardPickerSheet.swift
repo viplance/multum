@@ -168,47 +168,54 @@ struct ForwardPickerSheet: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(filteredConversations) { conv in
-                    let isSelected = selectedRecipientIDs.contains(conv.id)
-                    let desc = appState.registry.descriptor(for: conv.providerID)
+                ScrollViewReader { scrollProxy in
+                    List(filteredConversations) { conv in
+                        let isSelected = selectedRecipientIDs.contains(conv.id)
+                        let desc = appState.registry.descriptor(for: conv.providerID)
 
-                    Button {
-                        if isSelected {
-                            selectedRecipientIDs.remove(conv.id)
-                        } else {
-                            selectedRecipientIDs.insert(conv.id)
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.title3)
-                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-
-                            ZStack(alignment: .bottomTrailing) {
-                                ConversationAvatarView(
-                                    avatarURL: conv.avatarURL,
-                                    title: conv.title,
-                                    isGroup: conv.isGroup,
-                                    brandColorHex: desc?.brandColorHex ?? "#64748B",
-                                    size: 34
-                                )
-                                MessengerBadgeView(descriptor: desc, fallbackID: conv.providerID, size: 14)
-                                    .offset(x: 2, y: 2)
+                        Button {
+                            if isSelected {
+                                selectedRecipientIDs.remove(conv.id)
+                            } else {
+                                selectedRecipientIDs.insert(conv.id)
                             }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
 
-                            Text(conv.title)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
+                                ZStack(alignment: .bottomTrailing) {
+                                    ConversationAvatarView(
+                                        avatarURL: conv.avatarURL,
+                                        title: conv.title,
+                                        isGroup: conv.isGroup,
+                                        brandColorHex: desc?.brandColorHex ?? "#64748B",
+                                        size: 34
+                                    )
+                                    MessengerBadgeView(descriptor: desc, fallbackID: conv.providerID, size: 14)
+                                        .offset(x: 2, y: 2)
+                                }
 
-                            Spacer()
+                                Text(conv.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                            .padding(.vertical, 2)
                         }
-                        .contentShape(Rectangle())
-                        .padding(.vertical, 2)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .listStyle(.plain)
+                    .onChange(of: searchText) { _, _ in
+                        if let firstID = filteredConversations.first?.id {
+                            scrollProxy.scrollTo(firstID, anchor: .top)
+                        }
+                    }
                 }
-                .listStyle(.plain)
             }
 
             Divider()
