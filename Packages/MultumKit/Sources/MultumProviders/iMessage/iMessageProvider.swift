@@ -245,7 +245,7 @@ public final class iMessageProvider: MessengerProvider, @unchecked Sendable {
         let scheme = mediaKind == .video ? "facetime" : "facetime-audio"
         let encoded = handle.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed) ?? handle
         if let url = URL(string: "\(scheme)://\(encoded)") {
-            await MainActor.run {
+            _ = await MainActor.run {
                 NSWorkspace.shared.open(url)
             }
         }

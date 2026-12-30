@@ -1996,7 +1996,7 @@ public final class AppState {
                let sourceConv = conversations.first(where: { $0.id == orderedMessages[0].conversationID }),
                let account = accounts.first(where: { $0.id == sourceAccountID }),
                let provider = registry.provider(for: account.providerID) {
-                let creds = (try? keychain.load(for: account.id)) ?? AccountCredentials()
+                let creds = keychain.load(for: account.id) ?? AccountCredentials()
                 for recipient in recipients where recipient.accountID == sourceAccountID {
                     if (try? await provider.forwardMessages(
                         account: account,
@@ -2014,7 +2014,15 @@ public final class AppState {
 
         for msg in orderedMessages {
             if fallbackRecipients.isEmpty { break }
-            let cleanBody = Self.forwardableBodyText(for: msg)
+            let rawBody = Self.forwardableBodyText(for: msg)
+            let sourceTitle = conversations.first(where: { $0.id == msg.conversationID })?.title
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let cleanBody: String
+            if !sourceTitle.isEmpty {
+                cleanBody = rawBody.isEmpty ? sourceTitle : "\(sourceTitle):\n\(rawBody)"
+            } else {
+                cleanBody = rawBody
+            }
             if msg.attachments.isEmpty {
                 guard !cleanBody.isEmpty else { continue }
                 for recipient in fallbackRecipients {
@@ -2173,7 +2181,22 @@ public final class AppState {
 
     private static func forwardableBodyText(for message: Message) -> String {
         let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
+        guard !trimmed.isEmpty else {
+            if message.providerID == .email,
+               let subject = message.subject?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !subject.isEmpty {
+                return subject
+            }
+            return ""
+        }
+        if message.providerID == .email {
+            let cleaned = ChatRowPreviewContent.stripHTMLPreview(trimmed)
+            if let subject = message.subject?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !subject.isEmpty {
+                return cleaned.isEmpty ? subject : "\(subject)\n\n\(cleaned)"
+            }
+            return cleaned
+        }
         if !message.attachments.isEmpty {
             let lower = trimmed.lowercased()
             let placeholders: Set<String> = [
@@ -3262,7 +3285,7 @@ public final class AppState {
                 self.rebuildSidebarConversations()
             }
             self.enqueueNativePersistence { [weak self] in
-                guard let self else { return }
+                guard self != nil else { return }
                 try? await store.updateConversationPresence(
                     accountID: accountID,
                     remoteID: chatRemoteID,
@@ -4339,7 +4362,7 @@ public final class AppState {
                 includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
                 options: [.skipsHiddenFiles]
             ) {
-                for case let fileURL as URL in enumerator {
+                while let fileURL = enumerator.nextObject() as? URL {
                     guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
                           values.isRegularFile == true,
                           let size = values.fileSize else { continue }

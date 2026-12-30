@@ -173,7 +173,18 @@ struct ForwardPickerSheet: View {
         for msg in forwardedMessages {
             let trimmed = msg.body.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                return trimmed
+                if msg.providerID == .email {
+                    let cleaned = ChatRowPreviewContent.stripHTMLPreview(trimmed)
+                    if !cleaned.isEmpty {
+                        return cleaned
+                    }
+                    if let subject = msg.subject?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !subject.isEmpty {
+                        return subject
+                    }
+                } else {
+                    return trimmed
+                }
             }
         }
         if let firstAtt = forwardedAttachments.first {
@@ -329,32 +340,7 @@ struct ForwardPickerSheet: View {
                 if sourceConversation != nil {
                     Toggle(
                         L("all incoming messages"),
-                        isOn: Binding(
-                            get: { autoForwardAllIncoming },
-                            set: { newValue in
-                                autoForwardAllIncoming = newValue
-                                guard let source = sourceConversation else { return }
-                                let rawChosen = selectedRecipients()
-                                guard !rawChosen.isEmpty else { return }
-                                Task {
-                                    var resolved: [Conversation] = []
-                                    for c in rawChosen {
-                                        resolved.append(await appState.ensureForwardRecipientConversation(c))
-                                    }
-                                    if newValue {
-                                        await appState.addAutoForwardRules(from: source, to: resolved)
-                                        for c in resolved {
-                                            existingAutoForwardTargetKeys.insert(recipientTargetKey(c))
-                                        }
-                                    } else {
-                                        await appState.removeAutoForwardRules(from: source, to: resolved)
-                                        for c in resolved {
-                                            existingAutoForwardTargetKeys.remove(recipientTargetKey(c))
-                                        }
-                                    }
-                                }
-                            }
-                        )
+                        isOn: $autoForwardAllIncoming
                     )
                     #if os(macOS)
                     .toggleStyle(.checkbox)

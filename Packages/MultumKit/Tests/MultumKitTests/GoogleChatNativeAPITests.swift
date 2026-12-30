@@ -386,4 +386,33 @@ struct GoogleChatNativeAPITests {
         #expect(parsedMsg.body.contains("[CV_Itexus_Dmitry_K.docx](https://docs.google.com/document/d/doc-1)"))
         #expect(parsedMsg.body.contains("[CV_Itexus_Uladzislau_K.docx](https://drive.google.com/open?id=drive-file-2)"))
     }
+
+    @Test("Marks conversation unread when latest message from another user is newer than lastReadTime")
+    func unreadCountFallbackFromLastReadTime() throws {
+        func makeItem(lastReadTime: UInt64, reportedUnread: UInt64, latestTime: UInt64, senderID: String) throws -> [Any] {
+            var readState = GoogleChatWire.number(2, lastReadTime)
+            if reportedUnread > 0 { readState += GoogleChatWire.number(4, reportedUnread) }
+            let sender = GoogleChatWire.bytes(1, GoogleChatWire.string(1, senderID))
+            let latest = GoogleChatWire.bytes(2, sender) + GoogleChatWire.number(3, latestTime) + GoogleChatWire.string(10, "Hello")
+            let item = GoogleChatWire.bytes(4, readState) + GoogleChatWire.bytes(13, latest)
+            let decoded = try GoogleChatProtoResponse.decode(GoogleChatWire.bytes(4, item), endpoint: "paginated_world")
+            return GoogleChatWire.array(GoogleChatWire.array(decoded, 4), 1)
+        }
+
+        // Reported unread count takes precedence.
+        let withReported = try makeItem(lastReadTime: 100, reportedUnread: 3, latestTime: 200, senderID: "nikita")
+        #expect(GoogleChatNativeAPI.unreadCount(readState: GoogleChatWire.array(withReported, 4), latest: GoogleChatWire.array(withReported, 13), ownID: "self") == 3)
+
+        // Newer message from another participant with missing/zero field 4 counts as unread.
+        let newerFromOther = try makeItem(lastReadTime: 100, reportedUnread: 0, latestTime: 200, senderID: "nikita")
+        #expect(GoogleChatNativeAPI.unreadCount(readState: GoogleChatWire.array(newerFromOther, 4), latest: GoogleChatWire.array(newerFromOther, 13), ownID: "self") == 1)
+
+        // Newer message from self does not mark unread.
+        let newerFromSelf = try makeItem(lastReadTime: 100, reportedUnread: 0, latestTime: 200, senderID: "self")
+        #expect(GoogleChatNativeAPI.unreadCount(readState: GoogleChatWire.array(newerFromSelf, 4), latest: GoogleChatWire.array(newerFromSelf, 13), ownID: "self") == 0)
+
+        // Already-read message from another participant stays read.
+        let alreadyRead = try makeItem(lastReadTime: 200, reportedUnread: 0, latestTime: 200, senderID: "nikita")
+        #expect(GoogleChatNativeAPI.unreadCount(readState: GoogleChatWire.array(alreadyRead, 4), latest: GoogleChatWire.array(alreadyRead, 13), ownID: "self") == 0)
+    }
 }

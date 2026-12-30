@@ -207,8 +207,9 @@ public actor GoogleChatNativeAPI {
             let timestamp = GoogleChatWire.integer(latest,3)
             let sort = GoogleChatWire.integer(item,3)
             let presence: UserPresence = (!isGroup ? ids.first.flatMap { presences[$0] } : nil) ?? .unknown
+            let unreadCount = Self.unreadCount(readState: GoogleChatWire.array(item, 4), latest: latest, ownID: ownID)
             result.append(Conversation(accountID: account.id, providerID: .googleChat, remoteID: remote, title: title, subtitle: "Google Chat", isGroup: isGroup,
-                unreadCount: Int(GoogleChatWire.integer(GoogleChatWire.array(item,4),4)), lastMessageAt: Date(timeIntervalSince1970: Double(timestamp > 0 ? timestamp : sort)/1_000_000), lastMessagePreview: preview, presence: presence, participantCount: Self.completeParticipantCount(item)))
+                unreadCount: unreadCount, lastMessageAt: Date(timeIntervalSince1970: Double(timestamp > 0 ? timestamp : sort)/1_000_000), lastMessagePreview: preview, presence: presence, participantCount: Self.completeParticipantCount(item)))
         }
         let groups = result.indices.filter { result[$0].isGroup && result[$0].participantCount == nil }
         // Limit simultaneous roster requests; cached counts avoid reloading them on every sync.
@@ -222,6 +223,19 @@ public actor GoogleChatNativeAPI {
             }
         }
         return result.sorted { $0.lastMessageAt > $1.lastMessageAt }
+    }
+
+    // Derive unread count from readState field 4 when present; fall back to
+    // comparing last_read_time (field 2) against the latest message from another user.
+    static func unreadCount(readState: [Any], latest: [Any], ownID: String) -> Int {
+        let reported = Int(max(0, GoogleChatWire.integer(readState, 4)))
+        if reported > 0 { return reported }
+        let lastReadTime = GoogleChatWire.integer(readState, 2)
+        let latestTimestamp = GoogleChatWire.integer(latest, 3)
+        guard lastReadTime > 0, latestTimestamp > lastReadTime else { return 0 }
+        let latestSenderID = GoogleChatWire.string(GoogleChatWire.array(GoogleChatWire.array(latest, 2), 1), 1)
+        if !latestSenderID.isEmpty, latestSenderID == ownID { return 0 }
+        return 1
     }
 
     // Wire layout: https://github.com/mautrix/googlechat/blob/master/maugclib/googlechat.proto

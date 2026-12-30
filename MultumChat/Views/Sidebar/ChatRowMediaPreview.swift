@@ -35,7 +35,7 @@ struct ChatRowPreviewContent: View {
         return cache
     }()
 
-    private static func stripHTMLPreview(_ raw: String) -> String {
+    static func stripHTMLPreview(_ raw: String) -> String {
         let cacheKey = raw as NSString
         if let cached = htmlPreviewCache.object(forKey: cacheKey) {
             return cached as String
@@ -74,11 +74,52 @@ struct ChatRowPreviewContent: View {
             return ""
         }
         let entities: [(String, String)] = [
-            ("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
-            ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'")
+            ("&nbsp;", " "), ("&zwnj;", " "), ("&zwj;", " "), ("&shy;", ""),
+            ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
+            ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
+            ("&mdash;", "—"), ("&ndash;", "–"), ("&hellip;", "…"),
+            ("&copy;", "©"), ("&reg;", "®"), ("&trade;", "™"),
+            ("&laquo;", "«"), ("&raquo;", "»"),
+            ("&lsquo;", "‘"), ("&rsquo;", "’"),
+            ("&ldquo;", "“"), ("&rdquo;", "”"),
+            ("&bull;", "•"), ("&middot;", "·")
         ]
         for (entity, replacement) in entities {
-            text = text.replacingOccurrences(of: entity, with: replacement)
+            text = text.replacingOccurrences(of: entity, with: replacement, options: .caseInsensitive)
+        }
+        // Decode numeric decimal (&#8199;) and hex (&#xa0;) HTML entities.
+        if text.contains("&#"),
+           let regex = try? NSRegularExpression(pattern: "&#(?:[xX]([0-9a-fA-F]+)|(\\d+));") {
+            let ns = NSMutableString(string: text)
+            let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            for match in matches.reversed() {
+                let codePoint: UInt32?
+                if match.range(at: 1).location != NSNotFound {
+                    let hex = ns.substring(with: match.range(at: 1))
+                    codePoint = UInt32(hex, radix: 16)
+                } else if match.range(at: 2).location != NSNotFound {
+                    let dec = ns.substring(with: match.range(at: 2))
+                    codePoint = UInt32(dec, radix: 10)
+                } else {
+                    codePoint = nil
+                }
+                guard let cp = codePoint else { continue }
+                let replacement: String
+                switch cp {
+                case 0x00A0, 0x2000...0x200A, 0x202F, 0x205F, 0x3000:
+                    replacement = " "
+                case 0x00AD, 0x200B...0x200F, 0x202A...0x202E, 0x2060, 0xFEFF:
+                    replacement = ""
+                default:
+                    if let scalar = UnicodeScalar(cp) {
+                        replacement = String(scalar)
+                    } else {
+                        continue
+                    }
+                }
+                ns.replaceCharacters(in: match.range, with: replacement)
+            }
+            text = ns as String
         }
         let result = text
             .components(separatedBy: .whitespacesAndNewlines)

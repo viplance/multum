@@ -199,7 +199,7 @@ final class FacebookWebRecoverySession: NSObject, WebAccountRecoverySession, WKS
                 isWorking = false
                 isComplete = true
                 status = "History restored and checked (\(count) messages). Click Done to sync."
-                webView.evaluateJavaScript("window.__multumMessengerHistoryRecovery?.stop()", completionHandler: nil)
+                _ = try? await webView.evaluateJavaScript("window.__multumMessengerHistoryRecovery?.stop()")
             } catch {
                 guard !invalidated else { return }
                 isWorking = false

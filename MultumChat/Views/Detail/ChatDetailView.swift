@@ -891,7 +891,7 @@ struct ChatDetailView: View {
             if let buttonRows = msg.buttons, !buttonRows.isEmpty {
                 MessageButtonGridView(
                     rows: buttonRows,
-                    accentColor: Color(hex: (isJoined ? msgDesc?.brandColorHex : descriptor?.brandColorHex) ?? "#26A5E4") ?? .blue
+                    accentColor: Color(hex: (isJoined ? msgDesc?.brandColorHex : descriptor?.brandColorHex) ?? "#26A5E4")
                 ) { button in
                     Task {
                         await appState.pressBotButton(

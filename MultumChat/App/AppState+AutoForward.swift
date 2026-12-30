@@ -119,7 +119,7 @@ extension AppState {
                         try? await store.appendForwardLog(messageID: msg.id, targetKey: targetKey)
                     }
 
-                    await MainActor.run {
+                    _ = await MainActor.run {
                         Self.inFlightAutoForwards.remove(inFlightKey)
                     }
                 }
