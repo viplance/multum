@@ -3,7 +3,7 @@
 - **Product**: Multum Chat
 - **Platforms**: macOS 15+ (Universal: Apple Silicon & Intel), iOS 18+
 - **Bundle Identifier**: `enotix.MultumChat`
-- **Status**: Approved / Updated v1.1 (2026-12-15)
+- **Status**: Approved / Updated v1.2 (2026-12-30)
 
 ---
 
@@ -110,10 +110,28 @@ Multum Chat consolidates personal and work communications across major messaging
 - **Voice Messages**: Audio voice notes render with a waveform playback bar (`VoiceMessagePlayer`) and one-tap **on-device speech transcription** (`VoiceTranscriptionService` using Apple `Speech` + `NaturalLanguage`).
 
 ### FR-11: Modular Extensibility (Future Messengers e.g. Slack)
-- Adding a new messenger (such as **Slack**, Discord, Signal, or iMessage bridge) must require:
+- Adding a new messenger (such as **Slack**, Discord, Signal, BiP, or iMessage bridge) must require:
   - Creating one isolated provider module conforming to `MessengerProvider`.
   - Registering it in `ProviderBootstrap`.
   - Zero modifications to `MultumCore`, `SQLiteStore`, or SwiftUI view switch statements.
+
+### FR-12: Message Translation & Auto-Translation
+- **Manual Translation**: Users can translate individual messages (including emails in `EmailThreadView`) from the message context menu via Apple's on-device `Translation` framework, with `Show Original` / `Show Translation` toggles.
+- **Per-Chat Auto-Translation**: Users can enable/configure a source and target language pair per conversation (`ChatAutoTranslateSheet` popover) persisted in SQLite (`autoTranslateLanguage`). `ChatAutoTranslationWorker` translates incoming messages in the background and caches translations locally.
+- **HTML-Preserving Email Translation**: HTML emails are translated node-by-node (`HTMLTranslator`) so tags, styles, images, and layout remain intact like browser page translation. Email subjects are translated alongside message bodies and shown in the thread header unless `Show Original` is selected.
+
+### FR-13: Forwarding, Drag-and-Drop & Auto-Forward Rules
+- **`ForwardPickerSheet`**: Multi-recipient forwarding dialog with provider filter chips, HTML-stripped email preview text (decoding named and numeric entities and removing zero-width padding), and an **"all incoming messages"** auto-forward checkbox whose rule changes persist only when clicking **Forward**.
+- **Drag-and-Drop Forwarding**: Messages and emails (both individual email cards and thread headers) can be dragged onto sidebar chat rows (including email and joined chats) and **favorite chat avatars** (`Shift` sends immediately).
+- **Source Attribution & Email Forward Rules**: Forwarded incoming messages include the source chat title at the beginning (`<source>:\n<body>`). Outgoing messages omit source attribution. Forwarding from **email → email** uses a standard email forward header (`---------- Forwarded message ----------`, `From:`, `Subject:`).
+- **Translated Forwarding**: When a message has a cached translation, forwarding and drag-and-drop use the translated body and translated subject by default.
+
+### FR-14: Calendar Reminders, Bot Interactions & Provider Enhancements
+- **Additional Providers**: Ongoing integration of **Slack**, **Discord**, and **BiP** (draft native protocol) alongside the 8 core platforms.
+- **Telegram Bots & Mini Apps**: Inline bot keyboard buttons and Web App (Mini App) support.
+- **Calendar & Reminders**: Background refresh of calendar events so reminders fire without opening the calendar popup; desaturated provider icons for past events.
+- **Teams & Reactions**: Multi-reaction flow, Teams reaction mapping, Teams sticker picker and rendering, meeting recap / Play cards, and channel thread replies with quotes.
+- **Read State & Mentions**: Authoritative email read-state sync from external clients and `@` badge for unread mentions and replies.
 
 ---
 
