@@ -14,6 +14,7 @@ struct ForwardPickerSheet: View {
     @State private var searchText = ""
     @State private var selectedProvider: ProviderID? = nil
     @State private var selectedRecipientIDs: Set<UUID> = []
+    @State private var customEmailConversations: [UUID: Conversation] = [:]
     @State private var autoForwardAllIncoming = false
     @State private var existingAutoForwardTargetKeys: Set<String> = []
     #if os(macOS)
@@ -31,13 +32,72 @@ struct ForwardPickerSheet: View {
         AutoForwardRule.targetKey(toProvider: conv.providerID, toID: conv.remoteID)
     }
 
+    private func selectedRecipients() -> [Conversation] {
+        var byID: [UUID: Conversation] = Dictionary(uniqueKeysWithValues: appState.conversations.map { ($0.id, $0) })
+        for (id, conv) in customEmailConversations {
+            byID[id] = conv
+        }
+        return selectedRecipientIDs.compactMap { byID[$0] }
+    }
+
     private func syncAutoForwardCheckbox() {
-        let chosen = appState.conversations.filter { selectedRecipientIDs.contains($0.id) }
+        let chosen = selectedRecipients()
         guard !chosen.isEmpty else {
             autoForwardAllIncoming = false
             return
         }
         autoForwardAllIncoming = chosen.allSatisfy { existingAutoForwardTargetKeys.contains(recipientTargetKey($0)) }
+    }
+
+    private var activeEmailAccounts: [Account] {
+        appState.accounts.filter { $0.isActive && $0.providerID == .email }
+    }
+
+    private var normalizedTypedEmail: String? {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: { $0.isWhitespace }),
+              let atIndex = trimmed.firstIndex(of: "@"),
+              atIndex == trimmed.lastIndex(of: "@"),
+              atIndex != trimmed.startIndex else {
+            return nil
+        }
+        let domain = trimmed[trimmed.index(after: atIndex)...]
+        guard domain.contains("."), !domain.hasPrefix("."), !domain.hasSuffix(".") else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private var emailRecipientCandidates: [Conversation] {
+        guard let email = normalizedTypedEmail,
+              selectedProvider == nil || selectedProvider == .email else {
+            return []
+        }
+        let remoteID = "sender:\(email)"
+        var candidates: [Conversation] = []
+        for account in activeEmailAccounts {
+            let existsInConversations = appState.conversations.contains { conv in
+                conv.accountID == account.id &&
+                (conv.remoteID.lowercased() == remoteID || conv.senderAddress?.lowercased() == email)
+            }
+            if existsInConversations { continue }
+            if let cached = customEmailConversations.values.first(where: {
+                $0.accountID == account.id && $0.remoteID.lowercased() == remoteID
+            }) {
+                candidates.append(cached)
+            } else {
+                candidates.append(Conversation(
+                    accountID: account.id,
+                    providerID: .email,
+                    remoteID: remoteID,
+                    title: email,
+                    senderAddress: email,
+                    isGroup: false
+                ))
+            }
+        }
+        return candidates
     }
 
     private var connectedDescriptors: [ProviderDescriptor] {
@@ -77,11 +137,15 @@ struct ForwardPickerSheet: View {
                 .contains(where: { $0.hasPrefix(lowerQuery) })
             if hasWordPrefixMatch {
                 if isFav { favPrefixMatches.append(conv) } else { prefixMatches.append(conv) }
-            } else if matcher.matches(conv.title) {
+            } else if matcher.matches(conv.title) || (conv.senderAddress?.lowercased().contains(lowerQuery) == true) {
                 if isFav { favOtherMatches.append(conv) } else { otherMatches.append(conv) }
             }
         }
         return favPrefixMatches + favOtherMatches + prefixMatches + otherMatches
+    }
+
+    private var displayedConversations: [Conversation] {
+        emailRecipientCandidates + filteredConversations
     }
 
     private var forwardedMessages: [Message] {
@@ -179,7 +243,7 @@ struct ForwardPickerSheet: View {
 
             Divider()
 
-            if filteredConversations.isEmpty {
+            if displayedConversations.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "tray")
                         .font(.title2)
@@ -191,7 +255,7 @@ struct ForwardPickerSheet: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { scrollProxy in
-                    List(filteredConversations) { conv in
+                    List(displayedConversations) { conv in
                         let isSelected = selectedRecipientIDs.contains(conv.id)
                         let desc = appState.registry.descriptor(for: conv.providerID)
 
@@ -199,6 +263,9 @@ struct ForwardPickerSheet: View {
                             if isSelected {
                                 selectedRecipientIDs.remove(conv.id)
                             } else {
+                                if !appState.conversations.contains(where: { $0.id == conv.id }) {
+                                    customEmailConversations[conv.id] = conv
+                                }
                                 selectedRecipientIDs.insert(conv.id)
                             }
                             syncAutoForwardCheckbox()
@@ -220,10 +287,20 @@ struct ForwardPickerSheet: View {
                                         .offset(x: 2, y: 2)
                                 }
 
-                                Text(conv.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(conv.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    if let address = conv.senderAddress,
+                                       !address.isEmpty,
+                                       address.lowercased() != conv.title.lowercased() {
+                                        Text(address)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
 
                                 Spacer()
                             }
@@ -234,7 +311,7 @@ struct ForwardPickerSheet: View {
                     }
                     .listStyle(.plain)
                     .onChange(of: searchText) { _, _ in
-                        if let firstID = filteredConversations.first?.id {
+                        if let firstID = displayedConversations.first?.id {
                             scrollProxy.scrollTo(firstID, anchor: .top)
                         }
                     }
@@ -257,17 +334,21 @@ struct ForwardPickerSheet: View {
                             set: { newValue in
                                 autoForwardAllIncoming = newValue
                                 guard let source = sourceConversation else { return }
-                                let chosen = appState.conversations.filter { selectedRecipientIDs.contains($0.id) }
-                                guard !chosen.isEmpty else { return }
+                                let rawChosen = selectedRecipients()
+                                guard !rawChosen.isEmpty else { return }
                                 Task {
+                                    var resolved: [Conversation] = []
+                                    for c in rawChosen {
+                                        resolved.append(await appState.ensureForwardRecipientConversation(c))
+                                    }
                                     if newValue {
-                                        await appState.addAutoForwardRules(from: source, to: chosen)
-                                        for c in chosen {
+                                        await appState.addAutoForwardRules(from: source, to: resolved)
+                                        for c in resolved {
                                             existingAutoForwardTargetKeys.insert(recipientTargetKey(c))
                                         }
                                     } else {
-                                        await appState.removeAutoForwardRules(from: source, to: chosen)
-                                        for c in chosen {
+                                        await appState.removeAutoForwardRules(from: source, to: resolved)
+                                        for c in resolved {
                                             existingAutoForwardTargetKeys.remove(recipientTargetKey(c))
                                         }
                                     }
@@ -283,18 +364,24 @@ struct ForwardPickerSheet: View {
                     .fixedSize()
                 }
                 Button {
-                    let chosen = appState.conversations.filter { selectedRecipientIDs.contains($0.id) }
-                    if let source = sourceConversation {
-                        let shouldAutoForward = autoForwardAllIncoming
-                        Task {
+                    let rawChosen = selectedRecipients()
+                    let shouldAutoForward = autoForwardAllIncoming
+                    let source = sourceConversation
+                    let forwardAction = onForward
+                    Task {
+                        var resolved: [Conversation] = []
+                        for c in rawChosen {
+                            resolved.append(await appState.ensureForwardRecipientConversation(c))
+                        }
+                        if let source {
                             if shouldAutoForward {
-                                await appState.addAutoForwardRules(from: source, to: chosen)
+                                await appState.addAutoForwardRules(from: source, to: resolved)
                             } else {
-                                await appState.removeAutoForwardRules(from: source, to: chosen)
+                                await appState.removeAutoForwardRules(from: source, to: resolved)
                             }
                         }
+                        forwardAction(resolved)
                     }
-                    onForward(chosen)
                     dismiss()
                 } label: {
                     Label(

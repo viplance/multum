@@ -206,6 +206,9 @@ struct ChatDetailView: View {
                                 let baseSubj = EmailThreadingEngine.normalizedSubject(message.subject)
                                 draftSubject = baseSubj == "(no subject)" ? "" : "Re: \(baseSubj)"
                             },
+                            onForwardMessage: { message in
+                                pendingForwardPayload = ForwardDragPayload(messageIDs: [message.id], attachments: [])
+                            },
                             onDeleteMessage: { msg in
                                 Task { await appState.deleteMessage(msg) }
                             },

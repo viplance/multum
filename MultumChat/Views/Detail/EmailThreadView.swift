@@ -12,6 +12,7 @@ import UIKit
 struct EmailThreadView: View {
     let messages: [Message]
     let onReplyToMessage: (Message) -> Void
+    var onForwardMessage: ((Message) -> Void)? = nil
     var onDeleteMessage: ((Message) -> Void)? = nil
     var onDeleteThread: (([Message]) -> Void)? = nil
 
@@ -107,6 +108,16 @@ struct EmailThreadView: View {
                                                 .lineLimit(1)
                                         }
                                         Spacer()
+                                        if let onForwardMessage {
+                                            Button {
+                                                onForwardMessage(node.message)
+                                            } label: {
+                                                Label(L("Forward"), systemImage: "arrowshape.turn.up.right")
+                                                    .font(.caption)
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.mini)
+                                        }
                                         Button {
                                             onReplyToMessage(node.message)
                                         } label: {
@@ -133,6 +144,11 @@ struct EmailThreadView: View {
                                                 onReplyToMessage(node.message)
                                             }
                                         ]
+                                        if let onForwardMessage {
+                                            items.append(.action(title: L("Forward"), systemImage: "arrowshape.turn.up.right") {
+                                                onForwardMessage(node.message)
+                                            })
+                                        }
                                         if let onDeleteMessage {
                                             items += [.divider, .action(title: L("Delete Email"), systemImage: "trash", isDestructive: true) {
                                                 onDeleteMessage(node.message)
@@ -144,6 +160,11 @@ struct EmailThreadView: View {
                                         AnyView(Group {
                                             Button { onReplyToMessage(node.message) } label: {
                                                 Label(L("Reply"), systemImage: "arrowshape.turn.up.left")
+                                            }
+                                            if let onForwardMessage {
+                                                Button { onForwardMessage(node.message) } label: {
+                                                    Label(L("Forward"), systemImage: "arrowshape.turn.up.right")
+                                                }
                                             }
                                             if let onDeleteMessage {
                                                 Divider()
@@ -168,10 +189,19 @@ struct EmailThreadView: View {
                         onReactionUsed: nil,
                         macItems: {
                             if thread.nodes.count == 1, let message = thread.nodes.first?.message {
-                                guard let onDeleteMessage else { return [] }
-                                return [.action(title: L("Delete Email"), systemImage: "trash", isDestructive: true) {
-                                    onDeleteMessage(message)
-                                }]
+                                var items: [ContextMenuItemSpec] = []
+                                if let onForwardMessage {
+                                    items.append(.action(title: L("Forward"), systemImage: "arrowshape.turn.up.right") {
+                                        onForwardMessage(message)
+                                    })
+                                }
+                                if let onDeleteMessage {
+                                    if !items.isEmpty { items.append(.divider) }
+                                    items.append(.action(title: L("Delete Email"), systemImage: "trash", isDestructive: true) {
+                                        onDeleteMessage(message)
+                                    })
+                                }
+                                return items
                             }
                             guard thread.nodes.count > 1, let onDeleteThread else { return [] }
                             return [.action(title: L("Delete Email Thread"), systemImage: "trash", isDestructive: true) {
@@ -181,7 +211,13 @@ struct EmailThreadView: View {
                         fallbackMenu: {
                             AnyView(Group {
                                 if thread.nodes.count == 1, let message = thread.nodes.first?.message {
+                                    if let onForwardMessage {
+                                        Button { onForwardMessage(message) } label: {
+                                            Label(L("Forward"), systemImage: "arrowshape.turn.up.right")
+                                        }
+                                    }
                                     if let onDeleteMessage {
+                                        if onForwardMessage != nil { Divider() }
                                         Button(L("Delete Email"), systemImage: "trash", role: .destructive) {
                                             onDeleteMessage(message)
                                         }

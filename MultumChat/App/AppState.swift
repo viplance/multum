@@ -1946,6 +1946,20 @@ public final class AppState {
         )
     }
 
+    /// Ensures a recipient conversation exists in memory and SQLite (e.g. a newly entered email address).
+    public func ensureForwardRecipientConversation(_ conversation: Conversation) async -> Conversation {
+        if let existing = conversations.first(where: {
+            $0.accountID == conversation.accountID && $0.remoteID == conversation.remoteID
+        }) {
+            return existing
+        }
+        if let store {
+            try? await store.upsertConversation(conversation)
+        }
+        conversations.append(conversation)
+        return conversation
+    }
+
     public func forward(
         messageIDs: [UUID],
         attachmentRefs: [ForwardAttachmentRef],
