@@ -47,6 +47,17 @@ struct EmailThreadView: View {
         EmailThreadingEngine.buildThreads(from: messages)
     }
 
+    private func displayedSubject(for thread: EmailThread) -> String {
+        if let first = thread.nodes.first?.message,
+           let lang = first.translatedLanguage,
+           !showingOriginalMessages.contains(first.id),
+           let translated = UserDefaults.standard.string(forKey: "multum.translation.subject.\(first.id.uuidString).\(lang)"),
+           !translated.isEmpty {
+            return translated
+        }
+        return thread.subject
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
@@ -56,7 +67,7 @@ struct EmailThreadView: View {
                         HStack {
                             Image(systemName: "envelope.open.fill")
                                 .foregroundStyle(.blue)
-                            Text(thread.subject)
+                            Text(displayedSubject(for: thread))
                                 .font(.headline)
                             Spacer()
                             if thread.nodes.count > 1 {
@@ -66,6 +77,8 @@ struct EmailThreadView: View {
                             }
                         }
                         .padding(.bottom, 4)
+                        .contentShape(Rectangle())
+                        .draggable(ForwardDragPayload(messageIDs: thread.nodes.map(\.message.id), attachments: []).encodedString())
 
 
                         // Linked Reply Chain

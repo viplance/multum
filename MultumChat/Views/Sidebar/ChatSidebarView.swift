@@ -1,7 +1,10 @@
+import OSLog
 import SwiftUI
 import MultumCore
 import MultumProviders
 import UniformTypeIdentifiers
+
+private let forwardDropLog = Logger(subsystem: "enotix.MultumChat", category: "ForwardDrop")
 #if os(macOS)
 import AppKit
 #endif
@@ -1026,8 +1029,12 @@ private struct ForwardChatDropDelegate: DropDelegate {
         isTargeted = false
         let immediately = NSEvent.modifierFlags.contains(.shift)
         NSCursor.arrow.set()
+        let textProviders = info.itemProviders(for: [UTType.text, UTType.plainText, UTType.utf8PlainText])
         let fileProviders = info.itemProviders(for: [UTType.fileURL])
-        if !fileProviders.isEmpty, let onDropFiles {
+        forwardDropLog.info("performDrop chat row: textProviders=\(textProviders.count), fileProviders=\(fileProviders.count), immediately=\(immediately)")
+
+        let handleFiles = {
+            guard !fileProviders.isEmpty, let onDropFiles = self.onDropFiles else { return }
             let group = DispatchGroup()
             var urls: [URL] = []
             let lock = NSLock()
@@ -1053,16 +1060,30 @@ private struct ForwardChatDropDelegate: DropDelegate {
             group.notify(queue: .main) {
                 if !urls.isEmpty { onDropFiles(urls) }
             }
+        }
+
+        if let provider = textProviders.first, provider.canLoadObject(ofClass: NSString.self) {
+            provider.loadObject(ofClass: NSString.self) { value, error in
+                if let value = value as? String,
+                   let payload = ForwardDragPayload.decode(from: value) {
+                    forwardDropLog.info("performDrop chat row: decoded payload messageIDs=\(payload.messageIDs.count), attachments=\(payload.attachments.count), immediately=\(immediately)")
+                    Task { @MainActor in onDrop(payload, immediately) }
+                } else {
+                    if let error {
+                        forwardDropLog.warning("performDrop chat row: text loadObject error=\(error.localizedDescription), falling back to fileURL")
+                    }
+                    handleFiles()
+                }
+            }
             return true
         }
-        guard let provider = info.itemProviders(for: [UTType.text]).first,
-              provider.canLoadObject(ofClass: NSString.self) else { return false }
-        provider.loadObject(ofClass: NSString.self) { value, _ in
-            guard let raw = value as? String,
-                  let payload = ForwardDragPayload.decode(from: raw) else { return }
-            Task { @MainActor in onDrop(payload, immediately) }
+
+        if !fileProviders.isEmpty, onDropFiles != nil {
+            handleFiles()
+            return true
         }
-        return true
+        forwardDropLog.warning("performDrop chat row: no usable text or fileURL provider found")
+        return false
     }
 }
 #endif
@@ -1109,9 +1130,16 @@ private struct SidebarReorderDropDelegate: DropDelegate {
         #else
         let sendImmediately = false
         #endif
-        provider.loadObject(ofClass: NSString.self) { item, _ in
+        provider.loadObject(ofClass: NSString.self) { item, error in
+            if let error {
+                forwardDropLog.error("performDrop favorite: loadObject error=\(error.localizedDescription)")
+            }
             guard let raw = item as? String,
-                  let payload = ForwardDragPayload.decode(from: raw) else { return }
+                  let payload = ForwardDragPayload.decode(from: raw) else {
+                forwardDropLog.warning("performDrop favorite: failed to decode ForwardDragPayload")
+                return
+            }
+            forwardDropLog.info("performDrop favorite \(self.targetID): decoded messageIDs=\(payload.messageIDs.count), attachments=\(payload.attachments.count), immediately=\(sendImmediately)")
             Task { @MainActor in
                 onForwardDrop(payload, sendImmediately)
             }

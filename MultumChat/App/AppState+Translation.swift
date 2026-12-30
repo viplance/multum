@@ -149,6 +149,15 @@ struct ChatAutoTranslationWorker: View {
                         }
                         translatedBody = response.targetText
                     }
+                    if let message = appState.messages.first(where: { $0.id == current.messageID }),
+                       let subject = message.subject?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !subject.isEmpty {
+                        if let subjResp = try? await session.translate(subject),
+                           !subjResp.targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            let key = "multum.translation.subject.\(current.messageID.uuidString).\(current.targetCode)"
+                            UserDefaults.standard.set(subjResp.targetText, forKey: key)
+                        }
+                    }
                     try Task.checkCancellation()
                     guard request?.id == current.id,
                           appState.autoTranslateLanguage(for: conversationID) == current.targetCode else { return }

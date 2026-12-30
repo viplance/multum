@@ -2110,9 +2110,36 @@ public final class AppState {
         var resolvedURLs: [URL] = []
 
         for msg in orderedMessages {
-            let cleanBody = Self.forwardableBodyText(for: msg)
-            if !cleanBody.isEmpty {
-                textParts.append(cleanBody)
+            let rawBody = Self.forwardableBodyText(for: msg)
+            let formattedBody: String
+            if msg.isOutgoing {
+                formattedBody = rawBody
+            } else if msg.providerID == .email && targetConversation.providerID == .email {
+                let fromName = msg.senderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fromAddr = msg.senderAddress?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let fromLine: String
+                if !fromName.isEmpty && !fromAddr.isEmpty && fromName.lowercased() != fromAddr.lowercased() {
+                    fromLine = "\(fromName) <\(fromAddr)>"
+                } else {
+                    fromLine = fromName.isEmpty ? fromAddr : fromName
+                }
+                var header = "---------- Forwarded message ----------"
+                if !fromLine.isEmpty { header += "\nFrom: \(fromLine)" }
+                if let subj = msg.subject?.trimmingCharacters(in: .whitespacesAndNewlines), !subj.isEmpty {
+                    header += "\nSubject: \(subj)"
+                }
+                formattedBody = rawBody.isEmpty ? header : "\(header)\n\n\(rawBody)"
+            } else {
+                let sourceTitle = (conversations.first(where: { $0.id == msg.conversationID })?.title ?? msg.senderName)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !sourceTitle.isEmpty {
+                    formattedBody = rawBody.isEmpty ? sourceTitle : "\(sourceTitle):\n\(rawBody)"
+                } else {
+                    formattedBody = rawBody
+                }
+            }
+            if !formattedBody.isEmpty {
+                textParts.append(formattedBody)
             }
             for att in msg.attachments {
                 if let url = await resolveLocalFileURL(for: att, in: msg) {
@@ -2180,10 +2207,21 @@ public final class AppState {
     }
 
     private static func forwardableBodyText(for message: Message) -> String {
-        let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveBody = (message.translatedBody?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? message.translatedBody!
+            : message.body
+        let effectiveSubject: String? = {
+            if let lang = message.translatedLanguage,
+               let translatedSubj = UserDefaults.standard.string(forKey: "multum.translation.subject.\(message.id.uuidString).\(lang)"),
+               !translatedSubj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return translatedSubj.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return message.subject?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }()
+        let trimmed = effectiveBody.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             if message.providerID == .email,
-               let subject = message.subject?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let subject = effectiveSubject,
                !subject.isEmpty {
                 return subject
             }
@@ -2191,7 +2229,7 @@ public final class AppState {
         }
         if message.providerID == .email {
             let cleaned = ChatRowPreviewContent.stripHTMLPreview(trimmed)
-            if let subject = message.subject?.trimmingCharacters(in: .whitespacesAndNewlines),
+            if let subject = effectiveSubject,
                !subject.isEmpty {
                 return cleaned.isEmpty ? subject : "\(subject)\n\n\(cleaned)"
             }
