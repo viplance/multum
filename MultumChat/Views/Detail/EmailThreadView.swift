@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 import WebKit
 import MultumCore
 #if os(macOS)
@@ -18,6 +19,17 @@ struct EmailThreadView: View {
 
     @State private var expandedMessages: Set<UUID> = []
     @State private var expandableMessages: Set<UUID> = []
+    @State private var showingOriginalMessages: Set<UUID> = []
+    @State private var translationTargetMessage: Message?
+    @State private var showSystemTranslation = false
+
+    private func translatableText(for message: Message) -> String {
+        let cleaned = ChatRowPreviewContent.stripHTMLPreview(message.body)
+        if !cleaned.isEmpty {
+            return cleaned
+        }
+        return message.subject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
 
     private func expanded(_ id: UUID) -> Binding<Bool> {
         Binding(get: { expandedMessages.contains(id) }, set: { value in
@@ -94,10 +106,38 @@ struct EmailThreadView: View {
                                         }
                                     }
 
-                                    if EmailHTMLBodyView.looksLikeHTML(node.message.body) {
-                                        EmailHTMLBodyView(html: node.message.body, isExpanded: expanded(node.message.id), canExpand: expandable(node.message.id))
+                                    if let translated = node.message.translatedBody,
+                                       !translated.isEmpty,
+                                       !showingOriginalMessages.contains(node.message.id) {
+                                        if EmailHTMLBodyView.looksLikeHTML(translated) {
+                                            EmailHTMLBodyView(html: translated, isExpanded: expanded(node.message.id), canExpand: expandable(node.message.id))
+                                        } else {
+                                            EmailPlainTextBodyView(text: translated, isExpanded: expanded(node.message.id), canExpand: expandable(node.message.id))
+                                        }
+                                        Button {
+                                            showingOriginalMessages.insert(node.message.id)
+                                        } label: {
+                                            Label(L("Show Original"), systemImage: "text.bubble")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
                                     } else {
-                                        EmailPlainTextBodyView(text: node.message.body, isExpanded: expanded(node.message.id), canExpand: expandable(node.message.id))
+                                        if EmailHTMLBodyView.looksLikeHTML(node.message.body) {
+                                            EmailHTMLBodyView(html: node.message.body, isExpanded: expanded(node.message.id), canExpand: expandable(node.message.id))
+                                        } else {
+                                            EmailPlainTextBodyView(text: node.message.body, isExpanded: expanded(node.message.id), canExpand: expandable(node.message.id))
+                                        }
+                                        if let translated = node.message.translatedBody, !translated.isEmpty {
+                                            Button {
+                                                showingOriginalMessages.remove(node.message.id)
+                                            } label: {
+                                                Label(L("Show Translation"), systemImage: "translate")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
                                     }
 
                                     HStack {
@@ -134,6 +174,7 @@ struct EmailThreadView: View {
                                         .fill(node.message.isOutgoing ? Color.blue.opacity(0.10) : Color.secondary.opacity(0.08))
                                 )
                                 .contentShape(Rectangle())
+                                .draggable(ForwardDragPayload(messageIDs: [node.message.id], attachments: []).encodedString())
                                 .nativeReactionContextMenu(
                                     priority: 1,
                                     onReact: nil,
@@ -144,6 +185,24 @@ struct EmailThreadView: View {
                                                 onReplyToMessage(node.message)
                                             }
                                         ]
+                                        if let translated = node.message.translatedBody, !translated.isEmpty {
+                                            let isShowingOriginal = showingOriginalMessages.contains(node.message.id)
+                                            items.append(.action(
+                                                title: isShowingOriginal ? L("Show Translation") : L("Show Original"),
+                                                systemImage: isShowingOriginal ? "translate" : "text.bubble"
+                                            ) {
+                                                if isShowingOriginal {
+                                                    showingOriginalMessages.remove(node.message.id)
+                                                } else {
+                                                    showingOriginalMessages.insert(node.message.id)
+                                                }
+                                            })
+                                        } else {
+                                            items.append(.action(title: L("Translate"), systemImage: "translate") {
+                                                translationTargetMessage = node.message
+                                                showSystemTranslation = true
+                                            })
+                                        }
                                         if let onForwardMessage {
                                             items.append(.action(title: L("Forward"), systemImage: "arrowshape.turn.up.right") {
                                                 onForwardMessage(node.message)
@@ -160,6 +219,28 @@ struct EmailThreadView: View {
                                         AnyView(Group {
                                             Button { onReplyToMessage(node.message) } label: {
                                                 Label(L("Reply"), systemImage: "arrowshape.turn.up.left")
+                                            }
+                                            if let translated = node.message.translatedBody, !translated.isEmpty {
+                                                let isShowingOriginal = showingOriginalMessages.contains(node.message.id)
+                                                Button {
+                                                    if isShowingOriginal {
+                                                        showingOriginalMessages.remove(node.message.id)
+                                                    } else {
+                                                        showingOriginalMessages.insert(node.message.id)
+                                                    }
+                                                } label: {
+                                                    Label(
+                                                        isShowingOriginal ? L("Show Translation") : L("Show Original"),
+                                                        systemImage: isShowingOriginal ? "translate" : "text.bubble"
+                                                    )
+                                                }
+                                            } else {
+                                                Button {
+                                                    translationTargetMessage = node.message
+                                                    showSystemTranslation = true
+                                                } label: {
+                                                    Label(L("Translate"), systemImage: "translate")
+                                                }
                                             }
                                             if let onForwardMessage {
                                                 Button { onForwardMessage(node.message) } label: {
@@ -233,6 +314,14 @@ struct EmailThreadView: View {
                 }
             }
             .padding(16)
+        }
+        .background {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .translationPresentation(
+                    isPresented: $showSystemTranslation,
+                    text: translationTargetMessage.map { translatableText(for: $0) } ?? ""
+                )
         }
         .defaultScrollAnchor(.bottom)
     }

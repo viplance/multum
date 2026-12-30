@@ -138,16 +138,25 @@ struct ChatAutoTranslationWorker: View {
                             "\((current.sourceCode ?? "").uppercased()) → \(current.targetCode.uppercased()): "
                             + L("Download the selected language dictionaries in auto-translate settings.")])
                     }
-                    let response = try await session.translate(current.text)
+                    let translatedBody: String
+                    if EmailHTMLBodyView.looksLikeHTML(current.text) {
+                        translatedBody = try await HTMLTranslator.translateHTML(current.text, using: session)
+                    } else {
+                        let response = try await session.translate(current.text)
+                        guard MessageTranslationHelper.isSameLanguage(response.targetLanguage.languageCode?.identifier, current.targetCode),
+                              !response.targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                            throw TranslationError.internalError
+                        }
+                        translatedBody = response.targetText
+                    }
                     try Task.checkCancellation()
                     guard request?.id == current.id,
                           appState.autoTranslateLanguage(for: conversationID) == current.targetCode else { return }
-                    guard MessageTranslationHelper.isSameLanguage(response.targetLanguage.languageCode?.identifier, current.targetCode),
-                          !response.targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    guard !translatedBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         throw TranslationError.internalError
                     }
                     await appState.saveMessageTranslation(messageID: current.messageID,
-                        translatedBody: response.targetText, language: current.targetCode, sourceBody: current.text)
+                        translatedBody: translatedBody, language: current.targetCode, sourceBody: current.text)
                 } catch is CancellationError {
                     // Stop, language changes and leaving the chat cancel the current job.
                 } catch {
@@ -615,5 +624,118 @@ struct ChatAutoTranslateSheet: View {
         } else {
             translationConfig = TranslationSession.Configuration(source: sourceLang, target: targetLang)
         }
+    }
+}
+
+/// Translates only visible text nodes inside an HTML email while preserving tags,
+/// styles, scripts, comments, images, and layout verbatim.
+enum HTMLTranslator {
+    private static let rawBlockRegex = try? NSRegularExpression(
+        pattern: "<!--[\\s\\S]*?-->|<head\\b[^>]*>[\\s\\S]*?</head>|<style\\b[^>]*>[\\s\\S]*?</style>|<script\\b[^>]*>[\\s\\S]*?</script>|<[^>]+>",
+        options: [.caseInsensitive]
+    )
+
+    static func translateHTML(_ html: String, using session: TranslationSession) async throws -> String {
+        guard let regex = rawBlockRegex else { return html }
+        let ns = html as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        let matches = regex.matches(in: html, options: [], range: fullRange)
+
+        var segments: [String] = []
+        var translatableIndices: [Int] = []
+        var leadingSpaces: [Int: String] = [:]
+        var trailingSpaces: [Int: String] = [:]
+        var requests: [TranslationSession.Request] = []
+
+        var cursor = 0
+        for match in matches {
+            if match.range.location > cursor {
+                let textRange = NSRange(location: cursor, length: match.range.location - cursor)
+                let rawText = ns.substring(with: textRange)
+                let idx = segments.count
+                segments.append(rawText)
+                if let prepared = prepareTextNode(rawText) {
+                    translatableIndices.append(idx)
+                    leadingSpaces[idx] = prepared.leading
+                    trailingSpaces[idx] = prepared.trailing
+                    requests.append(TranslationSession.Request(
+                        sourceText: prepared.core,
+                        clientIdentifier: String(idx)
+                    ))
+                }
+            }
+            segments.append(ns.substring(with: match.range))
+            cursor = match.range.location + match.range.length
+        }
+
+        if cursor < ns.length {
+            let tailRange = NSRange(location: cursor, length: ns.length - cursor)
+            let rawText = ns.substring(with: tailRange)
+            let idx = segments.count
+            segments.append(rawText)
+            if let prepared = prepareTextNode(rawText) {
+                translatableIndices.append(idx)
+                leadingSpaces[idx] = prepared.leading
+                trailingSpaces[idx] = prepared.trailing
+                requests.append(TranslationSession.Request(
+                    sourceText: prepared.core,
+                    clientIdentifier: String(idx)
+                ))
+            }
+        }
+
+        guard !requests.isEmpty else { return html }
+
+        let responses = try await session.translations(from: requests)
+        for response in responses {
+            guard let idStr = response.clientIdentifier,
+                  let idx = Int(idStr),
+                  idx < segments.count else { continue }
+            let escaped = escapeHTML(response.targetText)
+            let leading = leadingSpaces[idx] ?? ""
+            let trailing = trailingSpaces[idx] ?? ""
+            segments[idx] = leading + escaped + trailing
+        }
+
+        return segments.joined()
+    }
+
+    private static func prepareTextNode(_ raw: String) -> (leading: String, core: String, trailing: String)? {
+        let decoded = decodeBasicEntities(raw)
+        let leadingEnd = decoded.firstIndex(where: { !$0.isWhitespace }) ?? decoded.endIndex
+        let leading = String(decoded[..<leadingEnd])
+        guard leadingEnd < decoded.endIndex else { return nil }
+
+        let trailingStart = decoded.lastIndex(where: { !$0.isWhitespace }).map { decoded.index(after: $0) } ?? decoded.endIndex
+        let trailing = String(decoded[trailingStart...])
+        let core = String(decoded[leadingEnd..<trailingStart])
+
+        // Skip nodes without letters (e.g. punctuation, prices, padding).
+        guard core.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else {
+            return nil
+        }
+        return (leading, core, trailing)
+    }
+
+    private static func decodeBasicEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        var out = text
+        let entities: [(String, String)] = [
+            ("&nbsp;", " "), ("&zwnj;", ""), ("&zwj;", ""), ("&shy;", ""),
+            ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
+            ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
+            ("&#8199;", " "), ("&#65279;", ""), ("&#xa0;", " "), ("&#160;", " ")
+        ]
+        for (entity, replacement) in entities {
+            out = out.replacingOccurrences(of: entity, with: replacement, options: .caseInsensitive)
+        }
+        return out
+    }
+
+    private static func escapeHTML(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 }

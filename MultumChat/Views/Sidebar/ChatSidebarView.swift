@@ -406,6 +406,12 @@ struct ChatSidebarView: View {
                                             .strokeBorder(ringColor, lineWidth: 2.5)
                                     }
                                 }
+                                .overlay {
+                                    if dropTargetedConversationID == fav.id {
+                                        Circle()
+                                            .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                                    }
+                                }
                                 .opacity(isDimmedBySelection ? 0.55 : 1.0)
                             }
                             .buttonStyle(.plain)
@@ -428,6 +434,23 @@ struct ChatSidebarView: View {
                                     onMove: { fromKey, toKey in
                                         withAnimation(.easeInOut(duration: 0.16)) {
                                             appState.favoriteChats.move(fromKey: fromKey, toKey: toKey)
+                                        }
+                                    },
+                                    onTargetChanged: { targeted in
+                                        if targeted {
+                                            dropTargetedConversationID = fav.id
+                                        } else if dropTargetedConversationID == fav.id {
+                                            dropTargetedConversationID = nil
+                                        }
+                                    },
+                                    onForwardDrop: { payload, sendImmediately in
+                                        Task {
+                                            await appState.stageForwardDraft(
+                                                messageIDs: payload.messageIDs,
+                                                attachmentRefs: payload.attachments,
+                                                into: fav,
+                                                sendImmediately: sendImmediately
+                                            )
                                         }
                                     }
                                 )
@@ -1049,18 +1072,50 @@ private struct SidebarReorderDropDelegate: DropDelegate {
     let getDraggingID: () -> String?
     let clearDragging: () -> Void
     let onMove: (String, String) -> Void
+    var onTargetChanged: ((Bool) -> Void)? = nil
+    var onForwardDrop: ((ForwardDragPayload, Bool) -> Void)? = nil
 
     func dropEntered(info: DropInfo) {
-        guard let fromID = getDraggingID(), fromID != targetID else { return }
-        onMove(fromID, targetID)
+        if let fromID = getDraggingID(), fromID != targetID {
+            onMove(fromID, targetID)
+        } else if getDraggingID() == nil, onForwardDrop != nil {
+            onTargetChanged?(true)
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        onTargetChanged?(false)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+        if getDraggingID() != nil {
+            return DropProposal(operation: .move)
+        }
+        return onForwardDrop != nil ? DropProposal(operation: .copy) : DropProposal(operation: .move)
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        clearDragging()
+        onTargetChanged?(false)
+        if getDraggingID() != nil {
+            clearDragging()
+            return true
+        }
+        guard let onForwardDrop,
+              let provider = info.itemProviders(for: [.text]).first else {
+            return false
+        }
+        #if os(macOS)
+        let sendImmediately = NSEvent.modifierFlags.contains(.shift)
+        #else
+        let sendImmediately = false
+        #endif
+        provider.loadObject(ofClass: NSString.self) { item, _ in
+            guard let raw = item as? String,
+                  let payload = ForwardDragPayload.decode(from: raw) else { return }
+            Task { @MainActor in
+                onForwardDrop(payload, sendImmediately)
+            }
+        }
         return true
     }
 }
