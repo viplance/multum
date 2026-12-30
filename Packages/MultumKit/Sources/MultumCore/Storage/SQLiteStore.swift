@@ -125,7 +125,7 @@ public actor SQLiteStore {
             SELECT id, conversation_id, account_id, provider_id, remote_id,
                    sender_id, sender_name, sender_address, body, subject,
                    timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-                   email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language
+                   email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language, buttons_json
             FROM messages WHERE account_id = ? AND remote_id = ? LIMIT 1;
             """)
         defer { sqlite3_finalize(stmt) }
@@ -286,6 +286,7 @@ public actor SQLiteStore {
             mentions_json TEXT,
             translated_body TEXT,
             translated_language TEXT,
+            buttons_json TEXT,
             forward_logs TEXT NOT NULL DEFAULT '[]',
             UNIQUE(account_id, remote_id)
         );
@@ -372,6 +373,9 @@ public actor SQLiteStore {
         }
         if !columns.contains("translated_language") {
             try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN translated_language TEXT;")
+        }
+        if !columns.contains("buttons_json") {
+            try executeRaw(db: db, sql: "ALTER TABLE messages ADD COLUMN buttons_json TEXT;")
         }
 
         var convStmt: OpaquePointer?
@@ -982,8 +986,8 @@ public actor SQLiteStore {
             id, conversation_id, account_id, provider_id, remote_id,
             sender_id, sender_name, sender_address, body, subject,
             timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language, buttons_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, remote_id) DO UPDATE SET
             body = excluded.body,
             subject = excluded.subject,
@@ -1003,7 +1007,8 @@ public actor SQLiteStore {
             is_edited = MAX(messages.is_edited, excluded.is_edited),
             mentions_json = CASE WHEN excluded.mentions_json IS NOT NULL THEN excluded.mentions_json WHEN excluded.body != messages.body THEN NULL ELSE messages.mentions_json END,
             translated_body = CASE WHEN excluded.translated_body IS NOT NULL THEN excluded.translated_body WHEN excluded.body != messages.body THEN NULL ELSE messages.translated_body END,
-            translated_language = CASE WHEN excluded.translated_language IS NOT NULL THEN excluded.translated_language WHEN excluded.body != messages.body THEN NULL ELSE messages.translated_language END;
+            translated_language = CASE WHEN excluded.translated_language IS NOT NULL THEN excluded.translated_language WHEN excluded.body != messages.body THEN NULL ELSE messages.translated_language END,
+            buttons_json = CASE WHEN excluded.buttons_json IS NOT NULL THEN excluded.buttons_json ELSE messages.buttons_json END;
         """
         let ftsDeleteSQL = "DELETE FROM messages_fts WHERE message_id = ?;"
         let ftsInsertSQL = "INSERT INTO messages_fts (message_id, conversation_id, sender_name, subject, body) VALUES (?, ?, ?, ?, ?);"
@@ -1102,7 +1107,8 @@ public actor SQLiteStore {
                 bindOptionalText(msgStmt, 25, try m.mentions.map { String(decoding: try encoder.encode($0), as: UTF8.self) })
                 bindOptionalText(msgStmt, 26, m.translatedBody)
                 bindOptionalText(msgStmt, 27, m.translatedLanguage)
-                sqlite3_bind_int(msgStmt, 28, replaceReactions ? 1 : 0)
+                bindOptionalText(msgStmt, 28, try m.buttons.map { String(decoding: try encoder.encode($0), as: UTF8.self) })
+                sqlite3_bind_int(msgStmt, 29, replaceReactions ? 1 : 0)
 
                 if sqlite3_step(msgStmt) != SQLITE_DONE {
                     throw SQLiteStoreError.stepFailed(lastErrorMessage())
@@ -1648,7 +1654,7 @@ public actor SQLiteStore {
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
                timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language, buttons_json
         FROM messages
         \(whereClause)
         ORDER BY timestamp DESC
@@ -1682,7 +1688,7 @@ public actor SQLiteStore {
         SELECT id, conversation_id, account_id, provider_id, remote_id,
                sender_id, sender_name, sender_address, body, subject,
                timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
-               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language, buttons_json
         FROM messages WHERE conversation_id IN (\(placeholders))\(cursor)
         ORDER BY timestamp DESC, id DESC LIMIT ?;
         """)
@@ -1797,6 +1803,7 @@ public actor SQLiteStore {
             let mentions = colText(stmt, 24).flatMap { try? decoder.decode([MessageMention].self, from: Data($0.utf8)) }
             let translatedBody = colText(stmt, 25)
             let translatedLanguage = colText(stmt, 26)
+            let buttons = colText(stmt, 27).flatMap { try? decoder.decode([[MessageButton]].self, from: Data($0.utf8)) }
 
             results.append(Message(
                 id: id,
@@ -1825,7 +1832,8 @@ public actor SQLiteStore {
                 isEdited: isEdited,
                 mentions: mentions,
                 translatedBody: translatedBody,
-                translatedLanguage: translatedLanguage
+                translatedLanguage: translatedLanguage,
+                buttons: buttons
             ))
         }
         return results

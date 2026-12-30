@@ -138,6 +138,15 @@ type reactionDTO struct {
 	Timestamp             int64  `json:"timestamp"`
 }
 
+type buttonDTO struct {
+	ID       string `json:"id"`
+	Text     string `json:"text"`
+	Kind     string `json:"kind"`
+	Data     string `json:"data,omitempty"`
+	URL      string `json:"url,omitempty"`
+	IsInline bool   `json:"isInline"`
+}
+
 type messageDTO struct {
 	RemoteID             string          `json:"remoteID"`
 	ConversationRemoteID string          `json:"conversationRemoteID"`
@@ -151,6 +160,7 @@ type messageDTO struct {
 	Attachments          []attachmentDTO `json:"attachments"`
 	Reactions            []reactionDTO   `json:"reactions"`
 	IsPinned             bool            `json:"isPinned"`
+	Buttons              [][]buttonDTO   `json:"buttons,omitempty"`
 }
 
 // TelegramClient wraps a single isolated native MTProto account session via gotd/td.
@@ -2553,6 +2563,11 @@ func (t *TelegramClient) convertMessage(
 		reactions = t.extractReactions(conversationRemoteID, msgRemoteID, rxns, entities)
 	}
 
+	var buttons [][]buttonDTO
+	if markup, hasMarkup := msg.GetReplyMarkup(); hasMarkup {
+		buttons = extractReplyMarkupButtons(msgRemoteID, markup)
+	}
+
 	return messageDTO{
 		RemoteID:             msgRemoteID,
 		ConversationRemoteID: conversationRemoteID,
@@ -2566,7 +2581,272 @@ func (t *TelegramClient) convertMessage(
 		Attachments:          attachments,
 		Reactions:            reactions,
 		IsPinned:             msg.Pinned,
+		Buttons:              buttons,
 	}, true
+}
+
+func extractReplyMarkupButtons(msgRemoteID string, markup tg.ReplyMarkupClass) [][]buttonDTO {
+	if markup == nil {
+		return nil
+	}
+	switch m := markup.(type) {
+	case *tg.ReplyInlineMarkup:
+		if len(m.Rows) == 0 {
+			return nil
+		}
+		var rows [][]buttonDTO
+		for rIdx, row := range m.Rows {
+			var dtoRow []buttonDTO
+			for cIdx, btn := range row.Buttons {
+				id := fmt.Sprintf("%s-btn-%d-%d", msgRemoteID, rIdx, cIdx)
+				switch b := btn.Type.(type) {
+				case *tg.InlineButtonTypeCallback:
+					dtoRow = append(dtoRow, buttonDTO{
+						ID:       id,
+						Text:     btn.Text,
+						Kind:     "callback",
+						Data:     base64.StdEncoding.EncodeToString(b.Data),
+						IsInline: true,
+					})
+				case *tg.InlineButtonTypeURL:
+					dtoRow = append(dtoRow, buttonDTO{
+						ID:       id,
+						Text:     btn.Text,
+						Kind:     "url",
+						URL:      b.URL,
+						IsInline: true,
+					})
+				case *tg.InlineButtonTypeWebView:
+					dtoRow = append(dtoRow, buttonDTO{
+						ID:       id,
+						Text:     btn.Text,
+						Kind:     "webApp",
+						URL:      b.URL,
+						IsInline: true,
+					})
+				case *tg.InlineButtonTypeSwitchInline:
+					dtoRow = append(dtoRow, buttonDTO{
+						ID:       id,
+						Text:     btn.Text,
+						Kind:     "switchInline",
+						Data:     b.Query,
+						IsInline: true,
+					})
+				default:
+					if btn.Text != "" {
+						dtoRow = append(dtoRow, buttonDTO{
+							ID:       id,
+							Text:     btn.Text,
+							Kind:     "unsupported",
+							IsInline: true,
+						})
+					}
+				}
+			}
+			if len(dtoRow) > 0 {
+				rows = append(rows, dtoRow)
+			}
+		}
+		return rows
+	case *tg.ReplyKeyboardMarkup:
+		if len(m.Rows) == 0 {
+			return nil
+		}
+		var rows [][]buttonDTO
+		for rIdx, row := range m.Rows {
+			var dtoRow []buttonDTO
+			for cIdx, btn := range row.Buttons {
+				id := fmt.Sprintf("%s-btn-%d-%d", msgRemoteID, rIdx, cIdx)
+				if btn.Text != "" {
+					dtoRow = append(dtoRow, buttonDTO{
+						ID:       id,
+						Text:     btn.Text,
+						Kind:     "reply",
+						IsInline: false,
+					})
+				}
+			}
+			if len(dtoRow) > 0 {
+				rows = append(rows, dtoRow)
+			}
+		}
+		return rows
+	default:
+		return nil
+	}
+}
+
+func (t *TelegramClient) botCallContext() (context.Context, tg.InputPeerClass, error) {
+	t.mu.RLock()
+	ctx := t.runCtx
+	connected := t.connected
+	t.mu.RUnlock()
+	if !connected || ctx == nil {
+		return nil, nil, errors.New("Telegram client is not connected")
+	}
+	return ctx, nil, nil
+}
+
+// PressCallbackButton invokes messages.getBotCallbackAnswer for an inline bot button.
+func (t *TelegramClient) PressCallbackButton(chatRemoteID string, msgID int, dataBase64 string) (string, error) {
+	ctx, _, err := t.botCallContext()
+	if err != nil {
+		return "", err
+	}
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		return "", fmt.Errorf("unknown Telegram peer: %s", chatRemoteID)
+	}
+	rawData, err := base64.StdEncoding.DecodeString(strings.TrimSpace(dataBase64))
+	if err != nil {
+		return "", fmt.Errorf("invalid callback data: %w", err)
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	ans, err := t.client.API().MessagesGetBotCallbackAnswer(reqCtx, &tg.MessagesGetBotCallbackAnswerRequest{
+		Peer:  peer,
+		MsgID: msgID,
+		Data:  rawData,
+	})
+	if err != nil {
+		return "", err
+	}
+	payload := struct {
+		Message string `json:"message,omitempty"`
+		Alert   bool   `json:"alert"`
+		URL     string `json:"url,omitempty"`
+	}{
+		Message: ans.Message,
+		Alert:   ans.Alert,
+		URL:     ans.URL,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+// RequestWebView opens a Telegram Mini App / WebView session for a bot and returns its authenticated URL.
+func (t *TelegramClient) RequestWebView(chatRemoteID string, rawURL string, platform string) (string, error) {
+	ctx, _, err := t.botCallContext()
+	if err != nil {
+		return "", err
+	}
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		return "", fmt.Errorf("unknown Telegram peer: %s", chatRemoteID)
+	}
+	var botUser tg.InputUserClass
+	switch p := peer.(type) {
+	case *tg.InputPeerUser:
+		botUser = &tg.InputUser{UserID: p.UserID, AccessHash: p.AccessHash}
+	default:
+		return "", errors.New("Web App is only supported for bot user chats")
+	}
+	if strings.TrimSpace(platform) == "" {
+		platform = "macos"
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	trimmedURL := strings.TrimSpace(rawURL)
+	var resultURL string
+	var queryID int64
+
+	if trimmedURL == "" {
+		res, err := t.client.API().MessagesRequestWebView(reqCtx, &tg.MessagesRequestWebViewRequest{
+			Peer:        peer,
+			Bot:         botUser,
+			Platform:    platform,
+			FromBotMenu: true,
+		})
+		if err != nil {
+			return "", err
+		}
+		resultURL = res.URL
+		queryID = res.QueryID
+	} else {
+		res, err := t.client.API().MessagesRequestWebView(reqCtx, &tg.MessagesRequestWebViewRequest{
+			Peer:     peer,
+			Bot:      botUser,
+			Platform: platform,
+			URL:      trimmedURL,
+		})
+		if err != nil {
+			simpleRes, simpleErr := t.client.API().MessagesRequestSimpleWebView(reqCtx, &tg.MessagesRequestSimpleWebViewRequest{
+				Bot:      botUser,
+				Platform: platform,
+				URL:      trimmedURL,
+			})
+			if simpleErr != nil {
+				return "", err
+			}
+			resultURL = simpleRes.URL
+		} else {
+			resultURL = res.URL
+			queryID = res.QueryID
+		}
+	}
+
+	payload := struct {
+		URL     string `json:"url"`
+		QueryID int64  `json:"queryID,omitempty"`
+	}{
+		URL:     resultURL,
+		QueryID: queryID,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+// GetBotMenuButton fetches the bot's configured Web App menu button, if any.
+func (t *TelegramClient) GetBotMenuButton(chatRemoteID string) (string, error) {
+	ctx, _, err := t.botCallContext()
+	if err != nil {
+		return "", err
+	}
+	peer, ok := t.lookupPeer(chatRemoteID)
+	if !ok {
+		return "{}", nil
+	}
+	inputUser, ok := peer.(*tg.InputPeerUser)
+	if !ok {
+		return "{}", nil
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	fullUser, err := t.client.API().UsersGetFullUser(reqCtx, &tg.InputUser{
+		UserID:     inputUser.UserID,
+		AccessHash: inputUser.AccessHash,
+	})
+	if err != nil {
+		return "", err
+	}
+	if botInfo, ok := fullUser.FullUser.GetBotInfo(); ok {
+		if btn, hasBtn := botInfo.GetMenuButton(); hasBtn {
+			if webBtn, isWeb := btn.(*tg.BotMenuButton); isWeb {
+				payload := struct {
+					Text string `json:"text"`
+					URL  string `json:"url"`
+				}{
+					Text: webBtn.Text,
+					URL:  webBtn.URL,
+				}
+				encoded, err := json.Marshal(payload)
+				if err != nil {
+					return "", err
+				}
+				return string(encoded), nil
+			}
+		}
+	}
+	return "{}", nil
 }
 
 func reactionEmojiString(r tg.ReactionClass) string {

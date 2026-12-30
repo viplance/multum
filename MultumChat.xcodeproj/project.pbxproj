@@ -21,13 +21,17 @@
 		111C5699B4639F89986167E8 /* CalendarAgendaModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D1CEDFE79020B73C772504F /* CalendarAgendaModel.swift */; };
 		150496297CF2C925CA2728EE /* ChatDetailView+Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00DEB2505BA98D53B43CEE4 /* ChatDetailView+Composer.swift */; };
 		15845AD0C4A387904737ABCF /* HoverTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E852F43A75C271DA6949516 /* HoverTooltip.swift */; };
+		161286DE99322C8B9D9D797F /* MessageButtonGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C94816436014E3EECD0DCF1 /* MessageButtonGridView.swift */; };
 		16AFF8E3B12FE967E588761D /* MultumSpinnerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A46859B801363652AF9D3A6 /* MultumSpinnerView.swift */; };
 		19007BED93B98A720073834C /* ChatDetailView+Header.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DF8BD1604ADFB031A0D07A1 /* ChatDetailView+Header.swift */; };
+		1A8D7266799D0ECEB54BAF2F /* TelegramWebAppSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F49A8B062362BA9179ABD0 /* TelegramWebAppSheet.swift */; };
 		1AAA6DD20E4DC8A91A4CFC0D /* VoiceMessagePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E73F58D99BB56602F98873 /* VoiceMessagePlayer.swift */; };
 		1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4113F543649CA585C831B8 /* MessageBubbleView.swift */; };
 		1F2EC9E2062A4CDCA8AC079A /* JoinContactsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19A24C8DBBF3FA59048823E /* JoinContactsSheet.swift */; };
 		2362B7DB1CE46222432B9249 /* MultumCore in Frameworks */ = {isa = PBXBuildFile; productRef = E93B9E1F3F3D8AC0985534B0 /* MultumCore */; };
 		2624FA755269DCF1EA103C33 /* WebAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294F14551B1BDAA596033223 /* WebAuthSheet.swift */; };
+		28A091EFBF7E477CC5075B98 /* TelegramWebAppSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F49A8B062362BA9179ABD0 /* TelegramWebAppSheet.swift */; };
+		2990F2C7A3DFCDFC17A343D4 /* MessageButtonGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C94816436014E3EECD0DCF1 /* MessageButtonGridView.swift */; };
 		2AC392CDAABA3332A91EDBB0 /* MessengerBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */; };
 		2B440B90B57CDD1FE25F1601 /* PopupHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58CB4F8CE9E5CC2BF6CB071E /* PopupHeaderView.swift */; };
 		2E5DDDD37B9645D530B84E1B /* AppState+Favorites.swift in Sources */ = {isa = PBXBuildFile; fileRef = E66DFF685763681ECE73973B /* AppState+Favorites.swift */; };
@@ -148,6 +152,7 @@
 		3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		426E984473B95004B771D27D /* AttachmentPreviewSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPreviewSheet.swift; sourceTree = "<group>"; };
 		45C195EF42F093922E357D12 /* pl */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pl; path = pl.lproj/Localizable.strings; sourceTree = "<group>"; };
+		45F49A8B062362BA9179ABD0 /* TelegramWebAppSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelegramWebAppSheet.swift; sourceTree = "<group>"; };
 		4E852F43A75C271DA6949516 /* HoverTooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverTooltip.swift; sourceTree = "<group>"; };
 		560C86F1B14D701B76A2729B /* ChatLayoutUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLayoutUITests.swift; sourceTree = "<group>"; };
 		5628FD310830D72267F65E3A /* LocalizationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizationManager.swift; sourceTree = "<group>"; };
@@ -175,6 +180,7 @@
 		955B13A38968506186732EC1 /* CalendarReminderPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarReminderPresenter.swift; sourceTree = "<group>"; };
 		955CCC48BE6D54163AFC743B /* RoundVideoAttachmentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoundVideoAttachmentView.swift; sourceTree = "<group>"; };
 		9B4605697A9D4FBE6C73C4B3 /* NativeProtocolManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeProtocolManager.swift; sourceTree = "<group>"; };
+		9C94816436014E3EECD0DCF1 /* MessageButtonGridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageButtonGridView.swift; sourceTree = "<group>"; };
 		A6229F7FD2433746FEE2334F /* AppState+Reactions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+Reactions.swift"; sourceTree = "<group>"; };
 		AA4D8DA553A33818894D5009 /* ForwardPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForwardPickerSheet.swift; sourceTree = "<group>"; };
 		AAEC884788C8AC3BBF238A6F /* MessengerBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessengerBadgeView.swift; sourceTree = "<group>"; };
@@ -287,8 +293,10 @@
 				F19A24C8DBBF3FA59048823E /* JoinContactsSheet.swift */,
 				8D8D18F236E9D048D1F54E48 /* LocationAttachmentView.swift */,
 				DE4113F543649CA585C831B8 /* MessageBubbleView.swift */,
+				9C94816436014E3EECD0DCF1 /* MessageButtonGridView.swift */,
 				F266A13D318C6122D2F9FD82 /* ReactionContextMenu.swift */,
 				955CCC48BE6D54163AFC743B /* RoundVideoAttachmentView.swift */,
+				45F49A8B062362BA9179ABD0 /* TelegramWebAppSheet.swift */,
 			);
 			path = Detail;
 			sourceTree = "<group>";
@@ -586,6 +594,7 @@
 				9E7FE62B770580925191F8C2 /* LocalizationManager.swift in Sources */,
 				CCAFDD1681A44399EF0234EB /* LocationAttachmentView.swift in Sources */,
 				77BF8FE8768CFDDBABDADF3F /* MessageBubbleView.swift in Sources */,
+				2990F2C7A3DFCDFC17A343D4 /* MessageButtonGridView.swift in Sources */,
 				ED5459B561B28F581CAF9D8B /* MessengerBadgeView.swift in Sources */,
 				DAA7ADD37DAB2931D70D743D /* MultumChatApp.swift in Sources */,
 				C254410673E266C6FC01F4EF /* MultumSpinnerView.swift in Sources */,
@@ -596,6 +605,7 @@
 				0852A25C3CC2C26244A0C2C0 /* RootSplitView.swift in Sources */,
 				A596CD6BBD22245D51F6EB38 /* RoundVideoAttachmentView.swift in Sources */,
 				B92DB8D6EE423558988174AD /* SettingsView.swift in Sources */,
+				28A091EFBF7E477CC5075B98 /* TelegramWebAppSheet.swift in Sources */,
 				0FC8E53EA0723DC74F409FFF /* VoiceMessagePlayer.swift in Sources */,
 				FD810A8BBBC5C00989B6219B /* VoiceTranscriptionService.swift in Sources */,
 				2624FA755269DCF1EA103C33 /* WebAuthSheet.swift in Sources */,
@@ -641,6 +651,7 @@
 				493BA6B8B0A5DE5895B18109 /* LocalizationManager.swift in Sources */,
 				4C25AC5E3D76E6F146D2FA9A /* LocationAttachmentView.swift in Sources */,
 				1CE8FAE9D46D92B7DBCB7B29 /* MessageBubbleView.swift in Sources */,
+				161286DE99322C8B9D9D797F /* MessageButtonGridView.swift in Sources */,
 				2AC392CDAABA3332A91EDBB0 /* MessengerBadgeView.swift in Sources */,
 				D2D777434B18C6B7400A491D /* MultumChatApp.swift in Sources */,
 				16AFF8E3B12FE967E588761D /* MultumSpinnerView.swift in Sources */,
@@ -651,6 +662,7 @@
 				5BDA7D6D8B2C359288271E74 /* RootSplitView.swift in Sources */,
 				3BC306C3001B4DF237083083 /* RoundVideoAttachmentView.swift in Sources */,
 				0FE58CC374EC2CF01D7DF6AC /* SettingsView.swift in Sources */,
+				1A8D7266799D0ECEB54BAF2F /* TelegramWebAppSheet.swift in Sources */,
 				1AAA6DD20E4DC8A91A4CFC0D /* VoiceMessagePlayer.swift in Sources */,
 				E083C1FEDC1793652B9A1E40 /* VoiceTranscriptionService.swift in Sources */,
 				3A834C15A3CF33D7E1EB87EB /* WebAuthSheet.swift in Sources */,

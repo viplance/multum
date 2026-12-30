@@ -146,6 +146,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
     public let mentions: [MessageMention]?
     public let translatedBody: String?
     public let translatedLanguage: String?
+    public let buttons: [[MessageButton]]?
 
     public init(
         id: UUID = UUID(),
@@ -175,7 +176,8 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         isEdited: Bool = false,
         mentions: [MessageMention]? = nil,
         translatedBody: String? = nil,
-        translatedLanguage: String? = nil
+        translatedLanguage: String? = nil,
+        buttons: [[MessageButton]]? = nil
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -205,6 +207,7 @@ public struct Message: Identifiable, Hashable, Codable, Sendable {
         self.mentions = mentions
         self.translatedBody = translatedBody
         self.translatedLanguage = translatedLanguage
+        self.buttons = buttons
     }
 
     /// Returns a copy with an updated cached translation while keeping all other fields unchanged.

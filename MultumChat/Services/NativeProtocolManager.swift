@@ -507,6 +507,53 @@ public final class NativeProtocolManager {
         }.value
     }
 
+    public func pressTelegramCallbackButton(
+        account: Account,
+        conversation: Conversation,
+        message: Message,
+        dataBase64: String
+    ) async throws -> TelegramNativeSession.BotCallbackAnswer {
+        guard let session = telegramSessions[account.id], session.isConnected else {
+            throw ProviderError.networkFailure("Telegram session is not connected yet.")
+        }
+        let chatRemoteID = conversation.remoteID
+        let messageRemoteID = message.remoteID
+        return try await Task.detached(priority: .userInitiated) {
+            try session.pressCallbackButton(
+                chatRemoteID: chatRemoteID,
+                messageRemoteID: messageRemoteID,
+                dataBase64: dataBase64
+            )
+        }.value
+    }
+
+    public func requestTelegramWebView(
+        account: Account,
+        conversation: Conversation,
+        url: String = ""
+    ) async throws -> TelegramNativeSession.WebViewSession {
+        guard let session = telegramSessions[account.id], session.isConnected else {
+            throw ProviderError.networkFailure("Telegram session is not connected yet.")
+        }
+        let chatRemoteID = conversation.remoteID
+        return try await Task.detached(priority: .userInitiated) {
+            try session.requestWebView(chatRemoteID: chatRemoteID, url: url)
+        }.value
+    }
+
+    public func getTelegramBotMenuButton(
+        account: Account,
+        conversation: Conversation
+    ) async throws -> TelegramNativeSession.BotMenuButton? {
+        guard let session = telegramSessions[account.id], session.isConnected else {
+            return nil
+        }
+        let chatRemoteID = conversation.remoteID
+        return try await Task.detached(priority: .utility) {
+            try session.getBotMenuButton(chatRemoteID: chatRemoteID)
+        }.value
+    }
+
     public func sendReaction(
         account: Account,
         conversation: Conversation,

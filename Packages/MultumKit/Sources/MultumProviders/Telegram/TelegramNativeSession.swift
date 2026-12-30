@@ -443,6 +443,61 @@ public final class TelegramNativeSession: @unchecked Sendable {
         return path
     }
 
+    public struct BotCallbackAnswer: Decodable, Sendable {
+        public let message: String?
+        public let alert: Bool
+        public let url: String?
+    }
+
+    public struct WebViewSession: Decodable, Sendable {
+        public let url: String
+        public let queryID: Int64?
+    }
+
+    public struct BotMenuButton: Decodable, Sendable {
+        public let text: String?
+        public let url: String?
+    }
+
+    public func pressCallbackButton(chatRemoteID: String, messageRemoteID: String, dataBase64: String) throws -> BotCallbackAnswer {
+        let trimmedID = messageRemoteID.hasPrefix("tg-") ? String(messageRemoteID.dropFirst(3)) : messageRemoteID
+        guard let msgInt = Int(trimmedID), msgInt > 0 else {
+            throw ProviderError.networkFailure("Invalid Telegram message ID for callback button.")
+        }
+        var callErr: NSError?
+        let json = client.pressCallbackButton(chatRemoteID, msgID: msgInt, dataBase64: dataBase64, error: &callErr)
+        if let callErr { throw callErr }
+        guard let data = json.data(using: .utf8) else {
+            return BotCallbackAnswer(message: nil, alert: false, url: nil)
+        }
+        return (try? JSONDecoder().decode(BotCallbackAnswer.self, from: data))
+            ?? BotCallbackAnswer(message: nil, alert: false, url: nil)
+    }
+
+    public func requestWebView(chatRemoteID: String, url: String = "", platform: String = "macos") throws -> WebViewSession {
+        var callErr: NSError?
+        let json = client.requestWebView(chatRemoteID, rawURL: url, platform: platform, error: &callErr)
+        if let callErr { throw callErr }
+        guard let data = json.data(using: .utf8),
+              let session = try? JSONDecoder().decode(WebViewSession.self, from: data),
+              !session.url.isEmpty else {
+            throw ProviderError.networkFailure("Telegram did not return a Web App URL.")
+        }
+        return session
+    }
+
+    public func getBotMenuButton(chatRemoteID: String) throws -> BotMenuButton? {
+        var callErr: NSError?
+        let json = client.getBotMenuButton(chatRemoteID, error: &callErr)
+        if let callErr { throw callErr }
+        guard let data = json.data(using: .utf8),
+              let button = try? JSONDecoder().decode(BotMenuButton.self, from: data),
+              let url = button.url, !url.isEmpty else {
+            return nil
+        }
+        return button
+    }
+
     public static func convertMessages(
         _ payloads: [NativeMessagePayload],
         accountID: UUID,

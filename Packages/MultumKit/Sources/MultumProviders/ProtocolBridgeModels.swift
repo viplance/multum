@@ -100,6 +100,40 @@ public struct NativeReceiptPayload: Decodable, Sendable {
     }
 }
 
+public struct NativeButtonPayload: Decodable, Sendable {
+    public let id: String
+    public let text: String
+    public let kind: String
+    public let data: String?
+    public let url: String?
+    public let isInline: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id, text, kind, data, url, isInline
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        self.text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "unsupported"
+        self.data = try c.decodeIfPresent(String.self, forKey: .data)
+        self.url = try c.decodeIfPresent(String.self, forKey: .url)
+        self.isInline = try c.decodeIfPresent(Bool.self, forKey: .isInline) ?? true
+    }
+
+    public func toMessageButton() -> MessageButton {
+        MessageButton(
+            id: id,
+            text: text,
+            kind: MessageButtonKind(rawValue: kind) ?? .unsupported,
+            data: data,
+            url: url,
+            isInline: isInline
+        )
+    }
+}
+
 public struct NativeMessagePayload: Decodable, Sendable {
     public let remoteID: String
     public let conversationRemoteID: String
@@ -116,9 +150,10 @@ public struct NativeMessagePayload: Decodable, Sendable {
     public let reactions: [NativeReactionPayload]
     public let isPinned: Bool
     public let isEdited: Bool
+    public let buttons: [[NativeButtonPayload]]
 
     private enum CodingKeys: String, CodingKey {
-        case remoteID, conversationRemoteID, senderID, senderName, body, timestamp, isOutgoing, deliveryStatus, replyToMessageID, replyToSenderName, replyToPreview, attachments, reactions, isPinned, isEdited
+        case remoteID, conversationRemoteID, senderID, senderName, body, timestamp, isOutgoing, deliveryStatus, replyToMessageID, replyToSenderName, replyToPreview, attachments, reactions, isPinned, isEdited, buttons
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,6 +173,7 @@ public struct NativeMessagePayload: Decodable, Sendable {
         self.reactions = try c.decodeIfPresent([NativeReactionPayload].self, forKey: .reactions) ?? []
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.isEdited = try c.decodeIfPresent(Bool.self, forKey: .isEdited) ?? false
+        self.buttons = try c.decodeIfPresent([[NativeButtonPayload]].self, forKey: .buttons) ?? []
     }
 }
 
@@ -290,7 +326,8 @@ enum NativePayloadDecoder {
                 attachments: atts,
                 reactions: reactions,
                 isPinned: dto.isPinned,
-                isEdited: dto.isEdited
+                isEdited: dto.isEdited,
+                buttons: dto.buttons.isEmpty ? nil : dto.buttons.map { row in row.map { $0.toMessageButton() } }
             )
         }
     }

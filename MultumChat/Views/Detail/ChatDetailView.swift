@@ -271,6 +271,22 @@ struct ChatDetailView: View {
                 .environment(appState)
         }
         #endif
+        .sheet(item: Bindable(appState).activeTelegramWebApp) { request in
+            TelegramWebAppSheet(request: request)
+        }
+        .alert(
+            "Bot Message",
+            isPresented: Binding(
+                get: { appState.botAlertMessage != nil },
+                set: { if !$0 { appState.botAlertMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                appState.botAlertMessage = nil
+            }
+        } message: {
+            Text(appState.botAlertMessage ?? "")
+        }
         .onChange(of: conversation.id) { _, _ in
             visibleReactions.removeAll()
             reactionRevealRequest = nil
@@ -794,7 +810,8 @@ struct ChatDetailView: View {
         let groupMessageIDs = Set(group.messages.map(\.id))
         let isJoined = appState.isJoinedConversation(conversation)
         let msgDesc = appState.registry.descriptor(for: msg.providerID)
-        MessageBubbleView(
+        VStack(alignment: msg.isOutgoing ? .trailing : .leading, spacing: 4) {
+            MessageBubbleView(
             message: msg,
             brandHex: (isJoined ? msgDesc?.brandColorHex : descriptor?.brandColorHex) ?? "#3B82F6",
             showSenderName: conversation.isGroup && !msg.isOutgoing,
@@ -868,6 +885,23 @@ struct ChatDetailView: View {
             showProviderBadge: isJoined,
             providerDescriptor: msgDesc
         )
+            if let buttonRows = msg.buttons, !buttonRows.isEmpty {
+                MessageButtonGridView(
+                    rows: buttonRows,
+                    accentColor: Color(hex: (isJoined ? msgDesc?.brandColorHex : descriptor?.brandColorHex) ?? "#26A5E4") ?? .blue
+                ) { button in
+                    Task {
+                        await appState.pressBotButton(
+                            conversation: conversation,
+                            message: msg,
+                            button: button
+                        )
+                    }
+                }
+                .frame(maxWidth: min(chatAreaWidth * 0.72, 420), alignment: msg.isOutgoing ? .trailing : .leading)
+                .padding(.horizontal, 12)
+            }
+        }
         .id(group.id)
         .onScrollVisibilityChange(threshold: 0.01) { visible in
             handleVisibilityChange(visible: visible, group: group)
