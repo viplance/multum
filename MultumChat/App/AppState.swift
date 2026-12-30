@@ -2024,9 +2024,27 @@ public final class AppState {
                 cleanBody = rawBody
             }
             if msg.attachments.isEmpty {
-                guard !cleanBody.isEmpty else { continue }
-                for recipient in fallbackRecipients {
-                    await sendMessage(text: cleanBody, targetConversation: recipient)
+                var inlineURLs: [URL] = []
+                if msg.providerID == .email && fallbackRecipients.contains(where: { $0.providerID != .email }) {
+                    let emailBody = (msg.translatedBody?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                        ? msg.translatedBody! : msg.body
+                    inlineURLs = await Self.downloadEmailInlineImages(from: emailBody)
+                }
+                if inlineURLs.isEmpty {
+                    guard !cleanBody.isEmpty else { continue }
+                    for recipient in fallbackRecipients {
+                        await sendMessage(text: cleanBody, targetConversation: recipient)
+                    }
+                } else {
+                    for recipient in fallbackRecipients {
+                        for (idx, fileURL) in inlineURLs.enumerated() {
+                            await sendAttachment(
+                                fileURL: fileURL,
+                                caption: idx == 0 ? cleanBody : "",
+                                targetConversation: recipient
+                            )
+                        }
+                    }
                 }
             } else {
                 var resolvedURLs: [URL] = []
@@ -2037,6 +2055,12 @@ public final class AppState {
                         resolvedURLCache[att.id] = url
                         resolvedURLs.append(url)
                     }
+                }
+                if msg.providerID == .email && fallbackRecipients.contains(where: { $0.providerID != .email }) {
+                    let emailBody = (msg.translatedBody?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                        ? msg.translatedBody! : msg.body
+                    let inlineURLs = await Self.downloadEmailInlineImages(from: emailBody)
+                    resolvedURLs.append(contentsOf: inlineURLs)
                 }
                 if resolvedURLs.isEmpty {
                     if !cleanBody.isEmpty {
@@ -2146,6 +2170,12 @@ public final class AppState {
                     resolvedURLs.append(url)
                 }
             }
+            if msg.providerID == .email && targetConversation.providerID != .email {
+                let emailBody = (msg.translatedBody?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? msg.translatedBody! : msg.body
+                let inlineURLs = await Self.downloadEmailInlineImages(from: emailBody)
+                resolvedURLs.append(contentsOf: inlineURLs)
+            }
         }
 
         var captionedMessageIDs = selectedMessageIDSet
@@ -2247,6 +2277,113 @@ public final class AppState {
             }
         }
         return trimmed
+    }
+
+    /// Extracts unique, non-tracking remote image URLs from an HTML email body.
+    static func extractRemoteImageURLs(from html: String) -> [URL] {
+        guard html.lowercased().contains("<img"),
+              let imgRegex = try? NSRegularExpression(pattern: "<img\\b[^>]*>", options: [.caseInsensitive]),
+              let srcRegex = try? NSRegularExpression(pattern: "\\bsrc\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: [.caseInsensitive]),
+              let dimRegex = try? NSRegularExpression(pattern: "\\b(width|height)\\s*=\\s*[\"']?(\\d+)[\"']?", options: [.caseInsensitive]) else {
+            return []
+        }
+
+        let nsHTML = html as NSString
+        let matches = imgRegex.matches(in: html, range: NSRange(location: 0, length: nsHTML.length))
+        var seen = Set<String>()
+        var result: [URL] = []
+
+        for match in matches {
+            let tag = nsHTML.substring(with: match.range)
+            let nsTag = tag as NSString
+
+            // Skip explicit 1x1 / 2x2 tracking pixels.
+            let dimMatches = dimRegex.matches(in: tag, range: NSRange(location: 0, length: nsTag.length))
+            var isTinyPixel = false
+            for dm in dimMatches where dm.numberOfRanges >= 3 {
+                if let value = Int(nsTag.substring(with: dm.range(at: 2))), value <= 2 {
+                    isTinyPixel = true
+                    break
+                }
+            }
+            if isTinyPixel { continue }
+
+            guard let srcMatch = srcRegex.firstMatch(in: tag, range: NSRange(location: 0, length: nsTag.length)) else {
+                continue
+            }
+            var rawURL: String?
+            for group in 1..<srcMatch.numberOfRanges {
+                let r = srcMatch.range(at: group)
+                if r.location != NSNotFound {
+                    rawURL = nsTag.substring(with: r)
+                    break
+                }
+            }
+            guard var urlString = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines), !urlString.isEmpty else {
+                continue
+            }
+            urlString = urlString.replacingOccurrences(of: "&amp;", with: "&")
+            let lower = urlString.lowercased()
+            guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else { continue }
+            if lower.contains("pixel") || lower.contains("spacer") || lower.contains("1x1")
+                || lower.contains("/open?") || lower.contains("/open.gif") || lower.contains("track.") {
+                continue
+            }
+            guard let url = URL(string: urlString), seen.insert(urlString).inserted else { continue }
+            result.append(url)
+        }
+        return result
+    }
+
+    /// Downloads remote images referenced in an HTML email body to temporary local files.
+    static func downloadEmailInlineImages(from html: String, maxCount: Int = 8) async -> [URL] {
+        let candidates = extractRemoteImageURLs(from: html)
+        guard !candidates.isEmpty else { return [] }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: config)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("multum-email-images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        var downloaded: [URL] = []
+        for url in candidates {
+            if downloaded.count >= maxCount { break }
+            do {
+                let (data, response) = try await session.data(from: url)
+                guard let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode),
+                      data.count >= 1024 else {
+                    continue
+                }
+                let mime = (http.mimeType ?? "").lowercased()
+                let ext: String
+                switch mime {
+                case "image/jpeg", "image/jpg": ext = "jpg"
+                case "image/png": ext = "png"
+                case "image/gif": ext = "gif"
+                case "image/webp": ext = "webp"
+                default:
+                    let pathExt = url.pathExtension.lowercased()
+                    if ["jpg", "jpeg", "png", "gif", "webp"].contains(pathExt) {
+                        ext = pathExt == "jpeg" ? "jpg" : pathExt
+                    } else if mime.hasPrefix("image/") {
+                        ext = "jpg"
+                    } else {
+                        continue
+                    }
+                }
+                let fileURL = tempDir.appendingPathComponent("\(UUID().uuidString).\(ext)")
+                try data.write(to: fileURL, options: .atomic)
+                downloaded.append(fileURL)
+            } catch {
+                continue
+            }
+        }
+        return downloaded
     }
 
     public func retryMessage(_ message: Message) async {
