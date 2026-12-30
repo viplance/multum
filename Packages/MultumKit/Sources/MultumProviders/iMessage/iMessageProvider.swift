@@ -81,7 +81,17 @@ public final class iMessageProvider: MessengerProvider, @unchecked Sendable {
                 FROM message m
                 JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
                 WHERE cmj.chat_id = c.ROWID
-            ) AS last_date
+            ) AS last_date,
+            (
+                SELECT COUNT(*)
+                FROM message m
+                JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+                WHERE cmj.chat_id = c.ROWID
+                  AND m.is_from_me = 0
+                  AND m.is_read = 0
+                  AND m.item_type = 0
+                  AND (COALESCE(m.text, '') != '' OR m.cache_has_attachments = 1)
+            ) AS unread_count
         FROM chat c
         WHERE c.chat_identifier IS NOT NULL AND c.chat_identifier != ''
         ORDER BY last_date DESC
@@ -102,6 +112,7 @@ public final class iMessageProvider: MessengerProvider, @unchecked Sendable {
             let style = sqlite3_column_int(stmt, 3)
             let lastText = Self.columnText(stmt, 4)
             let rawDate = sqlite3_column_int64(stmt, 5)
+            let unreadCount = Int(sqlite3_column_int64(stmt, 6))
             let lastDate = Self.dateFromAppleTimestamp(rawDate)
             let isGroup = style == 43 // 43 = group chat in chat.db
 
@@ -113,7 +124,7 @@ public final class iMessageProvider: MessengerProvider, @unchecked Sendable {
                     title: title.isEmpty ? identifier : title,
                     senderAddress: isGroup ? nil : identifier,
                     isGroup: isGroup,
-                    unreadCount: 0,
+                    unreadCount: max(0, unreadCount),
                     lastMessageAt: lastDate,
                     lastMessagePreview: lastText
                 )
