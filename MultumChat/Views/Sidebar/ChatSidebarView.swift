@@ -944,7 +944,7 @@ private struct ArchivedFolderRowView: View {
     }
 }
 
-private struct FilterChip: View {
+struct FilterChip: View {
     let title: String
     var colorHex: String? = nil
     let isSelected: Bool

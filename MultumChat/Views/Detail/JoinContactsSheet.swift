@@ -82,18 +82,34 @@ struct JoinContactsSheet: View {
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.12)))
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        providerChip(title: L("All"), colorHex: nil, isSelected: selectedProvider == nil) {
-                            selectedProvider = nil
-                        }
-                        ForEach(connectedDescriptors) { desc in
-                            providerChip(
-                                title: desc.shortName,
-                                colorHex: desc.brandColorHex,
-                                isSelected: selectedProvider == desc.id
-                            ) {
-                                selectedProvider = (selectedProvider == desc.id) ? nil : desc.id
+                HStack(spacing: 6) {
+                    FilterChip(
+                        title: L("All"),
+                        isSelected: selectedProvider == nil
+                    ) {
+                        selectedProvider = nil
+                    }
+                    .hoverTooltip(L("All chats"))
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(connectedDescriptors) { desc in
+                                let isSelected = selectedProvider == desc.id
+                                Button {
+                                    selectedProvider = isSelected ? nil : desc.id
+                                } label: {
+                                    MessengerBadgeView(
+                                        descriptor: desc,
+                                        fallbackID: desc.id,
+                                        size: 24,
+                                        isDimmed: appState.isProviderDisconnected(desc.id)
+                                    )
+                                    .saturation(selectedProvider == nil || isSelected ? 1.0 : 0.0)
+                                    .opacity(selectedProvider == nil || isSelected ? 1.0 : 0.65)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(desc.displayName)
+                                .hoverTooltip(desc.displayName)
                             }
                         }
                     }
@@ -197,23 +213,5 @@ struct JoinContactsSheet: View {
             .padding(.vertical, 12)
         }
         .frame(minWidth: 380, minHeight: 460)
-    }
-
-    private func providerChip(title: String, colorHex: String?, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(isSelected ? .semibold : .regular))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule().fill(
-                        isSelected
-                        ? (colorHex.map { Color(hex: $0) } ?? Color.accentColor)
-                        : Color.secondary.opacity(0.14)
-                    )
-                )
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-        }
-        .buttonStyle(.plain)
     }
 }
