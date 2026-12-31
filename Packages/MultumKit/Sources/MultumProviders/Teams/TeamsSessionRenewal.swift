@@ -18,7 +18,7 @@ public final class TeamsSessionRenewal {
     private var failures: [UUID: (token: String, date: Date, attempts: Int)] = [:]
     private static let baseBackoff: TimeInterval = 120
     private static let maxBackoff: TimeInterval = 1800
-    private static let proactiveRenewalWindow: TimeInterval = 1800
+    private static let proactiveRenewalWindow: TimeInterval = 3600
     typealias RenewalOperation = @MainActor @Sendable (Account, AccountCredentials, KeychainStore) async throws -> AccountCredentials
     private let renewalOperation: RenewalOperation?
 
@@ -178,7 +178,8 @@ public final class TeamsSessionRenewal {
         let originalExpired = Self.needsRenewal(originalSkype)
         var loggedDiagnostic = false
         var didReloadFromOrigin = false
-        let deadline = Date().addingTimeInterval(75)
+        let startedAt = Date()
+        let deadline = startedAt.addingTimeInterval(75)
         var elapsed = 0
         while Date() < deadline {
             try await Task.sleep(for: .seconds(2))
@@ -188,15 +189,16 @@ public final class TeamsSessionRenewal {
                 in: webView,
                 rejectingSkypeToken: originalExpired ? nil : originalSkype
             )
-            if !loggedDiagnostic && elapsed >= 8 {
+            let realElapsed = Int(Date().timeIntervalSince(startedAt))
+            if !loggedDiagnostic && realElapsed >= 8 {
                 loggedDiagnostic = true
                 let skypeFresh = tokens.skypeToken.map { !Self.needsRenewal($0) } ?? false
-                logger.info("Teams renewal probe (host=\(webView.url?.host ?? "nil", privacy: .public), hasSkype=\(tokens.skypeToken != nil), skypeTTL=\(Self.tokenTTLDescription(tokens.skypeToken), privacy: .public), skypeFresh=\(skypeFresh), hasMT=\(tokens.mtToken != nil), mtTTL=\(Self.tokenTTLDescription(tokens.mtToken), privacy: .public), hasGraph=\(tokens.graphToken != nil), chatsvc=\(tokens.chatsvcURL != nil), reloaded=\(didReloadFromOrigin))")
+                logger.info("Teams renewal probe (host=\(webView.url?.host ?? "nil", privacy: .public), hasSkype=\(tokens.skypeToken != nil), skypeTTL=\(Self.tokenTTLDescription(tokens.skypeToken), privacy: .public), skypeFresh=\(skypeFresh), hasMT=\(tokens.mtToken != nil), mtTTL=\(Self.tokenTTLDescription(tokens.mtToken), privacy: .public), hasGraph=\(tokens.graphToken != nil), chatsvc=\(tokens.chatsvcURL != nil), reloaded=\(didReloadFromOrigin), elapsed=\(realElapsed)s)")
             }
             guard let skype = tokens.skypeToken, !Self.needsRenewal(skype) else {
-                if !didReloadFromOrigin && elapsed >= 16 && !webView.isLoading {
+                if !didReloadFromOrigin && realElapsed >= 16 && !webView.isLoading {
                     didReloadFromOrigin = true
-                    logger.warning("Teams renewal stalled on Teams host without fresh skypeToken; calling reloadFromOrigin (host=\(webView.url?.host ?? "nil", privacy: .public), elapsed=\(elapsed)s)")
+                    logger.warning("Teams renewal stalled on Teams host without fresh skypeToken; calling reloadFromOrigin (host=\(webView.url?.host ?? "nil", privacy: .public), elapsed=\(realElapsed)s)")
                     webView.reloadFromOrigin()
                 }
                 continue
@@ -226,7 +228,8 @@ public final class TeamsSessionRenewal {
         let finalHost = webView.url?.host ?? "nil"
         let finalPath = webView.url?.path ?? ""
         let cookieCount = (await configuration.websiteDataStore.httpCookieStore.allCookies()).count
-        logger.warning("Teams silent session renewal timed out (host=\(finalHost, privacy: .public), path=\(finalPath, privacy: .public), loading=\(webView.isLoading), cookieCount=\(cookieCount), elapsed=\(elapsed)s, reloaded=\(didReloadFromOrigin)); interactive Microsoft sign-in may be required")
+        let totalElapsed = Int(Date().timeIntervalSince(startedAt))
+        logger.warning("Teams silent session renewal timed out (host=\(finalHost, privacy: .public), path=\(finalPath, privacy: .public), loading=\(webView.isLoading), cookieCount=\(cookieCount), elapsed=\(totalElapsed)s, reloaded=\(didReloadFromOrigin)); interactive Microsoft sign-in may be required")
         throw ProviderError.authenticationFailed("Teams could not renew the saved session automatically. Open Teams sign-in in Settings to continue.")
     }
 }
