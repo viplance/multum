@@ -36,11 +36,16 @@ public final class CalendarReminderPresenter {
     private var shownSoonIDs = Set<String>()
     private var shownOngoingIDs = Set<String>()
     private var activeReminders: [ReminderItem] = []
+    private var isUserInCall: (@MainActor (CalendarEvent) -> Bool)?
     #if os(macOS)
     private var panel: NSPanel?
     #endif
 
-    public func startMonitoring(eventsProvider: @escaping @MainActor () -> [CalendarEvent]) {
+    public func startMonitoring(
+        eventsProvider: @escaping @MainActor () -> [CalendarEvent],
+        isUserInCall: (@MainActor (CalendarEvent) -> Bool)? = nil
+    ) {
+        self.isUserInCall = isUserInCall
         timerTask?.cancel()
         timerTask = Task { [weak self] in
             while let self, !Task.isCancelled {
@@ -81,13 +86,18 @@ public final class CalendarReminderPresenter {
         let nonAllDay = events.filter { !$0.isAllDay && $0.end > now }
         var changed = false
 
-        // Drop reminders for events that have already ended.
+        // Drop reminders for events that have already ended or where the user is confirmed to be in this call.
         let beforeCount = activeReminders.count
-        activeReminders.removeAll { $0.event.end <= now }
+        activeReminders.removeAll { item in
+            item.event.end <= now || (item.event.joinURL != nil && (isUserInCall?(item.event) ?? false))
+        }
         if activeReminders.count != beforeCount { changed = true }
 
         // Upgrade or add events that have started (ongoing -> red).
         for event in nonAllDay where event.start <= now && !shownOngoingIDs.contains(event.id) {
+            if event.joinURL != nil && (isUserInCall?(event) ?? false) {
+                continue
+            }
             shownOngoingIDs.insert(event.id)
             shownSoonIDs.insert(event.id)
             if let idx = activeReminders.firstIndex(where: { $0.id == event.id }) {
@@ -102,6 +112,9 @@ public final class CalendarReminderPresenter {
         for event in nonAllDay {
             let until = event.start.timeIntervalSince(now)
             if until > 0 && until <= 15 * 60 && !shownSoonIDs.contains(event.id) {
+                if event.joinURL != nil && (isUserInCall?(event) ?? false) {
+                    continue
+                }
                 shownSoonIDs.insert(event.id)
                 activeReminders.append(ReminderItem(event: event, phase: .soon))
                 changed = true
