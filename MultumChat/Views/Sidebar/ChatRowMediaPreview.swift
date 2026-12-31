@@ -392,8 +392,8 @@ enum ChatRowThumbnailLoader {
     private static let maxPixel = 64 // 28pt @2x, rounded up
     nonisolated(unsafe) private static let cache: NSCache<NSString, CGImage> = {
         let c = NSCache<NSString, CGImage>()
-        c.countLimit = 500
-        c.totalCostLimit = 12 * 1024 * 1024
+        c.countLimit = 1000
+        c.totalCostLimit = 24 * 1024 * 1024
         return c
     }()
 

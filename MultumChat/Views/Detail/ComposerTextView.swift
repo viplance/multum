@@ -79,14 +79,39 @@ struct ComposerTextView: NSViewRepresentable {
         }
         // Centre a single line vertically inside the minimum height.
         let vInset = max(6, ((Self.minHeight - lineHeight) / 2).rounded(.down))
-        textView.textContainerInset = NSSize(width: Self.horizontalInset, height: vInset)
-        container.containerSize = NSSize(width: width - 2 * Self.horizontalInset, height: .greatestFiniteMagnitude)
-        layout.ensureLayout(for: container)
+        let desiredInset = NSSize(width: Self.horizontalInset, height: vInset)
+        let desiredContainerWidth = width - 2 * Self.horizontalInset
+        let insetChanged = textView.textContainerInset != desiredInset
+        let widthChanged = abs(container.containerSize.width - desiredContainerWidth) > 0.5
+        if insetChanged || widthChanged {
+            let savedOrigin = scroll.contentView.bounds.origin
+            if insetChanged {
+                textView.textContainerInset = desiredInset
+            }
+            if widthChanged {
+                container.containerSize = NSSize(width: desiredContainerWidth, height: .greatestFiniteMagnitude)
+            }
+            layout.ensureLayout(for: container)
+            if scroll.contentView.bounds.origin != savedOrigin {
+                scroll.contentView.scroll(to: savedOrigin)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        } else {
+            layout.ensureLayout(for: container)
+        }
         let used = max(layout.usedRect(for: container).height, lineHeight)
         let full = used + 2 * vInset
         let cap = lineHeight * CGFloat(Self.maxLines) + 2 * vInset
         let height = max(Self.minHeight, min(full, cap))
-        scroll.hasVerticalScroller = full > cap
+        let needsScroller = full > cap
+        if scroll.hasVerticalScroller != needsScroller {
+            let savedOrigin = scroll.contentView.bounds.origin
+            scroll.hasVerticalScroller = needsScroller
+            if scroll.contentView.bounds.origin != savedOrigin {
+                scroll.contentView.scroll(to: savedOrigin)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
         return CGSize(width: width, height: height)
     }
 
