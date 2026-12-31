@@ -237,6 +237,40 @@ public struct TeamsProvider: MessengerProvider, LiveMessageReceiving {
         )
     }
 
+    public func sendAttachment(
+        account: Account,
+        conversation: Conversation,
+        fileURL: URL,
+        caption: String,
+        replyTo: Message?,
+        subject: String?,
+        credentials: AccountCredentials
+    ) async throws -> Message {
+        if account.isDemo {
+            let filename = fileURL.lastPathComponent.isEmpty ? "Attachment" : fileURL.lastPathComponent
+            let attachment = MessageAttachment(
+                filename: filename,
+                mimeType: "application/octet-stream",
+                byteSize: 0,
+                localPath: fileURL.path
+            )
+            return Message(
+                conversationID: conversation.id,
+                accountID: account.id,
+                providerID: .teams,
+                remoteID: "teams-demo-\(UUID().uuidString)",
+                senderID: account.accountIdentifier,
+                senderName: "You",
+                body: caption,
+                timestamp: Date(),
+                isOutgoing: true,
+                replyToMessageID: replyTo?.remoteID,
+                attachments: [attachment]
+            )
+        }
+        throw ProviderError.protocolError("Sending attachments in Microsoft Teams is not supported yet.")
+    }
+
     public func initiateCall(account: Account, conversation: Conversation, mediaKind: CallMediaKind, credentials: AccountCredentials) async throws -> CallSession {
         CallSession(
             accountID: account.id,

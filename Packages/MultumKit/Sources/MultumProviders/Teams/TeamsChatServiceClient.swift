@@ -1347,6 +1347,16 @@ public enum TeamsChatServiceClient: Sendable {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let lower = src.lowercased()
             let lowerAttrs = attrs.lowercased()
+            let isEmoji = lowerAttrs.contains("schema.skype.com/emoji")
+                || lowerAttrs.contains("schema.skype.com/emoticon")
+                || lowerAttrs.contains("class=\"emoji")
+                || lowerAttrs.contains("class='emoji")
+                || lowerAttrs.contains("class=\"emoticon")
+                || lowerAttrs.contains("class='emoticon")
+                || lowerAttrs.contains("data-type=\"emoji\"")
+                || lowerAttrs.contains("data-type='emoji'")
+                || lower.contains("emoticon")
+                || lower.contains("emoji")
             let isSticker = lowerAttrs.contains("schema.skype.com/sticker")
                 || lowerAttrs.contains("class=\"sticker\"")
                 || lowerAttrs.contains("class='sticker'")
@@ -1360,8 +1370,7 @@ public enum TeamsChatServiceClient: Sendable {
                 || (isSticker && (lower.contains("static.teams.cdn.office.net") || lower.contains("statics.teams.cdn.office.net")))
             guard lower.hasPrefix("https://"),
                   isAllowedHost,
-                  !lower.contains("emoticon"),
-                  !lower.contains("emoji"),
+                  !isEmoji,
                   seen.insert(src).inserted else {
                 continue
             }
@@ -1808,9 +1817,32 @@ public enum TeamsChatServiceClient: Sendable {
     public static func stripHTML(_ html: String) -> String {
         guard !html.isEmpty else { return "" }
         var text = html
-            .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: "</p>", with: "\n", options: .caseInsensitive)
-            .replacingOccurrences(of: "</div>", with: "\n", options: .caseInsensitive)
+            .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "</(p|div|h[1-6]|tr|blockquote|pre)>", with: "\n", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "</li>", with: "\n", options: [.caseInsensitive])
+            .replacingOccurrences(of: "<li\\b[^>]*>", with: "• ", options: [.regularExpression, .caseInsensitive])
+
+        // Convert basic inline formatting tags to Markdown before stripping remaining HTML.
+        for (pattern, marker) in [
+            ("<(?:strong|b)\\b[^>]*>(.*?)</(?:strong|b)>", "**"),
+            ("<(?:em|i)\\b[^>]*>(.*?)</(?:em|i)>", "*"),
+            ("<(?:s|del|strike)\\b[^>]*>(.*?)</(?:s|del|strike)>", "~~"),
+            ("<code\\b[^>]*>(.*?)</code>", "`")
+        ] {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+                let ns = text as NSString
+                let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+                for match in matches.reversed() where match.numberOfRanges > 1 {
+                    let inner = ns.substring(with: match.range(at: 1))
+                    let trimmed = inner.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let replacement = trimmed.isEmpty ? inner : "\(marker)\(trimmed)\(marker)"
+                    if let range = Range(match.range, in: text) {
+                        text.replaceSubrange(range, with: replacement)
+                    }
+                }
+            }
+        }
+
         text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
         text = text
             .replacingOccurrences(of: "&amp;", with: "&")
@@ -1831,8 +1863,21 @@ public enum TeamsChatServiceClient: Sendable {
         let lines = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        return lines.joined(separator: "\n")
+        var collapsed: [String] = []
+        var lastWasEmpty = true
+        for line in lines {
+            if line.isEmpty {
+                if !lastWasEmpty {
+                    collapsed.append("")
+                    lastWasEmpty = true
+                }
+            } else {
+                collapsed.append(line)
+                lastWasEmpty = false
+            }
+        }
+        while collapsed.last == "" { collapsed.removeLast() }
+        return collapsed.joined(separator: "\n")
     }
 
     private static func replaceRegexMatches(

@@ -496,4 +496,26 @@ struct TeamsChatServiceTests {
         #expect(parsed["8:orgid:6"] == .offline)
     }
 
+    @Test("extractInlineImages ignores inline custom emoji imgs but keeps real images and stickers")
+    func extractInlineImagesIgnoresEmojis() {
+        let html = """
+        <p>Правки в 71, 80 и 94 внесены <img itemtype="http://schema.skype.com/Emoji" src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-eus-d19-5849b5d3bf713f4ef9b7b07716a12361/views/imgt2_anim" alt="check" /></p>
+        <p><img class="emoji" src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-eus-d19-11111111111111111111111111111111/views/imgt2_anim" /></p>
+        <p><img src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-eus-d19-22222222222222222222222222222222/views/imgt2" /></p>
+        """
+        let extracted = TeamsChatServiceClient.extractInlineImages(from: html)
+        #expect(extracted.count == 1)
+        #expect(extracted.first?.remotePayload == "https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-eus-d19-22222222222222222222222222222222/views/imgt2")
+    }
+
+    @Test("stripHTML preserves headings, list items, line breaks, and inline markdown formatting")
+    func stripHTMLPreservesFormatting() {
+        let html = "<h3>Регистрация ипотеки перед выплатой</h3><p>Нужно ли <strong>дожидаться</strong> официальной <em>регистрации</em>?</p><ul><li>Пункт 1</li><li>Пункт 2</li></ul>"
+        let stripped = TeamsChatServiceClient.stripHTML(html)
+        #expect(stripped.contains("Регистрация ипотеки перед выплатой\n"))
+        #expect(stripped.contains("**дожидаться**"))
+        #expect(stripped.contains("*регистрации*"))
+        #expect(stripped.contains("• Пункт 1\n• Пункт 2"))
+    }
+
 }

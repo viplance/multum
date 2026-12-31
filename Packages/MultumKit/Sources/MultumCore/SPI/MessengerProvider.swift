@@ -126,7 +126,11 @@ public extension MessengerProvider {
         conversation: Conversation,
         messages: [Message],
         credentials: AccountCredentials
-    ) async throws {}
+    ) async throws {
+        guard account.isDemo else {
+            throw ProviderError.unsupportedCapability("Deleting messages is not supported by \(descriptor.displayName).")
+        }
+    }
 
     func forwardMessages(
         account: Account,
@@ -144,7 +148,11 @@ public extension MessengerProvider {
         message: Message,
         pinned: Bool,
         credentials: AccountCredentials
-    ) async throws {}
+    ) async throws {
+        guard account.isDemo else {
+            throw ProviderError.unsupportedCapability("Pinning messages is not supported by \(descriptor.displayName).")
+        }
+    }
 
     func toggleReaction(
         account: Account,
@@ -175,6 +183,9 @@ public extension MessengerProvider {
         subject: String?,
         credentials: AccountCredentials
     ) async throws -> Message {
+        guard account.isDemo else {
+            throw ProviderError.protocolError("Sending attachments is not supported for \(descriptor.displayName) yet.")
+        }
         let filename = fileURL.lastPathComponent.isEmpty ? "Attachment" : fileURL.lastPathComponent
         let ext = fileURL.pathExtension
         let mimeType = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
