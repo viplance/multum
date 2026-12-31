@@ -37,6 +37,8 @@ struct SettingsView: View {
     @State private var isLoadingCache = false
     @State private var isClearingCache = false
     @State private var pendingCacheClear: CacheClearTarget?
+    @AppStorage(ChatMediaPreviewCache.maxDiskCacheMBKey) private var previewCacheMaxMB = ChatMediaPreviewCache.defaultMaxDiskCacheMB
+    @AppStorage(ChatMediaPreviewCache.maxDiskCacheAgeDaysKey) private var previewCacheMaxAgeDays = ChatMediaPreviewCache.defaultMaxDiskCacheAgeDays
 
     var body: some View {
         let content = VStack(spacing: 0) {
@@ -69,10 +71,12 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("")
+            #if !os(macOS)
             .sheet(isPresented: $showingAddAccount) {
                 AddAccountSheet()
                     .environment(appState)
             }
+            #endif
             .sheet(item: $editingAccount) { account in
                 AddAccountSheet(editingAccount: account)
                     .environment(appState)
@@ -141,6 +145,13 @@ struct SettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.green)
                 .accessibilityIdentifier("settingsAddAccountButton")
+                #if os(macOS)
+                .popover(isPresented: $showingAddAccount, arrowEdge: .bottom) {
+                    AddAccountSheet()
+                        .environment(appState)
+                        .frame(width: 480, height: 560)
+                }
+                #endif
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -366,6 +377,25 @@ struct SettingsView: View {
                     target: .sqlite
                 )
             }
+            Section(L("HEIC Preview Cache")) {
+                Stepper(
+                    "\(L("Max Size")): \(previewCacheMaxMB) MB",
+                    value: $previewCacheMaxMB,
+                    in: 64...2048,
+                    step: 64
+                )
+                Stepper(
+                    "\(L("Retention")): \(previewCacheMaxAgeDays) d",
+                    value: $previewCacheMaxAgeDays,
+                    in: 1...365,
+                    step: 1
+                )
+                Button(L("Prune Expired Previews")) {
+                    Task {
+                        await ChatMediaPreviewCache.shared.pruneDiskCache()
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .task {
@@ -386,6 +416,7 @@ struct SettingsView: View {
                         isClearingCache = true
                         switch target {
                         case .attachments:
+                            await ChatMediaPreviewCache.shared.clearCache()
                             await appState.clearAttachmentsCache()
                         case .sqlite:
                             await appState.clearSQLiteCache()

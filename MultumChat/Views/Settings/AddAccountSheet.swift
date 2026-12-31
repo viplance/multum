@@ -39,6 +39,9 @@ struct AddAccountSheet: View {
     @State private var browserIsSigningIn = false
     @State private var browserCoordinator = BrowserSignInCoordinator()
     @State private var browserTask: Task<Void, Never>?
+    #if os(macOS)
+    @State private var outsideClickMonitor: Any?
+    #endif
 
     private var browserProvider: (any BrowserAccountAuthenticating)? {
         appState.registry.provider(for: selectedProviderID) as? any BrowserAccountAuthenticating
@@ -62,15 +65,18 @@ struct AddAccountSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                #if os(macOS)
-                PopupHeaderView(title: editingAccount == nil ? L("Add Account") : L("Edit Account")) {
-                    dismiss()
+        VStack(spacing: 0) {
+            #if os(macOS)
+            PopupHeaderView(title: editingAccount == nil ? L("Add Account") : L("Edit Account")) {
+                if editingAccount == nil {
+                    appState.clearBufferedNativeEvents(for: draftAccountID)
+                    appState.nativeProtocols.disconnect(accountID: draftAccountID)
                 }
-                Divider()
-                #endif
-                Form {
+                dismiss()
+            }
+            Divider()
+            #endif
+            Form {
                 Section(L("Messenger Platform")) {
                     Picker(L("Service"), selection: $selectedProviderID) {
                         ForEach(descriptors) { desc in
@@ -247,30 +253,23 @@ struct AddAccountSheet: View {
 
             }
             .formStyle(.grouped)
-            }
-            .navigationTitle(editingAccount == nil ? "Add Account" : "Edit Account")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L("Cancel")) {
-                        if editingAccount == nil {
-                            appState.clearBufferedNativeEvents(for: draftAccountID)
-                            appState.nativeProtocols.disconnect(accountID: draftAccountID)
-                        }
-                        dismiss()
-                    }
-                    .accessibilityIdentifier("accountDraftCancelButton")
+            Divider()
+            HStack {
+                Spacer()
+                Button(
+                    editingAccount == nil
+                        ? (isSaving ? "Adding..." : "Add Account")
+                        : (isSaving ? "Saving..." : "Save Changes")
+                ) {
+                    saveAccount()
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(
-                        editingAccount == nil
-                            ? (isSaving ? "Adding..." : "Add Account")
-                            : (isSaving ? "Saving..." : "Save Changes")
-                    ) {
-                        saveAccount()
-                    }
-                    .disabled(!canSaveAccount || isSaving)
-                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSaveAccount || isSaving)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.bar)
+        }
             .sheet(item: $nativeAuthTarget) { target in
                 NativeProtocolAuthSheet(
                     accountID: target.id,
@@ -306,11 +305,29 @@ struct AddAccountSheet: View {
                     }
                 }
             }
-        }
         .onAppear {
             loadEditingAccountIfNeeded()
+            #if os(macOS)
+            if outsideClickMonitor == nil {
+                outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+                    if let window = event.window, window.attachedSheet != nil {
+                        dismiss()
+                    }
+                    return event
+                }
+            }
+            #endif
         }
-        .onDisappear { browserTask?.cancel(); browserCoordinator.cancel() }
+        .onDisappear {
+            browserTask?.cancel()
+            browserCoordinator.cancel()
+            #if os(macOS)
+            if let monitor = outsideClickMonitor {
+                NSEvent.removeMonitor(monitor)
+                outsideClickMonitor = nil
+            }
+            #endif
+        }
         .onChange(of: browserChoiceID) { _, _ in
             browserResult = nil; browserError = nil
             browserClientID = browserOption.flatMap { Bundle.main.object(forInfoDictionaryKey: $0.defaultClientIDKey) as? String } ?? ""
