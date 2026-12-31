@@ -31,6 +31,12 @@ public enum ConversationReadPolicy {
         if latestMessage.reactions.contains(where: { !$0.emoji.isEmpty && preview.contains($0.emoji) }) {
             return true
         }
+        // WhatsApp can also produce a sender-only preview like "Zeynep Yaren:" when the latest
+        // activity has no body text (e.g. a reaction or empty stub). If the latest message already
+        // has reactions displayed on screen, allow marking the conversation read.
+        if preview.hasSuffix(":"), !latestMessage.reactions.isEmpty {
+            return true
+        }
         return false
     }
 }
