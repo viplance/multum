@@ -29,7 +29,7 @@
    - [x] Выровнять фильтрацию `joinedGroups` по `activeAccountIDs` в обычном сайдбаре и поиске (`AppState.swift`, `AppState+Search.swift`).
    - [ ] Выделить общую модель сайдбара (список, поиск, избранное).
    - [ ] Выделить состояние открытого чата (история, пагинация, оптимистичные мутации, реакции).
-   - [ ] Вынести модуль перевода и HTML-обработчик из `AppState+Translation.swift`.
+   - [x] Вынести модуль перевода и HTML-обработчик из `AppState+Translation.swift` (вынесены типы в `TranslationSupport.swift` и SwiftUI-представления в `Views/Translation/ChatTranslationViews.swift`).
    - [ ] Оставить в `AppState` только сборку компонентов и общую навигацию.
 
 ## Критерии приёмки Этапа 1
