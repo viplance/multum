@@ -944,7 +944,7 @@ public final class AppState {
             let previousConversations = Dictionary(storedConversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var nextConversations = try await store.fetchConversations()
             for index in nextConversations.indices {
-                if let pending = pendingEmailReads[nextConversations[index].id],
+                if let pending = pendingReads[nextConversations[index].id],
                    nextConversations[index].lastMessageAt <= pending.latest {
                     nextConversations[index].unreadCount = 0
                 }
@@ -1182,67 +1182,84 @@ public final class AppState {
 
     // Keep an optimistic email receipt independent of chat selection and suppress
     // duplicate requests while its network acknowledgement is outstanding.
-    private var pendingEmailReads: [UUID: (unread: Int, latest: Date)] = [:]
+    private struct PendingRead {
+        let token: UUID
+        let unread: Int
+        let latest: Date
+        var followUp: Bool = false
+    }
+    private var pendingReads: [UUID: PendingRead] = [:]
 
     private func markVisibleConversationRead(force: Bool = false) async {
-        guard (force || isSelectedChatNearBottom), let conversation = selectedConversation,
-              ConversationReadPolicy.canMarkRead(conversation, messages: messages), let store else { return }
+        guard let conversation = selectedConversation,
+              conversation.unreadCount > 0,
+              let store else { return }
+        if !force {
+            guard isSelectedChatNearBottom,
+                  ConversationReadPolicy.canMarkRead(conversation, messages: messages) else { return }
+        }
+        let id = conversation.id
+        if var inFlight = pendingReads[id] {
+            inFlight.followUp = true
+            pendingReads[id] = inFlight
+            if let index = conversations.firstIndex(where: { $0.id == id }) {
+                conversations[index].unreadCount = 0
+            }
+            return
+        }
+        let token = UUID()
+        let previousUnread = conversation.unreadCount
+        let targetDate = conversation.lastMessageAt
         let displayed = messages
-        if conversation.providerID == .email,
-           let account = account(for: conversation.accountID), !account.isDemo,
-           let provider = registry.provider(for: account.providerID) {
-            guard conversation.unreadCount > 0, pendingEmailReads[conversation.id] == nil else { return }
-            let id = conversation.id
-            pendingEmailReads[id] = (conversation.unreadCount, conversation.lastMessageAt)
-            if let index = conversations.firstIndex(where: { $0.id == id }) { conversations[index].unreadCount = 0 }
-            let credentials = keychain.load(for: account.id)
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    try await store.markConversationRead(conversationID: id)
-                    try await provider.markConversationRead(account: account, conversation: conversation,
-                                                            messages: displayed, credentials: credentials)
-                    if let current = try await store.fetchConversations(accountID: account.id).first(where: { $0.id == id }),
-                       current.lastMessageAt <= conversation.lastMessageAt {
-                        try await store.markConversationRead(conversationID: id)
+        pendingReads[id] = PendingRead(token: token, unread: previousUnread, latest: targetDate)
+        if let index = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[index].unreadCount = 0
+        }
+        if messageRecoveryConversationID == id { messageRecoveryConversationID = nil }
+
+        let account = account(for: conversation.accountID)
+        let isDemo = account?.isDemo ?? true
+        let descriptor = account.flatMap { registry.descriptor(for: $0.providerID) }
+        let provider = account.flatMap { registry.provider(for: $0.providerID) }
+        let credentials = account.map { keychain.load(for: $0.id) }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await store.markConversationRead(conversationID: id, upTo: targetDate)
+                if !isDemo, let account, let descriptor {
+                    if descriptor.authStrategy == .qrOrPhone {
+                        self.nativeProtocols.markConversationRead(account: account, conversation: conversation, messages: displayed)
+                    } else if let provider, let credentials {
+                        try await provider.markConversationRead(account: account, conversation: conversation,
+                                                                messages: displayed, credentials: credentials)
+                        try? await store.markConversationRead(conversationID: id, upTo: targetDate)
                     }
-                    self.pendingEmailReads.removeValue(forKey: id)
-                } catch {
-                    let pending = self.pendingEmailReads[id]
-                    let stored = try? await store.fetchConversations(accountID: account.id).first(where: { $0.id == id })
-                    let unread = max(pending?.unread ?? conversation.unreadCount, stored?.unreadCount ?? 0)
+                }
+                let shouldFollowUp = self.pendingReads[id]?.token == token && (self.pendingReads[id]?.followUp ?? false)
+                if self.pendingReads[id]?.token == token {
+                    self.pendingReads.removeValue(forKey: id)
+                }
+                if shouldFollowUp, self.selectedConversationID == id,
+                   let current = self.conversations.first(where: { $0.id == id }),
+                   current.unreadCount > 0 {
+                    await self.markVisibleConversationRead(force: false)
+                }
+            } catch {
+                if self.pendingReads[id]?.token == token {
+                    let stored = try? await store.fetchConversations(accountID: conversation.accountID).first(where: { $0.id == id })
+                    let unread = max(previousUnread, stored?.unreadCount ?? 0)
                     try? await store.setConversationUnreadCount(conversationID: id, unreadCount: unread)
                     if let index = self.conversations.firstIndex(where: { $0.id == id }) {
                         self.conversations[index].unreadCount = unread
                     }
-                    self.pendingEmailReads.removeValue(forKey: id)
+                    self.pendingReads.removeValue(forKey: id)
+                }
+                if conversation.providerID == .email {
                     self.lastSyncBanner = "Email read status: \(error.localizedDescription)"
+                } else {
+                    print("[AppState] markConversationRead failed for \(conversation.providerID.rawValue): \(error.localizedDescription)")
                 }
-            }
-            return
-        }
-        let previousUnread = conversation.unreadCount
-        try? await store.markConversationRead(conversationID: conversation.id)
-        guard selectedConversationID == conversation.id else { return }
-        if let index = conversations.firstIndex(where: { $0.id == conversation.id }) { conversations[index].unreadCount = 0 }
-        if messageRecoveryConversationID == conversation.id { messageRecoveryConversationID = nil }
-        guard let account = account(for: conversation.accountID), !account.isDemo,
-              let descriptor = registry.descriptor(for: account.providerID) else { return }
-        if descriptor.authStrategy == .qrOrPhone {
-            nativeProtocols.markConversationRead(account: account, conversation: conversation, messages: displayed)
-        } else if let provider = registry.provider(for: account.providerID) {
-            do {
-                try await provider.markConversationRead(account: account, conversation: conversation, messages: displayed, credentials: keychain.load(for: account.id))
-            } catch {
-                if previousUnread > 0 {
-                    let stored = try? await store.fetchConversations(accountID: account.id).first(where: { $0.id == conversation.id })
-                    let unread = max(previousUnread, stored?.unreadCount ?? 0)
-                    try? await store.setConversationUnreadCount(conversationID: conversation.id, unreadCount: unread)
-                    if let index = conversations.firstIndex(where: { $0.id == conversation.id }) {
-                        conversations[index].unreadCount = unread
-                    }
-                }
-                print("[AppState] markConversationRead failed for \(account.providerID.rawValue): \(error.localizedDescription)")
             }
         }
     }

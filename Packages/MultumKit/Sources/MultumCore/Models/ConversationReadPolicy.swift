@@ -26,15 +26,17 @@ public enum ConversationReadPolicy {
             return true
         }
         // A reaction can bump lastMessageAt and replace lastMessagePreview (e.g. "sender: ❤️")
-        // without creating a new message row. If the latest message already has that reaction,
+        // without creating a new message row. If any displayed message already has that reaction,
         // it is visibly displayed on screen.
-        if latestMessage.reactions.contains(where: { !$0.emoji.isEmpty && preview.contains($0.emoji) }) {
+        if contentMessages.contains(where: { msg in
+            msg.reactions.contains(where: { !$0.emoji.isEmpty && preview.contains($0.emoji) })
+        }) {
             return true
         }
         // WhatsApp can also produce a sender-only preview like "Zeynep Yaren:" when the latest
-        // activity has no body text (e.g. a reaction or empty stub). If the latest message already
+        // activity has no body text (e.g. a reaction or empty stub). If any displayed message already
         // has reactions displayed on screen, allow marking the conversation read.
-        if preview.hasSuffix(":"), !latestMessage.reactions.isEmpty {
+        if preview.hasSuffix(":"), contentMessages.contains(where: { !$0.reactions.isEmpty }) {
             return true
         }
         return false

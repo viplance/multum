@@ -923,11 +923,19 @@ public actor SQLiteStore {
         }
     }
 
-    public func markConversationRead(conversationID: UUID) throws {
-        let sql = "UPDATE conversations SET unread_count = 0 WHERE id = ?;"
+    public func markConversationRead(conversationID: UUID, upTo: Date? = nil) throws {
+        let sql: String
+        if upTo != nil {
+            sql = "UPDATE conversations SET unread_count = 0 WHERE id = ? AND last_message_at <= ?;"
+        } else {
+            sql = "UPDATE conversations SET unread_count = 0 WHERE id = ?;"
+        }
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, conversationID.uuidString, -1, SQLITE_TRANSIENT)
+        if let upTo {
+            sqlite3_bind_double(stmt, 2, upTo.timeIntervalSince1970)
+        }
         if sqlite3_step(stmt) != SQLITE_DONE {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
         }
