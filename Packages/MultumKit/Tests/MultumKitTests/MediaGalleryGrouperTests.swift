@@ -32,19 +32,19 @@ struct MediaGalleryGrouperTests {
         )
     }
 
-    @Test("Groups consecutive photo and video messages from same sender at same time")
+    @Test("Groups consecutive uncaptioned photo and video messages from same sender at same time")
     func groupsConsecutiveMedia() {
         let accID = UUID()
         let convID = UUID()
         let m1 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "1", secondsOffset: 0, filename: "a.jpg", mimeType: "image/jpeg")
         let m2 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "2", secondsOffset: 2, filename: "b.mp4", mimeType: "video/mp4")
-        let m3 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "3", secondsOffset: 4, body: "Trip photos", filename: "c.png", mimeType: "image/png")
+        let m3 = makeMediaMessage(accountID: accID, convID: convID, remoteID: "3", secondsOffset: 4, filename: "c.png", mimeType: "image/png")
 
         let groups = MediaGalleryGrouper.groupMessages([m1, m2, m3])
         #expect(groups.count == 1)
         #expect(groups[0].isGallery)
         #expect(groups[0].galleryItems.count == 3)
-        #expect(groups[0].primaryMessage.body == "Trip photos")
+        #expect(groups[0].primaryMessage.body.isEmpty)
     }
 
     @Test("Does not group across another sender’s text message, different senders, or >5 minute gap")
@@ -79,22 +79,23 @@ struct MediaGalleryGrouperTests {
         #expect(groups[0].galleryItems.count == 5)
     }
 
-    @Test("Multiple captions and mixed media stay in one gallery for five minutes")
-    func groupsCaptionedMediaWithinFiveMinutes() {
+    @Test("Captioned media stays separate from uncaptioned galleries")
+    func separatesCaptionedMedia() {
         let account = UUID(), conversation = UUID()
         let photo = makeMediaMessage(accountID: account, convID: conversation, remoteID: "1", secondsOffset: 0, body: "First caption")
         let video = makeMediaMessage(accountID: account, convID: conversation, remoteID: "2", secondsOffset: 180, body: "Video caption", filename: "clip.mp4", mimeType: "video/mp4")
         let last = makeMediaMessage(accountID: account, convID: conversation, remoteID: "3", secondsOffset: 300, body: "Last caption")
         let outside = makeMediaMessage(accountID: account, convID: conversation, remoteID: "4", secondsOffset: 301)
         let groups = MediaGalleryGrouper.groupMessages([photo, video, last, outside])
-        #expect(groups.count == 2)
-        #expect(groups[0].galleryItems.count == 3)
-        #expect(groups[0].primaryMessage.body == "First caption\n\nVideo caption\n\nLast caption")
-        #expect(groups[0].primaryMessage.attachments.count == 3)
-        #expect(groups[1].messages.map(\.id) == [outside.id])
+        #expect(groups.count == 4)
+        #expect(groups.allSatisfy { !$0.isGallery })
+        #expect(groups[0].primaryMessage.body == "First caption")
+        #expect(groups[1].primaryMessage.body == "Video caption")
+        #expect(groups[2].primaryMessage.body == "Last caption")
+        #expect(groups[3].messages.map(\.id) == [outside.id])
     }
 
-    @Test("Same author text between media becomes a caption; trailing text stays separate")
+    @Test("Same author text between media splits the gallery and stays separate")
     func preservesInterveningAndTrailingText() {
         let account = UUID(), conversation = UUID()
         let photo = makeMediaMessage(accountID: account, convID: conversation, remoteID: "1", secondsOffset: 0)
@@ -107,11 +108,12 @@ struct MediaGalleryGrouperTests {
                                remoteID: "trailing", senderID: "u1", senderName: "Alice", body: "Afterward",
                                timestamp: photo.timestamp.addingTimeInterval(110), isOutgoing: false)
         let groups = MediaGalleryGrouper.groupMessages([photo, text, video, trailing])
-        #expect(groups.count == 2)
-        #expect(groups[0].isGallery)
-        #expect(groups[0].galleryItems.count == 2)
-        #expect(groups[0].primaryMessage.body == "Details")
-        #expect(groups[1].messages.map(\.id) == [trailing.id])
+        #expect(groups.count == 4)
+        #expect(groups.allSatisfy { !$0.isGallery })
+        #expect(groups[0].messages.map(\.id) == [photo.id])
+        #expect(groups[1].messages.map(\.id) == [text.id])
+        #expect(groups[2].messages.map(\.id) == [video.id])
+        #expect(groups[3].messages.map(\.id) == [trailing.id])
     }
 
     @Test("Different sender IDs with identical names never merge, nor do different conversations")

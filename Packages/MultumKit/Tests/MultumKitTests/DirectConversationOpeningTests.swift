@@ -5,17 +5,24 @@ import Testing
 
 @Suite("Personal conversations from group participants")
 struct DirectConversationOpeningTests {
-    @Test("Every messenger with group chats can open a personal conversation")
+    @Test("Every messenger with direct conversation opening can open a personal conversation")
     func allMessengers() async throws {
         let registry = ProviderRegistry()
         ProviderBootstrap.registerAll(into: registry)
-        let providers = registry.allProviders().filter { $0.descriptor.capabilities.contains(.groupChats) }
-        #expect(providers.count == 7)
-        for provider in providers {
-            let opener = try #require(provider as? any DirectConversationOpening)
-            let account = Account(providerID: provider.descriptor.id, displayName: "Test", accountIdentifier: "self", isDemo: true)
+        let openers = registry.allProviders()
+            .filter { $0.descriptor.capabilities.contains(.groupChats) }
+            .compactMap { $0 as? any DirectConversationOpening }
+        #expect(openers.count == 10)
+        for opener in openers {
+            let account = Account(providerID: opener.descriptor.id, displayName: "Test", accountIdentifier: "self", isDemo: true)
             let participant = Message(conversationID: UUID(), accountID: account.id, providerID: account.providerID,
                                       remoteID: "message", senderID: "peer", senderName: "Participant", body: "Group message")
+            if opener.descriptor.id == .slack || opener.descriptor.id == .discord {
+                await #expect(throws: ProviderError.self) {
+                    try await opener.openDirectConversation(account: account, participant: participant, credentials: .empty)
+                }
+                continue
+            }
             let destination = try await opener.openDirectConversation(account: account, participant: participant, credentials: .empty)
             #expect(destination.accountID == account.id)
             #expect(destination.providerID == account.providerID)

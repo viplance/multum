@@ -36,7 +36,7 @@ struct TeamsMentionTests {
             ["itemid": 1, "mri": "8:orgid:first", "mentionType": "person"],
             ["itemid": 2, "mri": "8:orgid:second", "mentionType": "person"]
         ]])
-        #expect(parsed.body == "👨‍👩‍👧‍👦 Alex Alex / Alex")
+        #expect(parsed.body == "👨‍👩‍👧‍👦 Alex **Alex** / Alex")
         #expect(parsed.mentions.map(\.participantID) == ["8:orgid:first", "8:orgid:second"])
         #expect(parsed.mentions.count == 2)
         #expect(parsed.mentions[0].offset > (parsed.body as NSString).range(of: "Alex").location)

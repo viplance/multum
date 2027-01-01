@@ -36,29 +36,31 @@ private struct MockSlackProvider: MessengerProvider {
 @Suite("Provider Registry & Modular Extensibility")
 struct ProviderRegistryTests {
 
-    @Test("Registers all 8 built-in providers and supports adding Slack cleanly")
+    @Test("Registers all 13 built-in providers and supports adding Slack mock cleanly")
     func bootstrapAndExtensibility() {
         let registry = ProviderRegistry()
         ProviderBootstrap.registerAll(into: registry)
 
-        let expected: [ProviderID] = [.email, .telegram, .whatsapp, .facebook, .linkedin, .teams, .zoom, .googleChat]
+        let expected: [ProviderID] = [.email, .telegram, .whatsapp, .facebook, .linkedin, .teams, .zoom, .googleChat, .slack, .discord, .imessage, .bip, .bipNative]
         for id in expected {
             #expect(registry.provider(for: id) != nil)
         }
-        #expect(registry.allDescriptors().count == 8)
+        #expect(registry.allDescriptors().count == 13)
 
-        // Plug in Slack without modifying MultumCore
+        // Plug in Slack mock without modifying MultumCore
         registry.register(MockSlackProvider())
-        #expect(registry.allDescriptors().count == 9)
+        #expect(registry.allDescriptors().count == 14)
         #expect(registry.descriptor(for: .slackMock)?.displayName == "Slack")
     }
 
-    @Test("All 8 built-in providers expose tailored account label and identifier prompts")
+    @Test("Core 8 built-in providers expose tailored account label and identifier prompts")
     func serviceSpecificIdentityPrompts() {
         let registry = ProviderRegistry()
         ProviderBootstrap.registerAll(into: registry)
 
-        let descriptors = registry.allDescriptors()
+        let coreIDs: [ProviderID] = [.email, .telegram, .whatsapp, .facebook, .linkedin, .teams, .zoom, .googleChat]
+        let descriptors = coreIDs.compactMap { registry.descriptor(for: $0) }
+        #expect(descriptors.count == 8)
         for desc in descriptors {
             #expect(desc.accountLabelPlaceholder != "Account Label")
             #expect(desc.identifierFieldLabel != "Account Identifier")
@@ -428,7 +430,7 @@ struct ProviderRegistryTests {
         ProviderBootstrap.registerAll(into: registry)
 
         let descriptors = registry.allDescriptors()
-        #expect(descriptors.count == 8)
+        #expect(descriptors.count == 13)
         for desc in descriptors {
             #expect(desc.attachmentLimits.maxFilesPerBatch >= 1)
             #expect(desc.attachmentLimits.maxFileSizeBytes > 0)
