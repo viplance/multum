@@ -30,7 +30,7 @@
 7. **Состояние UI**:
    - [x] Выровнять фильтрацию `joinedGroups` по `activeAccountIDs` в обычном сайдбаре и поиске (`AppState.swift`, `AppState+Search.swift`).
    - [x] Вынесена логика сайдбара (`rebuildSidebarConversations`, `rebuildSidebarConversationsSync`, `subchats`, `loadSubchats`, `archivedUnreadCount`) в `MultumChat/App/AppState+Sidebar.swift`.
-   - [ ] Выделить состояние открытого чата (история, пагинация, оптимистичные мутации, реакции).
+   - [~] Выделить состояние открытого чата (оптимистичные мутации и редактирование/удаление вынесены в `MultumChat/App/AppState+Mutations.swift`).
    - [x] Вынести модуль перевода и HTML-обработчик из `AppState+Translation.swift` (вынесены типы в `TranslationSupport.swift` и SwiftUI-представления в `Views/Translation/ChatTranslationViews.swift`).
    - [ ] Оставить в `AppState` только сборку компонентов и общую навигацию.
 
