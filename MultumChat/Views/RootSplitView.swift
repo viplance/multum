@@ -6,6 +6,7 @@ import AppKit
 
 struct RootSplitView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showInitialSpinner = false
     @State private var initialSpinnerShownAt: Date?
@@ -29,6 +30,9 @@ struct RootSplitView: View {
         }
         #endif
         #if os(iOS)
+        .sheet(item: $state.activeTelegramWebApp) { request in
+            TelegramWebAppSheet(request: request)
+        }
         .sheet(item: Binding(
             get: { appState.callCoordinator.activeSession },
             set: { newValue in
@@ -45,12 +49,30 @@ struct RootSplitView: View {
             if let session = appState.callCoordinator.activeSession {
                 CallWindowController.shared.show(session: session, appState: appState)
             }
+            if let request = appState.activeTelegramWebApp {
+                TelegramWebAppWindowController.shared.show(request: request, layoutDirection: layoutDirection) { [weak appState] in
+                    if appState?.activeTelegramWebApp?.id == request.id {
+                        appState?.activeTelegramWebApp = nil
+                    }
+                }
+            }
         }
         .onChange(of: appState.callCoordinator.activeSession) { _, newSession in
             if let newSession {
                 CallWindowController.shared.show(session: newSession, appState: appState)
             } else {
                 CallWindowController.shared.close()
+            }
+        }
+        .onChange(of: appState.activeTelegramWebApp?.id) { _, _ in
+            if let request = appState.activeTelegramWebApp {
+                TelegramWebAppWindowController.shared.show(request: request, layoutDirection: layoutDirection) { [weak appState] in
+                    if appState?.activeTelegramWebApp?.id == request.id {
+                        appState?.activeTelegramWebApp = nil
+                    }
+                }
+            } else {
+                TelegramWebAppWindowController.shared.close()
             }
         }
         #endif
@@ -139,6 +161,7 @@ struct RootSplitView: View {
 
 private struct OpeningPersonalChatView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.layoutDirection) private var layoutDirection
     let conversation: Conversation
 
     var body: some View {

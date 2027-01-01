@@ -274,9 +274,6 @@ struct ChatDetailView: View {
                 .environment(appState)
         }
         #endif
-        .sheet(item: Bindable(appState).activeTelegramWebApp) { request in
-            TelegramWebAppSheet(request: request)
-        }
         .alert(
             "Bot Message",
             isPresented: Binding(

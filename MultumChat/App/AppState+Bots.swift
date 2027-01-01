@@ -44,6 +44,7 @@ extension AppState {
                     conversation: conversation,
                     url: button.url ?? ""
                 )
+                guard self.account(for: account.id) != nil else { return }
                 if let webURL = URL(string: session.url) {
                     activeTelegramWebApp = TelegramWebAppRequest(
                         title: button.text.isEmpty ? conversation.title : button.text,
@@ -82,6 +83,7 @@ extension AppState {
                 conversation: conversation,
                 url: menuBtn?.url ?? ""
             )
+            guard self.account(for: account.id) != nil else { return }
             if let webURL = URL(string: session.url) {
                 activeTelegramWebApp = TelegramWebAppRequest(
                     title: menuBtn?.text?.isEmpty == false ? (menuBtn?.text ?? conversation.title) : conversation.title,

@@ -56,6 +56,12 @@ extension AppState {
             selectedConversationID = nil
             messages = []
         }
+        if activeTelegramWebApp?.accountID == id {
+            activeTelegramWebApp = nil
+        }
+        #if os(macOS)
+        TelegramWebAppWindowController.shared.closeIfAccount(id)
+        #endif
         await reloadAll()
     }
 }

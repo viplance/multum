@@ -23,14 +23,53 @@ public struct TelegramWebAppRequest: Identifiable, Sendable {
 
 struct TelegramWebAppSheet: View {
     let request: TelegramWebAppRequest
+    var onClose: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var isLoading = true
     @State private var loadError: String?
     @State private var reloadToken = UUID()
+    @State private var isHoveringClose = false
+
+    private func close() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
+                #if os(macOS)
+                Button(action: close) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 1.0, green: 0.37, blue: 0.34))
+                            .frame(width: 14, height: 14)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(Color.black.opacity(isHoveringClose ? 0.65 : 0.0))
+                    }
+                    .contentShape(Rectangle().size(width: 22, height: 22))
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveringClose = $0 }
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel(L("Close"))
+                #else
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(Color.secondary.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel(L("Close"))
+                #endif
+
                 Image(systemName: "app.connected.to.app.below.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.blue)
@@ -41,7 +80,7 @@ struct TelegramWebAppSheet: View {
                     ProgressView()
                         .controlSize(.small)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 Button {
                     loadError = nil
                     reloadToken = UUID()
@@ -58,14 +97,10 @@ struct TelegramWebAppSheet: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Open in Browser")
-
-                Button("Close") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(.bar)
 
             Divider()
 
@@ -99,7 +134,7 @@ struct TelegramWebAppSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 520, idealWidth: 720, minHeight: 600, idealHeight: 760)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         #endif
     }
 
@@ -113,6 +148,87 @@ struct TelegramWebAppSheet: View {
 }
 
 #if os(macOS)
+@MainActor
+final class TelegramWebAppWindowController: NSObject, NSWindowDelegate {
+    static let shared = TelegramWebAppWindowController()
+
+    private var window: NSWindow?
+    private var currentRequestID: UUID?
+    private var currentAccountID: UUID?
+    private var onClose: (() -> Void)?
+
+    func show(
+        request: TelegramWebAppRequest,
+        layoutDirection: LayoutDirection = .leftToRight,
+        onClose: @escaping () -> Void
+    ) {
+        self.onClose = onClose
+        if let existing = window, currentRequestID == request.id {
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        currentRequestID = request.id
+        currentAccountID = request.accountID
+        let view = TelegramWebAppSheet(request: request) { [weak self] in
+            self?.close()
+        }
+        .environment(\.layoutDirection, layoutDirection)
+        let hostingController = NSHostingController(rootView: view)
+        hostingController.sizingOptions = []
+
+        if let existing = window {
+            existing.contentViewController = hostingController
+            existing.title = request.title
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let win = NSWindow(contentViewController: hostingController)
+        win.title = request.title
+        win.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.titlebarSeparatorStyle = .none
+        win.standardWindowButton(.closeButton)?.isHidden = true
+        win.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        win.standardWindowButton(.zoomButton)?.isHidden = true
+        win.isMovableByWindowBackground = true
+        win.setContentSize(NSSize(width: 460, height: 480))
+        win.contentMinSize = NSSize(width: 320, height: 280)
+        win.center()
+        win.delegate = self
+        win.isReleasedWhenClosed = false
+        window = win
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    func closeIfAccount(_ accountID: UUID) {
+        guard currentAccountID == accountID else { return }
+        close()
+    }
+
+    func close() {
+        guard let win = window else { return }
+        window = nil
+        currentRequestID = nil
+        currentAccountID = nil
+        win.delegate = nil
+        win.close()
+        let callback = onClose
+        onClose = nil
+        callback?()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window = nil
+        currentRequestID = nil
+        currentAccountID = nil
+        let callback = onClose
+        onClose = nil
+        callback?()
+    }
+}
+
 private struct TelegramWebAppWebView: NSViewRepresentable {
     let url: URL
     let reloadToken: UUID
