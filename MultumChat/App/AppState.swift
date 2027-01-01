@@ -1972,13 +1972,15 @@ public final class AppState {
         return conversation
     }
 
+    @discardableResult
     public func forward(
         messageIDs: [UUID],
         attachmentRefs: [ForwardAttachmentRef],
         to recipients: [Conversation],
         prefetchedMessages: [Message] = []
-    ) async {
-        guard !recipients.isEmpty else { return }
+    ) async -> Set<UUID> {
+        guard !recipients.isEmpty else { return [] }
+        var deliveredRecipientIDs: Set<UUID> = []
 
         var messageByID: [UUID: Message] = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         for msg in prefetchedMessages where messageByID[msg.id] == nil {
@@ -2018,6 +2020,7 @@ public final class AppState {
                         credentials: creds
                     )) == true {
                         nativeHandledRecipients.insert(recipient.id)
+                        deliveredRecipientIDs.insert(recipient.id)
                     }
                 }
             }
@@ -2046,6 +2049,7 @@ public final class AppState {
                     guard !cleanBody.isEmpty else { continue }
                     for recipient in fallbackRecipients {
                         await sendMessage(text: cleanBody, targetConversation: recipient)
+                        deliveredRecipientIDs.insert(recipient.id)
                     }
                 } else {
                     for recipient in fallbackRecipients {
@@ -2056,6 +2060,7 @@ public final class AppState {
                                 targetConversation: recipient
                             )
                         }
+                        deliveredRecipientIDs.insert(recipient.id)
                     }
                 }
             } else {
@@ -2078,6 +2083,7 @@ public final class AppState {
                     if !cleanBody.isEmpty {
                         for recipient in fallbackRecipients {
                             await sendMessage(text: cleanBody, targetConversation: recipient)
+                            deliveredRecipientIDs.insert(recipient.id)
                         }
                     }
                 } else {
@@ -2089,6 +2095,7 @@ public final class AppState {
                                 targetConversation: recipient
                             )
                         }
+                        deliveredRecipientIDs.insert(recipient.id)
                     }
                 }
             }
@@ -2116,8 +2123,10 @@ public final class AppState {
                 ? Self.forwardableBodyText(for: parentMsg) : ""
             for recipient in recipients {
                 await sendAttachment(fileURL: fileURL, caption: caption, targetConversation: recipient)
+                deliveredRecipientIDs.insert(recipient.id)
             }
         }
+        return deliveredRecipientIDs
     }
 
     public func stageForwardDraft(

@@ -110,13 +110,15 @@ extension AppState {
                         } else {
                             forwardedMsg = msg
                         }
-                        await self.forward(
+                        let delivered = await self.forward(
                             messageIDs: [msg.id],
                             attachmentRefs: [],
                             to: [recipient],
                             prefetchedMessages: [forwardedMsg]
                         )
-                        try? await store.appendForwardLog(messageID: msg.id, targetKey: targetKey)
+                        if delivered.contains(recipient.id) {
+                            try? await store.appendForwardLog(messageID: msg.id, targetKey: targetKey)
+                        }
                     }
 
                     _ = await MainActor.run {
