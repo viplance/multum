@@ -1,7 +1,7 @@
 # План рефакторинга `AppState`
 
 Дата: 2027-01-01
-Статус: в работе
+Статус: завершён
 
 ## Цель
 Снизить связность и риск регрессий в `MultumChat/App/AppState.swift` (4 730 строк) и его расширениях (`AppState+*.swift`, 1 155 строк) поэтапно, без массовой переписки.
@@ -33,7 +33,8 @@
    - [x] Вынесены отправка сообщений, вложений и пересылка (`sendMessage`, `sendAttachments`, `sendAttachment`, `forward`, `stageForwardDraft`, `performTextSend`, `performAttachmentSend`, `stageOutgoingMessage`, `schedulePostSendSync`, `finalizeOutgoingMessage`, `markOutgoingFailed`) в `MultumChat/App/AppState+Sending.swift` (`AppState.swift`: 3 458 → 2 458 строк).
    - [x] Выделить состояние открытого чата: оптимистичные мутации и редактирование/удаление вынесены в `MultumChat/App/AppState+Mutations.swift`, загрузка истории и пагинация — в `MultumChat/App/AppState+History.swift`.
    - [x] Вынести модуль перевода и HTML-обработчик из `AppState+Translation.swift` (вынесены типы в `TranslationSupport.swift` и SwiftUI-представления в `Views/Translation/ChatTranslationViews.swift`).
-   - [ ] Оставить в `AppState` только сборку компонентов и общую навигацию.
+   - [x] Вынесены вложения, предзагрузка и кэш в `MultumChat/App/AppState+Media.swift`, обработка кнопок/меню ботов — в `MultumChat/App/AppState+Bots.swift`.
+   - [x] Оставить в `AppState` только сборку компонентов, свойства состояния и общую навигацию.
 
 ## Критерии приёмки Этапа 1
 - `enqueueNativePersistence` выполняет задачи строго последовательно и корректно ожидает всю очередь.
