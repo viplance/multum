@@ -268,9 +268,13 @@ extension AppState {
             }
         }
 
-        let orderedMessages = Array(Set(messageIDs))
+        let uniqueMessageIDs = Set(messageIDs)
+        let orderedMessages = Array(uniqueMessageIDs)
             .compactMap { messageByID[$0] }
             .sorted { $0.timestamp < $1.timestamp }
+        if orderedMessages.count < uniqueMessageIDs.count {
+            for recipient in recipients { failedRecipientIDs.insert(recipient.id) }
+        }
 
         let selectedMessageIDSet = Set(orderedMessages.map(\.id))
         let standaloneRefs = attachmentRefs.filter { !selectedMessageIDSet.contains($0.messageID) }
@@ -406,6 +410,7 @@ extension AppState {
         for ref in standaloneRefs {
             guard let parentMsg = messageByID[ref.messageID],
                   let att = parentMsg.attachments.first(where: { $0.id == ref.attachmentID }) else {
+                for recipient in recipients { failedRecipientIDs.insert(recipient.id) }
                 continue
             }
             let fileURL: URL?
