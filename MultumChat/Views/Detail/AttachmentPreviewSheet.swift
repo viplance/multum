@@ -319,6 +319,7 @@ struct AttachmentPreviewSheet: View {
     var onTitleChange: ((String) -> Void)? = nil
     var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @State private var currentIndex: Int
     @State private var currentPageIndex = 0
     @State private var totalPages = 0
@@ -725,7 +726,7 @@ struct AttachmentPreviewSheet: View {
                             .foregroundStyle(.secondary)
                     }
                     if let timestamp = item.timestamp {
-                        Text(MessageTimestampFormatter.format(timestamp))
+                        Text(MessageTimestampFormatter.format(timestamp, locale: locale))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

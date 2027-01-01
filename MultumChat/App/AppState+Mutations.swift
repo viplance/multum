@@ -33,7 +33,7 @@ extension AppState {
             } catch {
                 let oldValue = field == .archived ? baseline.isArchived : baseline.isPinned
                 try? await persistConversationMutation(conversation, field: field, value: oldValue)
-                lastSyncBanner = "\(providerDisplayName(for: conversation.providerID)): Action failed: \(error.localizedDescription)"
+                lastSyncBanner = String(format: L("%@: Action failed: %@"), providerDisplayName(for: conversation.providerID), error.localizedDescription)
             }
             if let loaded = try? await store.fetchConversations() { conversations = loaded }
             if optimisticConversationMutations[conversation.id]?[field]?.operationID == operationID {
@@ -148,7 +148,7 @@ extension AppState {
                     for message in begun {
                         try? await store.finishMessageMutation(message: message, mutation: mutation, operationID: operationID, rollback: true)
                     }
-                    lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Action failed: \(error.localizedDescription)"
+                    lastSyncBanner = String(format: L("%@: Action failed: %@"), providerDisplayName(for: conv.providerID), error.localizedDescription)
                 }
                 // Refresh only local data; overlays keep newer queued clicks visible throughout these reads.
                 if let visible = selectedConversation,

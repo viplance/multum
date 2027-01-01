@@ -182,14 +182,14 @@ extension AppState {
                             self.isLoadingOlderMessages = false
                             self.activeOlderLoadToken = nil
                             self.activeOlderHistoryRequest = nil
-                            self.lastSyncBanner = "History request timed out. Scroll up to retry."
+                            self.lastSyncBanner = L("History request timed out. Scroll up to retry.")
                         }
                     case .unavailable:
                         self.historyEndNoteByConversation[id] = "Beginning of synced history."
                     }
                 } catch {
                     guard self.selectedConversationID == id, self.activeOlderLoadToken == token else { return }
-                    self.lastSyncBanner = "History: \(error.localizedDescription)"
+                    self.lastSyncBanner = String(format: L("History: %@"), error.localizedDescription)
                 }
             }
             return
@@ -267,7 +267,7 @@ extension AppState {
                 guard self.selectedConversationID == id, self.conversationSelectionGeneration == generation else { return }
                 self.messages = self.mergedVisibleSnapshot(loaded, for: id)
                 self.cacheMessages(self.messages, for: id)
-                if let error = failures.first { self.lastSyncBanner = "History: \(error)" }
+                if let error = failures.first { self.lastSyncBanner = String(format: L("History: %@"), error) }
                 let madeProgress = !Set(self.messages.map(\.id)).isSubset(of: Set(snapshot.map(\.id)))
                 if madeProgress {
                     self.hasMoreLocalMessagesByConversation[id] = true
@@ -276,7 +276,7 @@ extension AppState {
                     // One source reaching its beginning cannot end the entire Join history.
                     self.historyEndNoteByConversation[id] = "Beginning of synced history."
                 }
-            } catch { self.lastSyncBanner = "History: \(error.localizedDescription)" }
+            } catch { self.lastSyncBanner = String(format: L("History: %@"), error.localizedDescription) }
         }
     }
 

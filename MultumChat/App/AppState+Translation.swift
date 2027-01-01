@@ -16,7 +16,7 @@ extension AppState {
             translatedLanguage: language,
             expectedBody: sourceBody
         ) } catch {
-            lastSyncBanner = "Could not save translation: \(error.localizedDescription)"
+            lastSyncBanner = String(format: L("Could not save translation: %@"), error.localizedDescription)
             return
         }
         if let idx = messages.firstIndex(where: { $0.id == messageID }),

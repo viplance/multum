@@ -144,6 +144,7 @@ struct ChatAutoTranslationWorker: View {
 struct MessageTranslationSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
 
     let message: Message
 
@@ -168,7 +169,7 @@ struct MessageTranslationSheet: View {
                 Spacer()
                 Picker(L("Target language"), selection: $targetLanguage) {
                     ForEach(MessageTranslationHelper.supportedLanguages) { option in
-                        Text(option.localizedName).tag(option.code)
+                        Text(option.localizedName(in: locale)).tag(option.code)
                     }
                 }
                 .labelsHidden()
@@ -343,6 +344,7 @@ struct MessageTranslationSheet: View {
 struct ChatAutoTranslateSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
 
     let conversation: Conversation
     var translationError: ChatTranslationFailure? = nil
@@ -395,7 +397,7 @@ struct ChatAutoTranslateSheet: View {
                 Form {
                 Picker(L("From"), selection: $sourceLanguage) {
                     ForEach(MessageTranslationHelper.supportedLanguages) { option in
-                        Text(option.localizedName).tag(option.code)
+                        Text(option.localizedName(in: locale)).tag(option.code)
                     }
                 }
                 .onChange(of: sourceLanguage) { _, _ in
@@ -403,7 +405,7 @@ struct ChatAutoTranslateSheet: View {
                 }
                 Picker(L("To"), selection: $targetLanguage) {
                     ForEach(MessageTranslationHelper.supportedLanguages) { option in
-                        Text(option.localizedName).tag(option.code)
+                        Text(option.localizedName(in: locale)).tag(option.code)
                     }
                 }
                 .onChange(of: targetLanguage) { _, _ in

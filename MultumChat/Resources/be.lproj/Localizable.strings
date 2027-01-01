@@ -195,3 +195,42 @@
 "Download" = "Спампаваць";
 "Start" = "Пачаць";
 "Stop" = "Спыніць";
+
+// Calendar
+"No upcoming events" = "Няма будучых падзей";
+"Events for the next 30 days appear here." = "Тут з’явяцца падзеі на бліжэйшыя 30 дзён.";
+"Connect an account with calendar access in Settings." = "Падключыце акаўнт з доступам да календара ў Наладах.";
+"Untitled event" = "Падзея без назвы";
+"All day" = "Увесь дзень";
+"Join meeting" = "Далучыцца да сустрэчы";
+"Open in calendar" = "Адкрыць у календары";
+"Today" = "Сёння";
+"Tomorrow" = "Заўтра";
+"Loading events…" = "Загрузка падзей…";
+"No events loaded" = "Падзеі не загружаны";
+"Meeting started" = "Сустрэча пачалася";
+"Starting soon" = "Хутка пачнецца";
+"Join call" = "Далучыцца да званка";
+
+// System notifications & banners
+"User is offline — call ended" = "Карыстальнік па-за сеткай — званок завершаны";
+"No answer — call ended" = "Няма адказу — званок завершаны";
+"User is busy" = "Карыстальнік заняты";
+"History request timed out. Scroll up to retry." = "Час чакання гісторыі скончыўся. Пракруціце ўверх, каб паўтарыць.";
+"History: %@" = "Гісторыя: %@";
+"Could not save translation: %@" = "Не ўдалося захаваць пераклад: %@";
+"%@: Action failed: %@" = "%@: Не ўдалося выканаць дзеянне: %@";
+"%@: Reaction failed: %@" = "%@: Не ўдалося паставіць рэакцыю: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Адкрыйце Налады -> значок QR, каб падключыць натыўны пратакол для: %@.";
+"Could not merge contact identities: %@" = "Не ўдалося аб’яднаць кантакты: %@";
+"%@ connection: %@" = "Падключэнне %@: %@";
+"%@ sync error: %@" = "Памылка сінхранізацыі %@: %@";
+"Update account error: %@" = "Памылка абнаўлення акаўнта: %@";
+"%@: Attachment error: %@" = "%@: Памылка ўкладання: %@";
+"%@ messages error: %@" = "Памылка паведамленняў %@: %@";
+"Could not save sent message: %@" = "Не ўдалося захаваць адпраўленае паведамленне: %@";
+"Storage error: %@" = "Памылка сховішча: %@";
+"Email read status: %@" = "Статус прачытання пошты: %@";
+"Add account error: %@" = "Памылка дадання акаўнта: %@";
+"Refresh %@: %@" = "Абнаўленне %@: %@";
+"Could not save account session: %@" = "Не ўдалося захаваць сесію акаўнта: %@";

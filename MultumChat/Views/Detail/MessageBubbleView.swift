@@ -95,6 +95,7 @@ struct MessageBubbleView: View {
     var dragPayload: String? = nil
     var attachmentDragPayloads: [UUID: String] = [:]
     @Environment(\.supportedReactions) private var supportedReactions
+    @Environment(\.locale) private var locale
     var showProviderBadge: Bool = false
     var providerDescriptor: ProviderDescriptor? = nil
     @AppStorage("collapseLongMessages") private var collapseLongMessages = true
@@ -514,7 +515,7 @@ struct MessageBubbleView: View {
                     if message.providerID == .email {
                         HStack(spacing: 4) {
                             Spacer(minLength: 0)
-                            Text(MessageTimestampFormatter.format(message.timestamp))
+                            Text(MessageTimestampFormatter.format(message.timestamp, locale: locale))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             if showProviderBadge {
@@ -682,7 +683,7 @@ struct MessageBubbleView: View {
                                 .font(.system(size: 9))
                                 .foregroundStyle((message.isOutgoing || usesFloatingMediaStyle) ? .white.opacity(0.85) : .orange)
                         }
-                        Text(MessageTimestampFormatter.format(message.timestamp))
+                        Text(MessageTimestampFormatter.format(message.timestamp, locale: locale))
                             .font(.caption2)
                             .foregroundStyle((message.isOutgoing || usesFloatingMediaStyle) ? .white.opacity(usesFloatingMediaStyle ? 0.92 : 0.75) : .secondary)
                         if showProviderBadge {

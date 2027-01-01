@@ -107,7 +107,7 @@ struct SettingsView: View {
                             do {
                                 try appState.keychain.update(for: account.id) { $0.cookies = cookies }
                             } catch {
-                                appState.lastSyncBanner = "Could not save account session: \(error.localizedDescription)"
+                                appState.lastSyncBanner = String(format: L("Could not save account session: %@"), error.localizedDescription)
                                 return
                             }
                             if let detectedID, !detectedID.isEmpty,

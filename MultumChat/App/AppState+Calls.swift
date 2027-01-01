@@ -87,11 +87,11 @@ extension AppState {
             self.callCoordinator.endCall(notifyRemote: false)
             switch reason {
             case "offline":
-                self.lastSyncBanner = "User is offline — call ended"
+                self.lastSyncBanner = L("User is offline — call ended")
             case "missed":
-                self.lastSyncBanner = "No answer — call ended"
+                self.lastSyncBanner = L("No answer — call ended")
             case "busy":
-                self.lastSyncBanner = "User is busy"
+                self.lastSyncBanner = L("User is busy")
             default:
                 break
             }

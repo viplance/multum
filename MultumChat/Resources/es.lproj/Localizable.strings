@@ -195,3 +195,42 @@
 "Download" = "Descargar";
 "Start" = "Iniciar";
 "Stop" = "Detener";
+
+// Calendar
+"No upcoming events" = "No hay eventos próximos";
+"Events for the next 30 days appear here." = "Los eventos de los próximos 30 días aparecerán aquí.";
+"Connect an account with calendar access in Settings." = "Conecta una cuenta con acceso al calendario en Ajustes.";
+"Untitled event" = "Evento sin título";
+"All day" = "Todo el día";
+"Join meeting" = "Unirse a la reunión";
+"Open in calendar" = "Abrir en el calendario";
+"Today" = "Hoy";
+"Tomorrow" = "Mañana";
+"Loading events…" = "Cargando eventos…";
+"No events loaded" = "No se cargaron eventos";
+"Meeting started" = "La reunión ha comenzado";
+"Starting soon" = "Comienza pronto";
+"Join call" = "Unirse a la llamada";
+
+// System notifications & banners
+"User is offline — call ended" = "Usuario desconectado — llamada finalizada";
+"No answer — call ended" = "Sin respuesta — llamada finalizada";
+"User is busy" = "El usuario está ocupado";
+"History request timed out. Scroll up to retry." = "Se agotó el tiempo al cargar el historial. Desplaza hacia arriba para reintentar.";
+"History: %@" = "Historial: %@";
+"Could not save translation: %@" = "No se pudo guardar la traducción: %@";
+"%@: Action failed: %@" = "%@: Error en la acción: %@";
+"%@: Reaction failed: %@" = "%@: Error en la reacción: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Abre Ajustes -> icono QR para vincular el protocolo nativo de: %@.";
+"Could not merge contact identities: %@" = "No se pudieron combinar las identidades de contacto: %@";
+"%@ connection: %@" = "Conexión de %@: %@";
+"%@ sync error: %@" = "Error de sincronización de %@: %@";
+"Update account error: %@" = "Error al actualizar la cuenta: %@";
+"%@: Attachment error: %@" = "%@: Error de archivo adjunto: %@";
+"%@ messages error: %@" = "Error de mensajes de %@: %@";
+"Could not save sent message: %@" = "No se pudo guardar el mensaje enviado: %@";
+"Storage error: %@" = "Error de almacenamiento: %@";
+"Email read status: %@" = "Estado de lectura del correo: %@";
+"Add account error: %@" = "Error al añadir la cuenta: %@";
+"Refresh %@: %@" = "Actualizar %@: %@";
+"Could not save account session: %@" = "No se pudo guardar la sesión de la cuenta: %@";

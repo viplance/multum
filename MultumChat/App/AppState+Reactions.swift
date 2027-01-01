@@ -45,7 +45,7 @@ extension AppState {
                 reactionLogger.error("\(acc.providerID.rawValue, privacy: .public) reaction failed msg=\(message.remoteID, privacy: .public) conv=\(conv.remoteID, privacy: .public) emoji=\(reaction.emoji, privacy: .public) [\(scalars, privacy: .public)]: \(error.localizedDescription, privacy: .public)")
                 try? await store.finishReaction(accountID: message.accountID, remoteID: message.remoteID,
                                                 operationID: operationID, rollback: baseline)
-                lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Reaction failed: \(error.localizedDescription)"
+                lastSyncBanner = String(format: L("%@: Reaction failed: %@"), providerDisplayName(for: conv.providerID), error.localizedDescription)
             }
             guard reactionOperations[message.id] == operationID else { return }
             // Persisted state contains either the accepted reaction or the rollback.

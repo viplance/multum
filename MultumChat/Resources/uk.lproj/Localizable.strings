@@ -195,3 +195,42 @@
 "Download" = "Завантажити";
 "Start" = "Почати";
 "Stop" = "Зупинити";
+
+// Calendar
+"No upcoming events" = "Немає майбутніх подій";
+"Events for the next 30 days appear here." = "Тут з’являться події на найближчі 30 днів.";
+"Connect an account with calendar access in Settings." = "Підключіть обліковий запис із доступом до календаря в Налаштуваннях.";
+"Untitled event" = "Подія без назви";
+"All day" = "Увесь день";
+"Join meeting" = "Приєднатися до зустрічі";
+"Open in calendar" = "Відкрити в календарі";
+"Today" = "Сьогодні";
+"Tomorrow" = "Завтра";
+"Loading events…" = "Завантаження подій…";
+"No events loaded" = "Події не завантажено";
+"Meeting started" = "Зустріч почалася";
+"Starting soon" = "Скоро почнеться";
+"Join call" = "Приєднатися до дзвінка";
+
+// System notifications & banners
+"User is offline — call ended" = "Користувач офлайн — дзвінок завершено";
+"No answer — call ended" = "Немає відповіді — дзвінок завершено";
+"User is busy" = "Користувач зайнятий";
+"History request timed out. Scroll up to retry." = "Час запиту історії вичерпано. Прокрутіть угору, щоб повторити.";
+"History: %@" = "Історія: %@";
+"Could not save translation: %@" = "Не вдалося зберегти переклад: %@";
+"%@: Action failed: %@" = "%@: Не вдалося виконати дію: %@";
+"%@: Reaction failed: %@" = "%@: Не вдалося поставити реакцію: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Відкрийте Налаштування -> значок QR, щоб підключити нативний протокол для: %@.";
+"Could not merge contact identities: %@" = "Не вдалося об’єднати контакти: %@";
+"%@ connection: %@" = "Підключення %@: %@";
+"%@ sync error: %@" = "Помилка синхронізації %@: %@";
+"Update account error: %@" = "Помилка оновлення облікового запису: %@";
+"%@: Attachment error: %@" = "%@: Помилка вкладення: %@";
+"%@ messages error: %@" = "Помилка повідомлень %@: %@";
+"Could not save sent message: %@" = "Не вдалося зберегти надіслане повідомлення: %@";
+"Storage error: %@" = "Помилка сховища: %@";
+"Email read status: %@" = "Статус прочитання пошти: %@";
+"Add account error: %@" = "Помилка додавання облікового запису: %@";
+"Refresh %@: %@" = "Оновлення %@: %@";
+"Could not save account session: %@" = "Не вдалося зберегти сесію облікового запису: %@";

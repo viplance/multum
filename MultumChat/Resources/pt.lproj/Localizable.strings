@@ -195,3 +195,42 @@
 "Download" = "Baixar";
 "Start" = "Iniciar";
 "Stop" = "Parar";
+
+// Calendar
+"No upcoming events" = "Nenhum evento próximo";
+"Events for the next 30 days appear here." = "Os eventos dos próximos 30 dias aparecem aqui.";
+"Connect an account with calendar access in Settings." = "Conecte uma conta com acesso ao calendário nos Ajustes.";
+"Untitled event" = "Evento sem título";
+"All day" = "O dia todo";
+"Join meeting" = "Entrar na reunião";
+"Open in calendar" = "Abrir no calendário";
+"Today" = "Hoje";
+"Tomorrow" = "Amanhã";
+"Loading events…" = "Carregando eventos…";
+"No events loaded" = "Nenhum evento carregado";
+"Meeting started" = "A reunião começou";
+"Starting soon" = "Começa em breve";
+"Join call" = "Entrar na chamada";
+
+// System notifications & banners
+"User is offline — call ended" = "Usuário offline — chamada encerrada";
+"No answer — call ended" = "Sem resposta — chamada encerrada";
+"User is busy" = "O usuário está ocupado";
+"History request timed out. Scroll up to retry." = "Tempo esgotado ao carregar o histórico. Role para cima para tentar novamente.";
+"History: %@" = "Histórico: %@";
+"Could not save translation: %@" = "Não foi possível salvar a tradução: %@";
+"%@: Action failed: %@" = "%@: Falha na ação: %@";
+"%@: Reaction failed: %@" = "%@: Falha na reação: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Abra Ajustes -> ícone QR para vincular o protocolo nativo de: %@.";
+"Could not merge contact identities: %@" = "Não foi possível mesclar as identidades de contato: %@";
+"%@ connection: %@" = "Conexão %@: %@";
+"%@ sync error: %@" = "Erro de sincronização %@: %@";
+"Update account error: %@" = "Erro ao atualizar conta: %@";
+"%@: Attachment error: %@" = "%@: Erro de anexo: %@";
+"%@ messages error: %@" = "Erro de mensagens %@: %@";
+"Could not save sent message: %@" = "Não foi possível salvar a mensagem enviada: %@";
+"Storage error: %@" = "Erro de armazenamento: %@";
+"Email read status: %@" = "Status de leitura de e-mail: %@";
+"Add account error: %@" = "Erro ao adicionar conta: %@";
+"Refresh %@: %@" = "Atualizar %@: %@";
+"Could not save account session: %@" = "Não foi possível salvar a sessão da conta: %@";

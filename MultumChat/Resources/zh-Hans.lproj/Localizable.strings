@@ -195,3 +195,42 @@
 "Download" = "下载";
 "Start" = "开始";
 "Stop" = "停止";
+
+// Calendar
+"No upcoming events" = "没有即将到来的日程";
+"Events for the next 30 days appear here." = "未来 30 天的日程将显示在此处。";
+"Connect an account with calendar access in Settings." = "请在设置中连接具有日历访问权限的账户。";
+"Untitled event" = "无标题日程";
+"All day" = "全天";
+"Join meeting" = "加入会议";
+"Open in calendar" = "在日历中打开";
+"Today" = "今天";
+"Tomorrow" = "明天";
+"Loading events…" = "正在加载日程…";
+"No events loaded" = "未加载日程";
+"Meeting started" = "会议已开始";
+"Starting soon" = "即将开始";
+"Join call" = "加入通话";
+
+// System notifications & banners
+"User is offline — call ended" = "用户离线 — 通话已结束";
+"No answer — call ended" = "无人接听 — 通话已结束";
+"User is busy" = "用户忙";
+"History request timed out. Scroll up to retry." = "历史记录请求超时。向上滚动以重试。";
+"History: %@" = "历史记录：%@";
+"Could not save translation: %@" = "无法保存翻译：%@";
+"%@: Action failed: %@" = "%@：操作失败：%@";
+"%@: Reaction failed: %@" = "%@：回应失败：%@";
+"Open Settings -> QR icon to link native protocol for: %@." = "打开“设置”-> 二维码图标以关联原生协议：%@。";
+"Could not merge contact identities: %@" = "无法合并联系人身份：%@";
+"%@ connection: %@" = "%@ 连接：%@";
+"%@ sync error: %@" = "%@ 同步错误：%@";
+"Update account error: %@" = "更新账户错误：%@";
+"%@: Attachment error: %@" = "%@：附件错误：%@";
+"%@ messages error: %@" = "%@ 消息错误：%@";
+"Could not save sent message: %@" = "无法保存已发送消息：%@";
+"Storage error: %@" = "存储错误：%@";
+"Email read status: %@" = "邮件已读状态：%@";
+"Add account error: %@" = "添加账户错误：%@";
+"Refresh %@: %@" = "刷新 %@：%@";
+"Could not save account session: %@" = "无法保存账户会话：%@";

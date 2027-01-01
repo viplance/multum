@@ -195,3 +195,42 @@
 "Download" = "تنزيل";
 "Start" = "بدء";
 "Stop" = "إيقاف";
+
+// Calendar
+"No upcoming events" = "لا توجد أحداث قادمة";
+"Events for the next 30 days appear here." = "تظهر هنا أحداث الأيام الثلاثين القادمة.";
+"Connect an account with calendar access in Settings." = "اربط حسابًا لديه وصول إلى التقويم في الإعدادات.";
+"Untitled event" = "حدث بدون عنوان";
+"All day" = "طوال اليوم";
+"Join meeting" = "الانضمام إلى الاجتماع";
+"Open in calendar" = "فتح في التقويم";
+"Today" = "اليوم";
+"Tomorrow" = "غدًا";
+"Loading events…" = "جارٍ تحميل الأحداث…";
+"No events loaded" = "لم يتم تحميل أي أحداث";
+"Meeting started" = "بدأ الاجتماع";
+"Starting soon" = "يبدأ قريبًا";
+"Join call" = "الانضمام إلى المكالمة";
+
+// System notifications & banners
+"User is offline — call ended" = "المستخدم غير متصل — انتهت المكالمة";
+"No answer — call ended" = "لا يوجد رد — انتهت المكالمة";
+"User is busy" = "المستخدم مشغول";
+"History request timed out. Scroll up to retry." = "انتهت مهلة طلب السجل. مرّر لأعلى لإعادة المحاولة.";
+"History: %@" = "السجل: %@";
+"Could not save translation: %@" = "تعذّر حفظ الترجمة: %@";
+"%@: Action failed: %@" = "%@: فشل الإجراء: %@";
+"%@: Reaction failed: %@" = "%@: فشل التفاعل: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "افتح الإعدادات -> أيقونة QR لربط البروتوكول الأصلي لـ: %@.";
+"Could not merge contact identities: %@" = "تعذّر دمج جهات الاتصال: %@";
+"%@ connection: %@" = "اتصال %@: %@";
+"%@ sync error: %@" = "خطأ مزامنة %@: %@";
+"Update account error: %@" = "خطأ تحديث الحساب: %@";
+"%@: Attachment error: %@" = "%@: خطأ في المرفق: %@";
+"%@ messages error: %@" = "خطأ رسائل %@: %@";
+"Could not save sent message: %@" = "تعذّر حفظ الرسالة المرسلة: %@";
+"Storage error: %@" = "خطأ في التخزين: %@";
+"Email read status: %@" = "حالة قراءة البريد: %@";
+"Add account error: %@" = "خطأ إضافة الحساب: %@";
+"Refresh %@: %@" = "تحديث %@: %@";
+"Could not save account session: %@" = "تعذّر حفظ جلسة الحساب: %@";

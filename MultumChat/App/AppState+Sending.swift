@@ -167,7 +167,7 @@ extension AppState {
             try FileManager.default.copyItem(at: fileURL, to: destURL)
             stagedURL = destURL
         } catch {
-            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Attachment error: \(error.localizedDescription)"
+            lastSyncBanner = String(format: L("%@: Attachment error: %@"), providerDisplayName(for: conv.providerID), error.localizedDescription)
             return false
         }
 
@@ -951,7 +951,7 @@ extension AppState {
                 guard !Task.isCancelled else { return }
                 // Sending was already acknowledged. A refresh error must not
                 // revert its delivery status or cause an automatic resend.
-                self.lastSyncBanner = "\(descriptor.displayName) messages error: \(error.localizedDescription)"
+                self.lastSyncBanner = String(format: L("%@ messages error: %@"), descriptor.displayName, error.localizedDescription)
             }
         }
     }
@@ -972,7 +972,7 @@ extension AppState {
             pendingOutgoingMessages.removeValue(forKey: updated.id)
             outgoingLogger.notice("\(updated.providerID.rawValue, privacy: .public) confirmation persistence \(started.duration(to: .now).description, privacy: .public)")
         } catch {
-            lastSyncBanner = "Could not save sent message: \(error.localizedDescription)"
+            lastSyncBanner = String(format: L("Could not save sent message: %@"), error.localizedDescription)
             return
         }
         if let index = messages.firstIndex(where: { $0.id == updated.id }) { messages[index] = updated }

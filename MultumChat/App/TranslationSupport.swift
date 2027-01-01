@@ -7,7 +7,14 @@ public struct TranslationLanguageOption: Identifiable, Hashable, Sendable {
     public var id: String { code }
 
     public var localizedName: String {
-        Locale.current.localizedString(forLanguageCode: code)?.capitalized ?? code.uppercased()
+        localizedName(in: .current)
+    }
+
+    public func localizedName(in locale: Locale) -> String {
+        (locale.localizedString(forIdentifier: code)
+            ?? locale.localizedString(forLanguageCode: code))?
+            .localizedCapitalized(with: locale)
+            ?? code.uppercased()
     }
 }
 

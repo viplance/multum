@@ -129,6 +129,9 @@
 
 "Loading events…" = "Загрузка событий…";
 "No events loaded" = "События не загружены";
+"Meeting started" = "Встреча началась";
+"Starting soon" = "Скоро начнётся";
+"Join call" = "Подключиться к звонку";
 
 "Sign in again" = "Войти заново";
 
@@ -232,3 +235,26 @@
 "Download" = "Загрузить";
 "Start" = "Начать";
 "Stop" = "Остановить";
+
+// System notifications & banners
+"User is offline — call ended" = "Пользователь не в сети — звонок завершён";
+"No answer — call ended" = "Нет ответа — звонок завершён";
+"User is busy" = "Пользователь занят";
+"History request timed out. Scroll up to retry." = "Превышено время ожидания истории. Прокрутите вверх, чтобы повторить.";
+"History: %@" = "История: %@";
+"Could not save translation: %@" = "Не удалось сохранить перевод: %@";
+"%@: Action failed: %@" = "%@: Не удалось выполнить действие: %@";
+"%@: Reaction failed: %@" = "%@: Не удалось поставить реакцию: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Откройте Настройки -> иконка QR, чтобы подключить нативный протокол для: %@.";
+"Could not merge contact identities: %@" = "Не удалось объединить контакты: %@";
+"%@ connection: %@" = "Подключение %@: %@";
+"%@ sync error: %@" = "Ошибка синхронизации %@: %@";
+"Update account error: %@" = "Ошибка обновления аккаунта: %@";
+"%@: Attachment error: %@" = "%@: Ошибка вложения: %@";
+"%@ messages error: %@" = "Ошибка сообщений %@: %@";
+"Could not save sent message: %@" = "Не удалось сохранить отправленное сообщение: %@";
+"Storage error: %@" = "Ошибка хранилища: %@";
+"Email read status: %@" = "Статус прочтения почты: %@";
+"Add account error: %@" = "Ошибка добавления аккаунта: %@";
+"Refresh %@: %@" = "Обновление %@: %@";
+"Could not save account session: %@" = "Не удалось сохранить сессию аккаунта: %@";

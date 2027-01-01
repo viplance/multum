@@ -195,3 +195,42 @@
 "Download" = "İndir";
 "Start" = "Başlat";
 "Stop" = "Durdur";
+
+// Calendar
+"No upcoming events" = "Yaklaşan etkinlik yok";
+"Events for the next 30 days appear here." = "Önümüzdeki 30 günün etkinlikleri burada görünür.";
+"Connect an account with calendar access in Settings." = "Ayarlar'da takvim erişimi olan bir hesap bağlayın.";
+"Untitled event" = "Başlıksız etkinlik";
+"All day" = "Tüm gün";
+"Join meeting" = "Toplantıya katıl";
+"Open in calendar" = "Takvimde aç";
+"Today" = "Bugün";
+"Tomorrow" = "Yarın";
+"Loading events…" = "Etkinlikler yükleniyor…";
+"No events loaded" = "Etkinlik yüklenemedi";
+"Meeting started" = "Toplantı başladı";
+"Starting soon" = "Yakında başlıyor";
+"Join call" = "Aramaya katıl";
+
+// System notifications & banners
+"User is offline — call ended" = "Kullanıcı çevrimdışı — arama sonlandı";
+"No answer — call ended" = "Yanıt yok — arama sonlandı";
+"User is busy" = "Kullanıcı meşgul";
+"History request timed out. Scroll up to retry." = "Geçmiş isteği zaman aşımına uğradı. Tekrar denemek için yukarı kaydırın.";
+"History: %@" = "Geçmiş: %@";
+"Could not save translation: %@" = "Çeviri kaydedilemedi: %@";
+"%@: Action failed: %@" = "%@: İşlem başarısız: %@";
+"%@: Reaction failed: %@" = "%@: Tepki başarısız: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Yerel protokolü bağlamak için Ayarlar -> QR simgesini açın: %@.";
+"Could not merge contact identities: %@" = "Kişi kimlikleri birleştirilemedi: %@";
+"%@ connection: %@" = "%@ bağlantısı: %@";
+"%@ sync error: %@" = "%@ eşitleme hatası: %@";
+"Update account error: %@" = "Hesap güncelleme hatası: %@";
+"%@: Attachment error: %@" = "%@: Ek hatası: %@";
+"%@ messages error: %@" = "%@ mesaj hatası: %@";
+"Could not save sent message: %@" = "Gönderilen mesaj kaydedilemedi: %@";
+"Storage error: %@" = "Depolama hatası: %@";
+"Email read status: %@" = "E-posta okunma durumu: %@";
+"Add account error: %@" = "Hesap ekleme hatası: %@";
+"Refresh %@: %@" = "%@ yenile: %@";
+"Could not save account session: %@" = "Hesap oturumu kaydedilemedi: %@";

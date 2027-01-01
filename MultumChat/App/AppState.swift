@@ -506,7 +506,7 @@ public final class AppState {
         } catch {
             hasCompletedInitialLoad = true
             scheduleUnreadConversationsPrefetch()
-            lastSyncBanner = "Storage error: \(error.localizedDescription)"
+            lastSyncBanner = String(format: L("Storage error: %@"), error.localizedDescription)
         }
     }
 
@@ -1002,7 +1002,7 @@ public final class AppState {
                    self.joinedConversations(for: selected).contains(where: { $0.id == conversation.id }) {
                     self.failedMessageLoadConversationID = selected.id
                     if error is WebMessageRecoveryRequired { self.messageRecoveryConversationID = selected.id }
-                    self.lastSyncBanner = "\(descriptor.displayName) messages error: \(error.localizedDescription)"
+                    self.lastSyncBanner = String(format: L("%@ messages error: %@"), descriptor.displayName, error.localizedDescription)
                 }
             }
         }
@@ -1082,7 +1082,7 @@ public final class AppState {
                     self.pendingReads.removeValue(forKey: id)
                 }
                 if conversation.providerID == .email {
-                    self.lastSyncBanner = "Email read status: \(error.localizedDescription)"
+                    self.lastSyncBanner = String(format: L("Email read status: %@"), error.localizedDescription)
                 } else {
                     print("[AppState] markConversationRead failed for \(conversation.providerID.rawValue): \(error.localizedDescription)")
                 }
@@ -1346,7 +1346,7 @@ public final class AppState {
                 syncProviderAccount(account, provider: provider, descriptor: desc, credentials: creds)
             }
         } catch {
-            lastSyncBanner = "Add account error: \(error.localizedDescription)"
+            lastSyncBanner = String(format: L("Add account error: %@"), error.localizedDescription)
         }
     }
 
@@ -1477,7 +1477,7 @@ public final class AppState {
         } catch {
             await reloadAll()
             await performSearch()
-            lastSyncBanner = "Refresh \(descriptor.displayName): \(error.localizedDescription)"
+            lastSyncBanner = String(format: L("Refresh %@: %@"), descriptor.displayName, error.localizedDescription)
         }
         await syncCoordinator?.setAccountRefreshInProgress(accountID: id, active: false)
     }

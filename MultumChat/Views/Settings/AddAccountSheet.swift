@@ -529,7 +529,7 @@ struct AddAccountSheet: View {
                     do {
                         try appState.keychain.update(for: existing.id) { $0.cookies = capturedCookies }
                     } catch {
-                        appState.lastSyncBanner = "Could not save account session: \(error.localizedDescription)"
+                        appState.lastSyncBanner = String(format: L("Could not save account session: %@"), error.localizedDescription)
                         isSaving = false
                         return
                     }

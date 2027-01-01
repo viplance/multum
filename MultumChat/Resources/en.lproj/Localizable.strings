@@ -129,6 +129,9 @@
 
 "Loading events…" = "Loading events…";
 "No events loaded" = "No events loaded";
+"Meeting started" = "Meeting started";
+"Starting soon" = "Starting soon";
+"Join call" = "Join call";
 
 "Sign in again" = "Sign in again";
 
@@ -216,3 +219,26 @@
 "Download" = "Download";
 "Start" = "Start";
 "Stop" = "Stop";
+
+// System notifications & banners
+"User is offline — call ended" = "User is offline — call ended";
+"No answer — call ended" = "No answer — call ended";
+"User is busy" = "User is busy";
+"History request timed out. Scroll up to retry." = "History request timed out. Scroll up to retry.";
+"History: %@" = "History: %@";
+"Could not save translation: %@" = "Could not save translation: %@";
+"%@: Action failed: %@" = "%@: Action failed: %@";
+"%@: Reaction failed: %@" = "%@: Reaction failed: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Open Settings -> QR icon to link native protocol for: %@.";
+"Could not merge contact identities: %@" = "Could not merge contact identities: %@";
+"%@ connection: %@" = "%@ connection: %@";
+"%@ sync error: %@" = "%@ sync error: %@";
+"Update account error: %@" = "Update account error: %@";
+"%@: Attachment error: %@" = "%@: Attachment error: %@";
+"%@ messages error: %@" = "%@ messages error: %@";
+"Could not save sent message: %@" = "Could not save sent message: %@";
+"Storage error: %@" = "Storage error: %@";
+"Email read status: %@" = "Email read status: %@";
+"Add account error: %@" = "Add account error: %@";
+"Refresh %@: %@" = "Refresh %@: %@";
+"Could not save account session: %@" = "Could not save account session: %@";

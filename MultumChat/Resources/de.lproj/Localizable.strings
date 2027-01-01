@@ -195,3 +195,42 @@
 "Download" = "Herunterladen";
 "Start" = "Starten";
 "Stop" = "Stoppen";
+
+// Calendar
+"No upcoming events" = "Keine bevorstehenden Termine";
+"Events for the next 30 days appear here." = "Termine der nächsten 30 Tage werden hier angezeigt.";
+"Connect an account with calendar access in Settings." = "Verbinden Sie in den Einstellungen ein Konto mit Kalenderzugriff.";
+"Untitled event" = "Unbenannter Termin";
+"All day" = "Ganztägig";
+"Join meeting" = "Besprechung beitreten";
+"Open in calendar" = "Im Kalender öffnen";
+"Today" = "Heute";
+"Tomorrow" = "Morgen";
+"Loading events…" = "Termine werden geladen…";
+"No events loaded" = "Keine Termine geladen";
+"Meeting started" = "Besprechung begonnen";
+"Starting soon" = "Beginnt bald";
+"Join call" = "Anruf beitreten";
+
+// System notifications & banners
+"User is offline — call ended" = "Benutzer ist offline — Anruf beendet";
+"No answer — call ended" = "Keine Antwort — Anruf beendet";
+"User is busy" = "Benutzer ist beschäftigt";
+"History request timed out. Scroll up to retry." = "Zeitüberschreitung beim Laden des Verlaufs. Zum Wiederholen nach oben scrollen.";
+"History: %@" = "Verlauf: %@";
+"Could not save translation: %@" = "Übersetzung konnte nicht gespeichert werden: %@";
+"%@: Action failed: %@" = "%@: Aktion fehlgeschlagen: %@";
+"%@: Reaction failed: %@" = "%@: Reaktion fehlgeschlagen: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Öffne Einstellungen -> QR-Symbol, um das native Protokoll zu verknüpfen für: %@.";
+"Could not merge contact identities: %@" = "Kontakte konnten nicht zusammengeführt werden: %@";
+"%@ connection: %@" = "%@-Verbindung: %@";
+"%@ sync error: %@" = "%@-Synchronisierungsfehler: %@";
+"Update account error: %@" = "Fehler beim Aktualisieren des Kontos: %@";
+"%@: Attachment error: %@" = "%@: Anhangfehler: %@";
+"%@ messages error: %@" = "%@-Nachrichtenfehler: %@";
+"Could not save sent message: %@" = "Gesendete Nachricht konnte nicht gespeichert werden: %@";
+"Storage error: %@" = "Speicherfehler: %@";
+"Email read status: %@" = "E-Mail-Lesestatus: %@";
+"Add account error: %@" = "Fehler beim Hinzufügen des Kontos: %@";
+"Refresh %@: %@" = "%@ aktualisieren: %@";
+"Could not save account session: %@" = "Kontositzung konnte nicht gespeichert werden: %@";

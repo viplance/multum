@@ -237,6 +237,7 @@ private struct CalendarEventDetailView: View {
     let event: CalendarEvent
     let sourceLabel: String
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @State private var isHoveringClose = false
     @State private var showRefreshSpinner = false
     @State private var refreshSpinnerShownAt: Date?
@@ -250,11 +251,11 @@ private struct CalendarEventDetailView: View {
                     Text(sourceLabel).font(.subheadline).foregroundStyle(.secondary)
                     Label {
                         if event.isAllDay {
-                            Text(event.start, format: .dateTime.day().month(.wide).year())
+                            Text(event.start.formatted(.dateTime.day().month(.wide).year().locale(locale)))
                             Text(L("All day"))
                         } else {
-                            Text(event.start, format: .dateTime.weekday(.wide).day().month(.wide).hour().minute())
-                            Text(event.end, format: .dateTime.day().month(.wide).hour().minute())
+                            Text(event.start.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute().locale(locale)))
+                            Text(event.end.formatted(.dateTime.day().month(.wide).hour().minute().locale(locale)))
                         }
                     } icon: { Image(systemName: "clock") }
                     if !event.location.isEmpty { Label(event.location, systemImage: "mappin.and.ellipse") }

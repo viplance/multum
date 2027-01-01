@@ -195,3 +195,42 @@
 "Download" = "Pobierz";
 "Start" = "Rozpocznij";
 "Stop" = "Zatrzymaj";
+
+// Calendar
+"No upcoming events" = "Brak nadchodzących wydarzeń";
+"Events for the next 30 days appear here." = "Tutaj pojawią się wydarzenia z najbliższych 30 dni.";
+"Connect an account with calendar access in Settings." = "Połącz konto z dostępem do kalendarza w Ustawieniach.";
+"Untitled event" = "Wydarzenie bez tytułu";
+"All day" = "Cały dzień";
+"Join meeting" = "Dołącz do spotkania";
+"Open in calendar" = "Otwórz w kalendarzu";
+"Today" = "Dzisiaj";
+"Tomorrow" = "Jutro";
+"Loading events…" = "Ładowanie wydarzeń…";
+"No events loaded" = "Nie załadowano wydarzeń";
+"Meeting started" = "Spotkanie się rozpoczęło";
+"Starting soon" = "Rozpocznie się wkrótce";
+"Join call" = "Dołącz do rozmowy";
+
+// System notifications & banners
+"User is offline — call ended" = "Użytkownik jest offline — połączenie zakończone";
+"No answer — call ended" = "Brak odpowiedzi — połączenie zakończone";
+"User is busy" = "Użytkownik jest zajęty";
+"History request timed out. Scroll up to retry." = "Przekroczono czas ładowania historii. Przewiń w górę, aby ponowić.";
+"History: %@" = "Historia: %@";
+"Could not save translation: %@" = "Nie udało się zapisać tłumaczenia: %@";
+"%@: Action failed: %@" = "%@: Błąd akcji: %@";
+"%@: Reaction failed: %@" = "%@: Błąd reakcji: %@";
+"Open Settings -> QR icon to link native protocol for: %@." = "Otwórz Ustawienia -> ikona QR, aby połączyć natywny protokół dla: %@.";
+"Could not merge contact identities: %@" = "Nie udało się połączyć kontaktów: %@";
+"%@ connection: %@" = "Połączenie %@: %@";
+"%@ sync error: %@" = "Błąd synchronizacji %@: %@";
+"Update account error: %@" = "Błąd aktualizacji konta: %@";
+"%@: Attachment error: %@" = "%@: Błąd załącznika: %@";
+"%@ messages error: %@" = "Błąd wiadomości %@: %@";
+"Could not save sent message: %@" = "Nie udało się zapisać wysłanej wiadomości: %@";
+"Storage error: %@" = "Błąd pamięci: %@";
+"Email read status: %@" = "Stan odczytania poczty: %@";
+"Add account error: %@" = "Błąd dodawania konta: %@";
+"Refresh %@: %@" = "Odśwież %@: %@";
+"Could not save account session: %@" = "Nie udało się zapisać sesji konta: %@";

@@ -17,7 +17,7 @@ extension AppState {
             }
         }
         if !unlinkedLabels.isEmpty {
-            lastSyncBanner = "Open Settings -> QR icon to link native protocol for: \(unlinkedLabels.joined(separator: ", "))."
+            lastSyncBanner = String(format: L("Open Settings -> QR icon to link native protocol for: %@."), unlinkedLabels.joined(separator: ", "))
         }
     }
 
@@ -73,7 +73,7 @@ extension AppState {
                     await selectConversation(canonicalID)
                 }
             } catch {
-                lastSyncBanner = "Could not merge contact identities: \(error.localizedDescription)"
+                lastSyncBanner = String(format: L("Could not merge contact identities: %@"), error.localizedDescription)
                 return
             }
         }
@@ -597,7 +597,7 @@ extension AppState {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.liveReceiverTasks.removeValue(forKey: account.id)
-                self.lastSyncBanner = "\(provider.descriptor.displayName) connection: \(error.localizedDescription)"
+                self.lastSyncBanner = String(format: L("%@ connection: %@"), provider.descriptor.displayName, error.localizedDescription)
             }
         }
     }
@@ -666,7 +666,7 @@ extension AppState {
                 }
             } catch {
                 self.markAccountDisconnected(account.id)
-                self.lastSyncBanner = "\(descriptor.displayName) sync error: \(error.localizedDescription)"
+                self.lastSyncBanner = String(format: L("%@ sync error: %@"), descriptor.displayName, error.localizedDescription)
             }
         }
     }
@@ -731,7 +731,7 @@ extension AppState {
                 syncProviderAccount(acc, provider: provider, descriptor: desc, credentials: creds)
             }
         } catch {
-            lastSyncBanner = "Update account error: \(error.localizedDescription)"
+            lastSyncBanner = String(format: L("Update account error: %@"), error.localizedDescription)
         }
     }
 
