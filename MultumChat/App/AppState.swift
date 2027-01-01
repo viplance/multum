@@ -1811,6 +1811,7 @@ public final class AppState {
     ) async -> Set<UUID> {
         guard !recipients.isEmpty else { return [] }
         var deliveredRecipientIDs: Set<UUID> = []
+        var failedRecipientIDs: Set<UUID> = []
 
         var messageByID: [UUID: Message] = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         for msg in prefetchedMessages where messageByID[msg.id] == nil {
@@ -1880,6 +1881,8 @@ public final class AppState {
                     for recipient in fallbackRecipients {
                         if await sendMessage(text: cleanBody, targetConversation: recipient) {
                             deliveredRecipientIDs.insert(recipient.id)
+                        } else {
+                            failedRecipientIDs.insert(recipient.id)
                         }
                     }
                 } else {
@@ -1893,17 +1896,24 @@ public final class AppState {
                             )
                             if !ok { allSent = false }
                         }
-                        if allSent { deliveredRecipientIDs.insert(recipient.id) }
+                        if allSent {
+                            deliveredRecipientIDs.insert(recipient.id)
+                        } else {
+                            failedRecipientIDs.insert(recipient.id)
+                        }
                     }
                 }
             } else {
                 var resolvedURLs: [URL] = []
+                var missingAttachments = false
                 for att in msg.attachments {
                     if let cached = resolvedURLCache[att.id] {
                         resolvedURLs.append(cached)
                     } else if let url = await resolveLocalFileURL(for: att, in: msg) {
                         resolvedURLCache[att.id] = url
                         resolvedURLs.append(url)
+                    } else {
+                        missingAttachments = true
                     }
                 }
                 if msg.providerID == .email && fallbackRecipients.contains(where: { $0.providerID != .email }) {
@@ -1915,14 +1925,20 @@ public final class AppState {
                 if resolvedURLs.isEmpty {
                     if !cleanBody.isEmpty {
                         for recipient in fallbackRecipients {
-                            if await sendMessage(text: cleanBody, targetConversation: recipient) {
+                            if await sendMessage(text: cleanBody, targetConversation: recipient), !missingAttachments {
                                 deliveredRecipientIDs.insert(recipient.id)
+                            } else {
+                                failedRecipientIDs.insert(recipient.id)
                             }
+                        }
+                    } else if missingAttachments {
+                        for recipient in fallbackRecipients {
+                            failedRecipientIDs.insert(recipient.id)
                         }
                     }
                 } else {
                     for recipient in fallbackRecipients {
-                        var allSent = true
+                        var allSent = !missingAttachments
                         for (idx, fileURL) in resolvedURLs.enumerated() {
                             let ok = await sendAttachment(
                                 fileURL: fileURL,
@@ -1931,7 +1947,11 @@ public final class AppState {
                             )
                             if !ok { allSent = false }
                         }
-                        if allSent { deliveredRecipientIDs.insert(recipient.id) }
+                        if allSent {
+                            deliveredRecipientIDs.insert(recipient.id)
+                        } else {
+                            failedRecipientIDs.insert(recipient.id)
+                        }
                     }
                 }
             }
@@ -1954,16 +1974,21 @@ public final class AppState {
             } else {
                 fileURL = nil
             }
-            guard let fileURL else { continue }
+            guard let fileURL else {
+                for recipient in recipients { failedRecipientIDs.insert(recipient.id) }
+                continue
+            }
             let caption = captionedMessageIDs.insert(parentMsg.id).inserted
                 ? Self.forwardableBodyText(for: parentMsg) : ""
             for recipient in recipients {
                 if await sendAttachment(fileURL: fileURL, caption: caption, targetConversation: recipient) {
                     deliveredRecipientIDs.insert(recipient.id)
+                } else {
+                    failedRecipientIDs.insert(recipient.id)
                 }
             }
         }
-        return deliveredRecipientIDs
+        return deliveredRecipientIDs.subtracting(failedRecipientIDs)
     }
 
     public func stageForwardDraft(
