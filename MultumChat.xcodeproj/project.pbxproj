@@ -94,6 +94,8 @@
 		A596CD6BBD22245D51F6EB38 /* RoundVideoAttachmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 955CCC48BE6D54163AFC743B /* RoundVideoAttachmentView.swift */; };
 		A664599CE3ADF78ABBAAB28B /* AppState+Sync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D399A2C0E956525274CD17A /* AppState+Sync.swift */; };
 		A851D290AD29E090572AD7FF /* JoinContactsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19A24C8DBBF3FA59048823E /* JoinContactsSheet.swift */; };
+		A88485A3EE98B8DC33E0847D /* AppState+Sidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF99A0F8FBD1762A7FA5B1A /* AppState+Sidebar.swift */; };
+		B055AD16DDA7AD3CCBA27A0F /* AppState+Sidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF99A0F8FBD1762A7FA5B1A /* AppState+Sidebar.swift */; };
 		B28DFFD0A6E508317DF1F16A /* AppState+Accounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6E38D51CD35796220A7060 /* AppState+Accounts.swift */; };
 		B31BAB7D274F9BD2F6402498 /* JoinedMessengerBadgesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06294D767E4F229DAE318358 /* JoinedMessengerBadgesView.swift */; };
 		B8A797A649D39887F5734CB6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 15C608FA180C1DA8A653C7CA /* Assets.xcassets */; };
@@ -199,6 +201,7 @@
 		B00DEB2505BA98D53B43CEE4 /* ChatDetailView+Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ChatDetailView+Composer.swift"; sourceTree = "<group>"; };
 		B4CDA36E6ACE529F1763B724 /* FavoriteChatsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoriteChatsStore.swift; sourceTree = "<group>"; };
 		B6E9FBD097C1ECBC78F8E2EC /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
+		BDF99A0F8FBD1762A7FA5B1A /* AppState+Sidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+Sidebar.swift"; sourceTree = "<group>"; };
 		C94927DDE1757DA8EC34234D /* AddAccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddAccountSheet.swift; sourceTree = "<group>"; };
 		CAB5DC10A15AFF07F4BA9A35 /* BrowserSignInCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserSignInCoordinator.swift; sourceTree = "<group>"; };
 		D2E6C867E1A7E255E326BBE1 /* ChatMediaPreviewCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMediaPreviewCache.swift; sourceTree = "<group>"; };
@@ -351,6 +354,7 @@
 				E66DFF685763681ECE73973B /* AppState+Favorites.swift */,
 				A6229F7FD2433746FEE2334F /* AppState+Reactions.swift */,
 				E8A3349C4A1C5D16B834D8B0 /* AppState+Search.swift */,
+				BDF99A0F8FBD1762A7FA5B1A /* AppState+Sidebar.swift */,
 				5D399A2C0E956525274CD17A /* AppState+Sync.swift */,
 				F687E75E055B0BB212719B43 /* AppState+Translation.swift */,
 				5AFC923B9EB5C91F3B6660B3 /* MultumChatApp.swift */,
@@ -592,6 +596,7 @@
 				DFA42BE180216CA3054A95C6 /* AppState+Favorites.swift in Sources */,
 				0B78A3D1CE852468A82A84E1 /* AppState+Reactions.swift in Sources */,
 				62F080D2CEA6BE16E95FC530 /* AppState+Search.swift in Sources */,
+				A88485A3EE98B8DC33E0847D /* AppState+Sidebar.swift in Sources */,
 				A1D3B70EEAFA671645F58406 /* AppState+Sync.swift in Sources */,
 				3B96A4ED710C91AA3B78E880 /* AppState+Translation.swift in Sources */,
 				3EAAD2C2205F3E7B18AD36E8 /* AppState.swift in Sources */,
@@ -653,6 +658,7 @@
 				2E5DDDD37B9645D530B84E1B /* AppState+Favorites.swift in Sources */,
 				42E0DF0D8F4557C71F9F8A05 /* AppState+Reactions.swift in Sources */,
 				5B5C102493626B8B47D0209F /* AppState+Search.swift in Sources */,
+				B055AD16DDA7AD3CCBA27A0F /* AppState+Sidebar.swift in Sources */,
 				A664599CE3ADF78ABBAAB28B /* AppState+Sync.swift in Sources */,
 				8429986AF14104F1985032E6 /* AppState+Translation.swift in Sources */,
 				E2023DBF917267E62F0C61AB /* AppState.swift in Sources */,
