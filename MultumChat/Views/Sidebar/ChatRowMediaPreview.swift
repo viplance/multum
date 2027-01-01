@@ -497,8 +497,8 @@ enum ChatRowThumbnailLoader {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        // Lottie's CALayer tree on macOS uses top-left origin inside NSView.
-        if !layer.isGeometryFlipped {
+        // Flip vertically when Lottie's CALayer tree is geometry-flipped (top-left origin).
+        if layer.isGeometryFlipped {
             ctx.translateBy(x: 0, y: side)
             ctx.scaleBy(x: 1, y: -1)
         }
