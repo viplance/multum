@@ -689,11 +689,11 @@ public final class AppState {
             if !activeAccountIDs.contains(conversation.accountID) { continue }
             if hiddenByJoin.contains(conversation.id) { continue }
             if let filter = selectedProviderFilter {
-                let members = joinedConversations(for: conversation)
+                let members = joinedConversations(for: conversation).filter { activeAccountIDs.contains($0.accountID) }
                 if !members.contains(where: { $0.providerID == filter }) { continue }
             }
             if showOnlyUnread {
-                let members = joinedConversations(for: conversation)
+                let members = joinedConversations(for: conversation).filter { activeAccountIDs.contains($0.accountID) }
                 let selectedProvider = selectedJoinedProvider(for: conversation)
                 let scopedMembers = selectedProvider.map { p in members.filter { $0.providerID == p } } ?? members
                 let unreadTotal = (scopedMembers.isEmpty ? members : scopedMembers).reduce(0) { $0 + $1.unreadCount }
@@ -1235,10 +1235,8 @@ public final class AppState {
                 if self.pendingReads[id]?.token == token {
                     self.pendingReads.removeValue(forKey: id)
                 }
-                if shouldFollowUp, self.selectedConversationID == id,
-                   let current = self.conversations.first(where: { $0.id == id }),
-                   current.unreadCount > 0 {
-                    await self.markVisibleConversationRead(force: false)
+                if shouldFollowUp, self.selectedConversationID == id {
+                    await self.markVisibleConversationRead(force: true)
                 }
             } catch {
                 if self.pendingReads[id]?.token == token {
