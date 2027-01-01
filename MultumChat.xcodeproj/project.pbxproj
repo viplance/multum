@@ -53,6 +53,7 @@
 		487B3C56D3511126E88E17CD /* CallOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7651D4C193FA1394920FF392 /* CallOverlayView.swift */; };
 		493BA6B8B0A5DE5895B18109 /* LocalizationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5628FD310830D72267F65E3A /* LocalizationManager.swift */; };
 		4C25AC5E3D76E6F146D2FA9A /* LocationAttachmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D8D18F236E9D048D1F54E48 /* LocationAttachmentView.swift */; };
+		4E655D84C08707C92F7CF435 /* AppState+Sending.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3320C3A5837FFBF4CB650204 /* AppState+Sending.swift */; };
 		4F7C32FD51186BAE4D14A815 /* TranslationSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ADD9A9EB60753DACDCAF14F /* TranslationSupport.swift */; };
 		51AACB86DEBF3F4AE59C0A2B /* NativeProtocolAuthSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3673963B9DEA81C6ABE074C6 /* NativeProtocolAuthSheet.swift */; };
 		564F30688B0EF0F34F0500C5 /* HoverTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E852F43A75C271DA6949516 /* HoverTooltip.swift */; };
@@ -85,6 +86,7 @@
 		8F0138FB872185EBEB856551 /* ComposerTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E0833A95EB3860DA395F101 /* ComposerTextView.swift */; };
 		900D62B7070CE871E0462E5E /* ComposerTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E0833A95EB3860DA395F101 /* ComposerTextView.swift */; };
 		90779BBC04A1A769F23CD7A0 /* ChatRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CBA42E8C1DA9B9B6142490 /* ChatRowView.swift */; };
+		969B6A36F24793EF6F3FB2EA /* AppState+Sending.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3320C3A5837FFBF4CB650204 /* AppState+Sending.swift */; };
 		9AA53776F2EF73B51748A345 /* MultumCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7370529CA90D0EF9DF13624C /* MultumCore */; };
 		9C28774650822FF9A85FC3CD /* BrowserSignInCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAB5DC10A15AFF07F4BA9A35 /* BrowserSignInCoordinator.swift */; };
 		9E7FE62B770580925191F8C2 /* LocalizationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5628FD310830D72267F65E3A /* LocalizationManager.swift */; };
@@ -159,6 +161,7 @@
 		2AB142B40FD4E9C99B4C33AF /* ConversationInformationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationInformationView.swift; sourceTree = "<group>"; };
 		2B5214A064044B1DB6D88E4E /* VoiceTranscriptionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceTranscriptionService.swift; sourceTree = "<group>"; };
 		3010336F02FE9D3D03A89EFE /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
+		3320C3A5837FFBF4CB650204 /* AppState+Sending.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+Sending.swift"; sourceTree = "<group>"; };
 		342C66CA24C60DB08688C7EB /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 		3673963B9DEA81C6ABE074C6 /* NativeProtocolAuthSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeProtocolAuthSheet.swift; sourceTree = "<group>"; };
 		3D0B85750CD2AE31156BAB0D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -358,6 +361,7 @@
 				BA93B1EF0E38C7DF1EC9820F /* AppState+Mutations.swift */,
 				A6229F7FD2433746FEE2334F /* AppState+Reactions.swift */,
 				E8A3349C4A1C5D16B834D8B0 /* AppState+Search.swift */,
+				3320C3A5837FFBF4CB650204 /* AppState+Sending.swift */,
 				BDF99A0F8FBD1762A7FA5B1A /* AppState+Sidebar.swift */,
 				5D399A2C0E956525274CD17A /* AppState+Sync.swift */,
 				F687E75E055B0BB212719B43 /* AppState+Translation.swift */,
@@ -601,6 +605,7 @@
 				B2129BB65ABF058C718F5B19 /* AppState+Mutations.swift in Sources */,
 				0B78A3D1CE852468A82A84E1 /* AppState+Reactions.swift in Sources */,
 				62F080D2CEA6BE16E95FC530 /* AppState+Search.swift in Sources */,
+				969B6A36F24793EF6F3FB2EA /* AppState+Sending.swift in Sources */,
 				A88485A3EE98B8DC33E0847D /* AppState+Sidebar.swift in Sources */,
 				A1D3B70EEAFA671645F58406 /* AppState+Sync.swift in Sources */,
 				3B96A4ED710C91AA3B78E880 /* AppState+Translation.swift in Sources */,
@@ -664,6 +669,7 @@
 				C7CD9D05EEF038149AE0E4F9 /* AppState+Mutations.swift in Sources */,
 				42E0DF0D8F4557C71F9F8A05 /* AppState+Reactions.swift in Sources */,
 				5B5C102493626B8B47D0209F /* AppState+Search.swift in Sources */,
+				4E655D84C08707C92F7CF435 /* AppState+Sending.swift in Sources */,
 				B055AD16DDA7AD3CCBA27A0F /* AppState+Sidebar.swift in Sources */,
 				A664599CE3ADF78ABBAAB28B /* AppState+Sync.swift in Sources */,
 				8429986AF14104F1985032E6 /* AppState+Translation.swift in Sources */,
