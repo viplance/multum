@@ -324,13 +324,6 @@ public final class AppState {
 
     public let favoriteChats = FavoriteChatsStore.shared
 
-    @ObservationIgnored
-    var cachedFavoriteKeys: [String] = []
-    @ObservationIgnored
-    var cachedConversationsSnapshotCount: Int = -1
-    @ObservationIgnored
-    var cachedFavoriteConversations: [Conversation] = []
-
     public func isProviderDisconnected(_ providerID: ProviderID) -> Bool {
         accounts.contains { !$0.isDemo && $0.providerID == providerID && disconnectedAccountIDs.contains($0.id) }
     }
@@ -634,6 +627,7 @@ public final class AppState {
         let snapshotSearchingArchived = isSearchingArchived
         let snapshotFTS = ftsMatchIDs ?? []
         let snapshotAccountNames = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.displayName) })
+        let snapshotActiveAccountIDs = Set(accounts.filter(\.isActive).map(\.id))
         let snapshotQuery = query
         sidebarFilterTask = Task { @MainActor [weak self] in
             let computed = await Task.detached(priority: .userInitiated) {
@@ -645,7 +639,8 @@ public final class AppState {
                     searchingArchived: snapshotSearchingArchived,
                     query: snapshotQuery,
                     fts: snapshotFTS,
-                    accountNamesByID: snapshotAccountNames
+                    accountNamesByID: snapshotAccountNames,
+                    activeAccountIDs: snapshotActiveAccountIDs
                 )
             }.value
             guard !Task.isCancelled, let self,
@@ -3205,7 +3200,9 @@ public final class AppState {
     }
 
     private func enqueueNativePersistence(_ work: @escaping @MainActor () async -> Void) {
+        let previous = pendingNativePersistence
         pendingNativePersistence = Task { @MainActor in
+            await previous?.value
             await work()
         }
     }

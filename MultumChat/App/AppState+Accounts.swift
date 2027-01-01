@@ -6,11 +6,11 @@ extension AppState {
         guard let store, let idx = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         var updated = accounts[idx]
         updated.isActive = active
-        updated.notificationsEnabled = true
         updated.status = active ? .connected : .disconnected
         do {
             try await store.upsertAccount(updated)
             accounts[idx] = updated
+            rebuildSidebarConversations()
             if active {
                 markAccountConnected(accountID)
                 await syncNow()

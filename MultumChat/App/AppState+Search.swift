@@ -11,7 +11,8 @@ extension AppState {
         searchingArchived: Bool,
         query: String,
         fts: Set<UUID>,
-        accountNamesByID: [UUID: String]
+        accountNamesByID: [UUID: String],
+        activeAccountIDs: Set<UUID>? = nil
     ) -> (filtered: [Conversation], active: [Conversation], archived: [Conversation]) {
         let matcher = ChatSearchMatcher(query: query)
         let lowerQuery = query.lowercased()
@@ -21,7 +22,10 @@ extension AppState {
         var unreadByPrimary: [UUID: Int] = [:]
         var providersByPrimary: [UUID: Set<ProviderID>] = [:]
         for group in joinedGroups {
-            let groupConvs = conversations.filter { group.contains($0) }
+            let groupConvs = conversations.filter { conv in
+                if let activeAccountIDs, !activeAccountIDs.contains(conv.accountID) { return false }
+                return group.contains(conv)
+            }
             guard groupConvs.count >= 2 else { continue }
             let primary = groupConvs.max(by: { $0.lastMessageAt < $1.lastMessageAt }) ?? groupConvs[0]
             var totalUnread = 0
@@ -43,6 +47,7 @@ extension AppState {
         var archivedAll: [Conversation] = []
 
         for conversation in conversations {
+            if let activeAccountIDs, !activeAccountIDs.contains(conversation.accountID) { continue }
             if hiddenByJoin.contains(conversation.id) { continue }
             if conversation.isArchived && conversation.parentRemoteID == nil {
                 archivedAll.append(conversation)

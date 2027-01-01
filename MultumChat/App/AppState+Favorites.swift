@@ -17,9 +17,6 @@ extension AppState {
     public var favoriteConversations: [Conversation] {
         let currentKeys = favoriteChats.keys
         if currentKeys.isEmpty { return [] }
-        if currentKeys == cachedFavoriteKeys, conversations.count == cachedConversationsSnapshotCount {
-            return cachedFavoriteConversations
-        }
         var byKey: [String: Conversation] = [:]
         for conv in conversations {
             let key = favoriteKey(for: conv)
@@ -27,10 +24,6 @@ extension AppState {
                 byKey[key] = conv
             }
         }
-        let resolved = currentKeys.compactMap { byKey[$0] }
-        cachedFavoriteKeys = currentKeys
-        cachedConversationsSnapshotCount = conversations.count
-        cachedFavoriteConversations = resolved
-        return resolved
+        return currentKeys.compactMap { byKey[$0] }
     }
 }
