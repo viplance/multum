@@ -480,12 +480,33 @@ enum ChatRowThumbnailLoader {
         view.frame = rect
         view.currentProgress = 0
         #if os(macOS)
+        view.wantsLayer = true
         view.layoutSubtreeIfNeeded()
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
-        view.cacheDisplay(in: rect, to: rep)
-        return rep.cgImage
+        view.forceDisplayUpdate()
+        guard let layer = view.layer else { return nil }
+        layer.frame = rect
+        layer.layoutSublayers()
+        let width = Int(side)
+        let height = Int(side)
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        // Lottie's CALayer tree on macOS uses top-left origin inside NSView.
+        if !layer.isGeometryFlipped {
+            ctx.translateBy(x: 0, y: side)
+            ctx.scaleBy(x: 1, y: -1)
+        }
+        layer.render(in: ctx)
+        return ctx.makeImage()
         #else
         view.layoutIfNeeded()
+        view.forceDisplayUpdate()
         let renderer = UIGraphicsImageRenderer(size: rect.size)
         return renderer.image { ctx in view.layer.render(in: ctx.cgContext) }.cgImage
         #endif

@@ -420,16 +420,13 @@ struct ChatSidebarView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(fav.title)
                             .hoverTooltip(fav.title)
-                            .onLongPressGesture(minimumDuration: 2.0) {
-                                draggingFavoriteKey = "\(fav.providerID.rawValue):\(fav.remoteID)"
-                            }
                             .onDrag {
                                 let key = "\(fav.providerID.rawValue):\(fav.remoteID)"
                                 draggingFavoriteKey = key
                                 return NSItemProvider(object: "favorite:\(key)" as NSString)
                             }
                             .onDrop(
-                                of: [.text],
+                                of: [UTType.text, UTType.plainText, UTType.utf8PlainText],
                                 delegate: SidebarReorderDropDelegate(
                                     targetID: "\(fav.providerID.rawValue):\(fav.remoteID)",
                                     getDraggingID: { draggingFavoriteKey },
@@ -1117,12 +1114,14 @@ private struct SidebarReorderDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         onTargetChanged?(false)
-        if getDraggingID() != nil {
-            clearDragging()
-            return true
-        }
+        let textProviders = info.itemProviders(for: [UTType.text, UTType.plainText, UTType.utf8PlainText])
         guard let onForwardDrop,
-              let provider = info.itemProviders(for: [.text]).first else {
+              let provider = textProviders.first,
+              provider.canLoadObject(ofClass: NSString.self) else {
+            if getDraggingID() != nil {
+                clearDragging()
+                return true
+            }
             return false
         }
         #if os(macOS)
@@ -1134,15 +1133,22 @@ private struct SidebarReorderDropDelegate: DropDelegate {
             if let error {
                 forwardDropLog.error("performDrop favorite: loadObject error=\(error.localizedDescription)")
             }
-            guard let raw = item as? String,
-                  let payload = ForwardDragPayload.decode(from: raw) else {
-                forwardDropLog.warning("performDrop favorite: failed to decode ForwardDragPayload")
+            if let raw = item as? String,
+               let payload = ForwardDragPayload.decode(from: raw) {
+                forwardDropLog.info("performDrop favorite \(self.targetID): decoded messageIDs=\(payload.messageIDs.count), attachments=\(payload.attachments.count), immediately=\(sendImmediately)")
+                Task { @MainActor in
+                    self.clearDragging()
+                    onForwardDrop(payload, sendImmediately)
+                }
                 return
             }
-            forwardDropLog.info("performDrop favorite \(self.targetID): decoded messageIDs=\(payload.messageIDs.count), attachments=\(payload.attachments.count), immediately=\(sendImmediately)")
-            Task { @MainActor in
-                onForwardDrop(payload, sendImmediately)
+            if self.getDraggingID() != nil {
+                Task { @MainActor in
+                    self.clearDragging()
+                }
+                return
             }
+            forwardDropLog.warning("performDrop favorite: failed to decode ForwardDragPayload")
         }
         return true
     }
