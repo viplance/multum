@@ -1733,17 +1733,18 @@ public final class AppState {
         return false
     }
 
+    @discardableResult
     public func sendMessage(
         text: String,
         explicitReplyTo: Message? = nil,
         explicitSubject: String? = nil,
         targetConversation: Conversation? = nil
-    ) async {
+    ) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let conv = targetConversation ?? selectedConversation,
               let acc = account(for: conv.accountID),
-              let store else { return }
+              let store else { return false }
 
         let targetReply = explicitReplyTo ?? (targetConversation == nil ? replyTarget : nil)
         let replyPreviewText = Self.replyPreviewText(for: targetReply)
@@ -1784,9 +1785,9 @@ public final class AppState {
             outgoingPersistenceTasks.removeValue(forKey: optimistic.id)
             pendingOutgoingMessages.removeValue(forKey: optimistic.id)
             scheduleDebouncedReload()
-            return
+            return true
         }
-        await performTextSend(optimistic, in: updatedConv, account: acc, replyTo: targetReply)
+        return await performTextSend(optimistic, in: updatedConv, account: acc, replyTo: targetReply)
     }
 
     public func sendAttachments(
@@ -1859,16 +1860,17 @@ public final class AppState {
         }
     }
 
+    @discardableResult
     public func sendAttachment(
         fileURL: URL,
         caption: String = "",
         explicitReplyTo: Message? = nil,
         explicitSubject: String? = nil,
         targetConversation: Conversation? = nil
-    ) async {
+    ) async -> Bool {
         guard let conv = targetConversation ?? selectedConversation,
               let acc = account(for: conv.accountID),
-              let store else { return }
+              let store else { return false }
 
         let didAccess = fileURL.startAccessingSecurityScopedResource()
         defer {
@@ -1893,7 +1895,7 @@ public final class AppState {
             stagedURL = destURL
         } catch {
             lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): Attachment error: \(error.localizedDescription)"
-            return
+            return false
         }
 
         let byteSize = (try? stagedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
@@ -1944,9 +1946,9 @@ public final class AppState {
             outgoingPersistenceTasks.removeValue(forKey: optimistic.id)
             pendingOutgoingMessages.removeValue(forKey: optimistic.id)
             scheduleDebouncedReload()
-            return
+            return true
         }
-        await performAttachmentSend(
+        return await performAttachmentSend(
             optimistic,
             attachment: localAttachment,
             fileURL: stagedURL,
@@ -2046,19 +2048,22 @@ public final class AppState {
                 if inlineURLs.isEmpty {
                     guard !cleanBody.isEmpty else { continue }
                     for recipient in fallbackRecipients {
-                        await sendMessage(text: cleanBody, targetConversation: recipient)
-                        deliveredRecipientIDs.insert(recipient.id)
+                        if await sendMessage(text: cleanBody, targetConversation: recipient) {
+                            deliveredRecipientIDs.insert(recipient.id)
+                        }
                     }
                 } else {
                     for recipient in fallbackRecipients {
+                        var allSent = true
                         for (idx, fileURL) in inlineURLs.enumerated() {
-                            await sendAttachment(
+                            let ok = await sendAttachment(
                                 fileURL: fileURL,
                                 caption: idx == 0 ? cleanBody : "",
                                 targetConversation: recipient
                             )
+                            if !ok { allSent = false }
                         }
-                        deliveredRecipientIDs.insert(recipient.id)
+                        if allSent { deliveredRecipientIDs.insert(recipient.id) }
                     }
                 }
             } else {
@@ -2080,20 +2085,23 @@ public final class AppState {
                 if resolvedURLs.isEmpty {
                     if !cleanBody.isEmpty {
                         for recipient in fallbackRecipients {
-                            await sendMessage(text: cleanBody, targetConversation: recipient)
-                            deliveredRecipientIDs.insert(recipient.id)
+                            if await sendMessage(text: cleanBody, targetConversation: recipient) {
+                                deliveredRecipientIDs.insert(recipient.id)
+                            }
                         }
                     }
                 } else {
                     for recipient in fallbackRecipients {
+                        var allSent = true
                         for (idx, fileURL) in resolvedURLs.enumerated() {
-                            await sendAttachment(
+                            let ok = await sendAttachment(
                                 fileURL: fileURL,
                                 caption: idx == 0 ? cleanBody : "",
                                 targetConversation: recipient
                             )
+                            if !ok { allSent = false }
                         }
-                        deliveredRecipientIDs.insert(recipient.id)
+                        if allSent { deliveredRecipientIDs.insert(recipient.id) }
                     }
                 }
             }
@@ -2120,8 +2128,9 @@ public final class AppState {
             let caption = captionedMessageIDs.insert(parentMsg.id).inserted
                 ? Self.forwardableBodyText(for: parentMsg) : ""
             for recipient in recipients {
-                await sendAttachment(fileURL: fileURL, caption: caption, targetConversation: recipient)
-                deliveredRecipientIDs.insert(recipient.id)
+                if await sendAttachment(fileURL: fileURL, caption: caption, targetConversation: recipient) {
+                    deliveredRecipientIDs.insert(recipient.id)
+                }
             }
         }
         return deliveredRecipientIDs
@@ -2446,15 +2455,16 @@ public final class AppState {
         }
     }
 
+    @discardableResult
     private func performTextSend(
         _ message: Message,
         in conv: Conversation,
         account acc: Account,
         replyTo: Message?
-    ) async {
+    ) async -> Bool {
         guard let desc = registry.descriptor(for: acc.providerID) else {
             await markOutgoingFailed(message, errorText: "Provider unavailable.")
-            return
+            return false
         }
         do {
             if desc.authStrategy == .qrOrPhone {
@@ -2469,6 +2479,7 @@ public final class AppState {
                 let confirmedRemote = (nativeRemoteID?.isEmpty == false) ? nativeRemoteID! : message.remoteID
                 let confirmed = Self.replacingRemoteID(message, remoteID: confirmedRemote, status: .sent)
                 await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
+                return true
             } else if shouldUseWebBridge(for: acc, descriptor: desc) {
                 let ok = await withCheckedContinuation { continuation in
                     webBridge.sendMessage(account: acc, conversation: conv, body: message.body, descriptor: desc) { success in
@@ -2477,8 +2488,10 @@ public final class AppState {
                 }
                 if ok {
                     await finalizeOutgoingMessage(message.updatingDeliveryStatus(.sent), oldRemoteID: message.remoteID, in: conv)
+                    return true
                 } else {
                     await markOutgoingFailed(message, errorText: "Send failed for \(desc.displayName).")
+                    return false
                 }
             } else if let provider = registry.provider(for: acc.providerID) {
                 let credentials = keychain.load(for: acc.id)
@@ -2492,14 +2505,18 @@ public final class AppState {
                 )
                 let confirmed = Self.replacingRemoteID(message, remoteID: draft.remoteID, status: .sent, emailMessageID: draft.emailMessageID)
                 await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
+                return true
             } else {
                 await finalizeOutgoingMessage(message.updatingDeliveryStatus(.sent), oldRemoteID: message.remoteID, in: conv)
+                return true
             }
         } catch {
             await markOutgoingFailed(message, errorText: "Send failed: \(error.localizedDescription)")
+            return false
         }
     }
 
+    @discardableResult
     private func performAttachmentSend(
         _ message: Message,
         attachment: MessageAttachment,
@@ -2507,10 +2524,10 @@ public final class AppState {
         in conv: Conversation,
         account acc: Account,
         replyTo: Message?
-    ) async {
+    ) async -> Bool {
         guard let desc = registry.descriptor(for: acc.providerID) else {
             await markOutgoingFailed(message, errorText: "Provider unavailable.")
-            return
+            return false
         }
         do {
             if desc.authStrategy == .qrOrPhone {
@@ -2526,6 +2543,7 @@ public final class AppState {
                 let confirmedRemote = (nativeRemoteID?.isEmpty == false) ? nativeRemoteID! : message.remoteID
                 let confirmed = Self.replacingRemoteID(message, remoteID: confirmedRemote, status: .sent)
                 await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
+                return true
             } else if shouldUseWebBridge(for: acc, descriptor: desc) {
                 let ok = await withCheckedContinuation { continuation in
                     webBridge.sendAttachment(
@@ -2540,8 +2558,10 @@ public final class AppState {
                 }
                 if ok {
                     await finalizeOutgoingMessage(message.updatingDeliveryStatus(.sent), oldRemoteID: message.remoteID, in: conv)
+                    return true
                 } else {
                     await markOutgoingFailed(message, errorText: "Attachment send failed for \(desc.displayName).")
+                    return false
                 }
             } else if let provider = registry.provider(for: acc.providerID) {
                 let credentials = keychain.load(for: acc.id)
@@ -2562,11 +2582,14 @@ public final class AppState {
                     emailMessageID: draft.emailMessageID
                 )
                 await finalizeOutgoingMessage(confirmed, oldRemoteID: message.remoteID, in: conv)
+                return true
             } else {
                 await finalizeOutgoingMessage(message.updatingDeliveryStatus(.sent), oldRemoteID: message.remoteID, in: conv)
+                return true
             }
         } catch {
             await markOutgoingFailed(message, errorText: "Attachment failed: \(error.localizedDescription)")
+            return false
         }
     }
 
