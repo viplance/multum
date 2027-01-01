@@ -137,3 +137,82 @@
 "Open in Apple Maps" = "Open in Apple Maps";
 
 "Map preview unavailable" = "Map preview unavailable";
+
+// Popup titles, calendar, contact info, and context menu
+"Settings" = "Settings";
+"Show reminders" = "Show reminders";
+"Contact info" = "Contact info";
+"Group info" = "Group info";
+"Add Account" = "Add Account";
+"Edit Account" = "Edit Account";
+"Call" = "Call";
+"Translate" = "Translate";
+"Summary" = "Summary";
+"Move to Archive" = "Move to Archive";
+"Unarchive chat" = "Unarchive chat";
+"Reload Web App" = "Reload Web App";
+"Open in Browser" = "Open in Browser";
+"Try Again" = "Try Again";
+"Scroll to bottom" = "Scroll to bottom";
+"Attach files or images" = "Attach files or images";
+"Insert emoji" = "Insert emoji";
+"OK" = "OK";
+"Could not load Web App" = "Could not load Web App";
+"Telegram Peer" = "Telegram Peer";
+"Type" = "Type";
+"Direct Chat" = "Direct Chat";
+"Group" = "Group";
+"Group Chat" = "Group Chat";
+"Channel" = "Channel";
+"Bot" = "Bot";
+
+// Cache tab, context menu, and sync status
+"Add account" = "Add account";
+"Cache" = "Cache";
+"Local Cache" = "Local Cache";
+"Attachments" = "Attachments";
+"SQLite Database" = "SQLite Database";
+"HEIC Preview Cache" = "HEIC Preview Cache";
+"Prune Expired Previews" = "Prune Expired Previews";
+"Clear" = "Clear";
+"View" = "View";
+"Show Original" = "Show Original";
+"Show Translation" = "Show Translation";
+"Synchronizing %@ chats..." = "Synchronizing %@ chats...";
+"Syncing %@ chats..." = "Syncing %@ chats...";
+
+// Chat card context menu
+"Add to Favorites" = "Add to Favorites";
+"Remove from Favorites" = "Remove from Favorites";
+"Pin Chat" = "Pin Chat";
+"Unpin Chat" = "Unpin Chat";
+"Join" = "Join";
+
+// Settings accounts tooltips, config tab, and cache tab
+"Messages" = "Messages";
+"Collapse long messages" = "Collapse long messages";
+"Automatically collapse HTML emails and long messages to a compact preview." = "Automatically collapse HTML emails and long messages to a compact preview.";
+"Automatically start playing downloaded videos inline and in the viewer." = "Automatically start playing downloaded videos inline and in the viewer.";
+"Play immediately with sound" = "Play immediately with sound";
+"When disabled, automatic playback starts muted." = "When disabled, automatic playback starts muted.";
+"Downloaded images, videos, and files. Deleted items will re-download when needed." = "Downloaded images, videos, and files. Deleted items will re-download when needed.";
+"Locally cached messages, conversations, and search index. Accounts stay signed in and re-sync automatically." = "Locally cached messages, conversations, and search index. Accounts stay signed in and re-sync automatically.";
+"Max Size" = "Max Size";
+"Retention" = "Retention";
+"account" = "account";
+"Connect or re-link %@ via QR code" = "Connect or re-link %@ via QR code";
+"Sign in or refresh %@ session" = "Sign in or refresh %@ session";
+"Sign in again to %@" = "Sign in again to %@";
+"Clear local chat history and reload this account. Messages on the service are kept." = "Clear local chat history and reload this account. Messages on the service are kept.";
+"Edit %@" = "Edit %@";
+"Remove %@ account" = "Remove %@ account";
+
+// Auto-translate popover
+"Auto-translate" = "Auto-translate";
+"Auto-translate settings" = "Auto-translate settings";
+"From" = "From";
+"To" = "To";
+"Languages downloaded and ready" = "Languages downloaded and ready";
+"Download" = "Download";
+"Start" = "Start";
+"Stop" = "Stop";

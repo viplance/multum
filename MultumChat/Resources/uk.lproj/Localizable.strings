@@ -115,3 +115,83 @@
 
 "Show chat suggestions" = "Показати підказки для чату";
 "Hide chat suggestions" = "Приховати підказки для чату";
+
+// Popup titles, calendar, contact info, and context menu
+"Settings" = "Налаштування";
+"Calendar" = "Календар";
+"Show reminders" = "Показувати нагадування";
+"Contact info" = "Інформація про контакт";
+"Group info" = "Інформація про групу";
+"Add Account" = "Додати акаунт";
+"Edit Account" = "Редагувати акаунт";
+"Call" = "Дзвінок";
+"Translate" = "Перекласти";
+"Summary" = "Зведення";
+"Move to Archive" = "Перемістити в архів";
+"Unarchive chat" = "Повернути з архіву";
+"Reload Web App" = "Перезавантажити вебзастосунок";
+"Open in Browser" = "Відкрити в браузері";
+"Try Again" = "Спробувати знову";
+"Scroll to bottom" = "Прокрутити вниз";
+"Attach files or images" = "Прикріпити файли або зображення";
+"Insert emoji" = "Вставити емодзі";
+"OK" = "OK";
+"Could not load Web App" = "Не вдалося завантажити вебзастосунок";
+"Telegram Peer" = "Ідентифікатор Telegram";
+"Type" = "Тип";
+"Direct Chat" = "Особистий чат";
+"Group" = "Група";
+"Group Chat" = "Груповий чат";
+"Channel" = "Канал";
+"Bot" = "Бот";
+
+// Cache tab, context menu, and sync status
+"Add account" = "Додати акаунт";
+"Cache" = "Кеш";
+"Local Cache" = "Локальний кеш";
+"Attachments" = "Вкладення";
+"SQLite Database" = "База даних SQLite";
+"HEIC Preview Cache" = "Кеш прев’ю HEIC";
+"Prune Expired Previews" = "Очистити застарілі прев’ю";
+"Clear" = "Очистити";
+"View" = "Переглянути";
+"Show Original" = "Показати оригінал";
+"Show Translation" = "Показати переклад";
+"Synchronizing %@ chats..." = "Синхронізація чатів %@...";
+"Syncing %@ chats..." = "Синхронізація чатів %@...";
+
+// Chat card context menu
+"Add to Favorites" = "Додати до вибраного";
+"Remove from Favorites" = "Видалити з вибраного";
+"Pin Chat" = "Закріпити чат";
+"Unpin Chat" = "Відкріпити чат";
+"Join" = "Об’єднати";
+
+// Settings accounts tooltips, config tab, and cache tab
+"Messages" = "Повідомлення";
+"Collapse long messages" = "Згортати довгі повідомлення";
+"Automatically collapse HTML emails and long messages to a compact preview." = "Автоматично згортати HTML-листи та довгі повідомлення у компактний перегляд.";
+"Automatically start playing downloaded videos inline and in the viewer." = "Автоматично відтворювати завантажені відео в чаті та переглядачі.";
+"Play immediately with sound" = "Відтворювати одразу зі звуком";
+"When disabled, automatic playback starts muted." = "Якщо вимкнено, автовідтворення починається без звуку.";
+"Downloaded images, videos, and files. Deleted items will re-download when needed." = "Завантажені зображення, відео та файли. Видалені елементи завантажаться знову за потреби.";
+"Locally cached messages, conversations, and search index. Accounts stay signed in and re-sync automatically." = "Локальний кеш повідомлень, чатів і пошукового індексу. Акаунти залишаються в системі й синхронізуються автоматично.";
+"Max Size" = "Макс. розмір";
+"Retention" = "Зберігання";
+"account" = "акаунт";
+"Connect or re-link %@ via QR code" = "Підключити або переприв’язати %@ через QR-код";
+"Sign in or refresh %@ session" = "Увійти або оновити сесію %@";
+"Sign in again to %@" = "Увійти знову в %@";
+"Clear local chat history and reload this account. Messages on the service are kept." = "Очистити локальну історію чатів і перезавантажити цей акаунт. Повідомлення на сервісі збережуться.";
+"Edit %@" = "Редагувати %@";
+"Remove %@ account" = "Видалити акаунт %@";
+
+// Auto-translate popover
+"Auto-translate" = "Автопереклад";
+"Auto-translate settings" = "Налаштування автоперекладу";
+"From" = "З";
+"To" = "На";
+"Languages downloaded and ready" = "Мови завантажено й готові";
+"Download" = "Завантажити";
+"Start" = "Почати";
+"Stop" = "Зупинити";

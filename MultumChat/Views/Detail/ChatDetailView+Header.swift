@@ -110,7 +110,7 @@ extension ChatDetailView {
         .controlSize(.small)
         .fixedSize()
         .accessibilityLabel("Audio call")
-        .hoverTooltip("Start audio call")
+        .hoverTooltip(L("Start audio call"))
     }
 
     var videoCallToolbarButton: some View {
@@ -127,7 +127,7 @@ extension ChatDetailView {
         .controlSize(.small)
         .fixedSize()
         .accessibilityLabel("Video call")
-        .hoverTooltip("Start video call")
+        .hoverTooltip(L("Start video call"))
     }
 
     var archiveToolbarButton: some View {
@@ -144,7 +144,7 @@ extension ChatDetailView {
         .controlSize(.small)
         .fixedSize()
         .accessibilityLabel(conversation.isArchived ? "Unarchive" : "Move to Archive")
-        .hoverTooltip(conversation.isArchived ? "Unarchive chat" : "Move to Archive")
+        .hoverTooltip(conversation.isArchived ? L("Unarchive chat") : L("Move to Archive"))
     }
 
     var autoTranslateToolbarButton: some View {
@@ -198,7 +198,7 @@ extension ChatDetailView {
         .controlSize(.small)
         .fixedSize()
         .accessibilityLabel("Summary")
-        .hoverTooltip("Summary")
+        .hoverTooltip(L("Summary"))
         .disabled(appState.isSummarizing)
     }
 
@@ -278,7 +278,7 @@ extension ChatDetailView {
                 .controlSize(.small)
             }
 
-            Button("Cancel") {
+            Button(L("Cancel")) {
                 clearSelection()
             }
             .buttonStyle(.bordered)
@@ -326,7 +326,7 @@ extension ChatDetailView {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .hoverTooltip("Unpin message")
+            .hoverTooltip(L("Unpin message"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

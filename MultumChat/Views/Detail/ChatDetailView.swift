@@ -281,7 +281,7 @@ struct ChatDetailView: View {
                 set: { if !$0 { appState.botAlertMessage = nil } }
             )
         ) {
-            Button("OK", role: .cancel) {
+            Button(L("OK"), role: .cancel) {
                 appState.botAlertMessage = nil
             }
         } message: {
@@ -644,7 +644,7 @@ struct ChatDetailView: View {
                             .shadow(color: .black.opacity(0.16), radius: 6, x: 0, y: 2)
                     }
                     .buttonStyle(.plain)
-                    .help("Scroll to bottom")
+                    .help(L("Scroll to bottom"))
                     .accessibilityLabel("Scroll to bottom")
                     .padding(.trailing, 16)
                     .padding(.bottom, 12)

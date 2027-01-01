@@ -115,3 +115,83 @@
 
 "Show chat suggestions" = "Sohbet önerilerini göster";
 "Hide chat suggestions" = "Sohbet önerilerini gizle";
+
+// Popup titles, calendar, contact info, and context menu
+"Settings" = "Ayarlar";
+"Calendar" = "Takvim";
+"Show reminders" = "Hatırlatıcıları göster";
+"Contact info" = "Kişi bilgisi";
+"Group info" = "Grup bilgisi";
+"Add Account" = "Hesap Ekle";
+"Edit Account" = "Hesabı Düzenle";
+"Call" = "Arama";
+"Translate" = "Çevir";
+"Summary" = "Özet";
+"Move to Archive" = "Arşive taşı";
+"Unarchive chat" = "Arşivden çıkar";
+"Reload Web App" = "Web uygulamasını yenile";
+"Open in Browser" = "Tarayıcıda aç";
+"Try Again" = "Tekrar dene";
+"Scroll to bottom" = "En alta kaydır";
+"Attach files or images" = "Dosya veya resim ekle";
+"Insert emoji" = "Emoji ekle";
+"OK" = "Tamam";
+"Could not load Web App" = "Web uygulaması yüklenemedi";
+"Telegram Peer" = "Telegram Kimliği";
+"Type" = "Tür";
+"Direct Chat" = "Özel sohbet";
+"Group" = "Grup";
+"Group Chat" = "Grup sohbeti";
+"Channel" = "Kanal";
+"Bot" = "Bot";
+
+// Cache tab, context menu, and sync status
+"Add account" = "Hesap ekle";
+"Cache" = "Önbellek";
+"Local Cache" = "Yerel Önbellek";
+"Attachments" = "Ekler";
+"SQLite Database" = "SQLite Veritabanı";
+"HEIC Preview Cache" = "HEIC Önizleme Önbelleği";
+"Prune Expired Previews" = "Süresi Dolan Önizlemeleri Temizle";
+"Clear" = "Temizle";
+"View" = "Görüntüle";
+"Show Original" = "Orijinali göster";
+"Show Translation" = "Çeviriyi göster";
+"Synchronizing %@ chats..." = "%@ sohbetleri eşitleniyor...";
+"Syncing %@ chats..." = "%@ sohbetleri eşitleniyor...";
+
+// Chat card context menu
+"Add to Favorites" = "Favorilere ekle";
+"Remove from Favorites" = "Favorilerden çıkar";
+"Pin Chat" = "Sohbeti sabitle";
+"Unpin Chat" = "Sabitlemeyi kaldır";
+"Join" = "Birleştir";
+
+// Settings accounts tooltips, config tab, and cache tab
+"Messages" = "Mesajlar";
+"Collapse long messages" = "Uzun mesajları daralt";
+"Automatically collapse HTML emails and long messages to a compact preview." = "HTML e-postaları ve uzun mesajları otomatik olarak kompakt önizlemeye daralt.";
+"Automatically start playing downloaded videos inline and in the viewer." = "İndirilen videoları sohbette ve görüntüleyicide otomatik oynat.";
+"Play immediately with sound" = "Hemen sesli oynat";
+"When disabled, automatic playback starts muted." = "Kapalıyken otomatik oynatma sessiz başlar.";
+"Downloaded images, videos, and files. Deleted items will re-download when needed." = "İndirilen resimler, videolar ve dosyalar. Silinen öğeler gerektiğinde yeniden indirilir.";
+"Locally cached messages, conversations, and search index. Accounts stay signed in and re-sync automatically." = "Yerel olarak önbelleğe alınmış mesajlar, sohbetler ve arama dizini. Hesaplar oturumda kalır.";
+"Max Size" = "Maks. Boyut";
+"Retention" = "Saklama";
+"account" = "hesap";
+"Connect or re-link %@ via QR code" = "%@ hesabını QR kodu ile bağla veya yeniden eşleştir";
+"Sign in or refresh %@ session" = "%@ oturumunu aç veya yenile";
+"Sign in again to %@" = "%@ hesabına tekrar giriş yap";
+"Clear local chat history and reload this account. Messages on the service are kept." = "Yerel sohbet geçmişini temizle ve bu hesabı yeniden yükle. Servisteki mesajlar korunur.";
+"Edit %@" = "%@ düzenle";
+"Remove %@ account" = "%@ hesabını kaldır";
+
+// Auto-translate popover
+"Auto-translate" = "Otomatik çeviri";
+"Auto-translate settings" = "Otomatik çeviri ayarları";
+"From" = "Kaynak";
+"To" = "Hedef";
+"Languages downloaded and ready" = "Diller indirildi ve hazır";
+"Download" = "İndir";
+"Start" = "Başlat";
+"Stop" = "Durdur";

@@ -136,7 +136,7 @@ extension ChatDetailView {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("Attach files or images")
+                .help(L("Attach files or images"))
                 .fileImporter(
                     isPresented: $isFileImporterPresented,
                     allowedContentTypes: [.item],
@@ -161,7 +161,7 @@ extension ChatDetailView {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("Insert emoji")
+                .help(L("Insert emoji"))
                 .popover(isPresented: $isEmojiPickerPresented, arrowEdge: .top) {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 6), count: 6), spacing: 6) {
                         ForEach(Self.composerEmojis, id: \.self) { emoji in

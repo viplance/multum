@@ -1383,7 +1383,7 @@ struct AttachmentBubbleCard: View {
                 macItems: {
                     Self.attachmentContextMenuSpecs(
                         url: localURL,
-                        primaryTitle: "View",
+                        primaryTitle: L("View"),
                         isSelected: isSelected,
                         onPreview: onPreview,
                         onSave: onSave,
@@ -1393,7 +1393,7 @@ struct AttachmentBubbleCard: View {
                     )
                 },
                 fallbackMenu: {
-                    AnyView(attachmentContextMenu(url: localURL, primaryTitle: "View"))
+                    AnyView(attachmentContextMenu(url: localURL, primaryTitle: L("View")))
                 }
             )
         } else {
@@ -1595,7 +1595,7 @@ struct AttachmentBubbleCard: View {
                 if let localURL {
                     return Self.attachmentContextMenuSpecs(
                         url: localURL,
-                        primaryTitle: "View",
+                        primaryTitle: L("View"),
                         isSelected: isSelected,
                         onPreview: onPreview,
                         onSave: onSave,
@@ -1615,7 +1615,7 @@ struct AttachmentBubbleCard: View {
             fallbackMenu: {
                 AnyView(Group {
                     if let localURL {
-                        attachmentContextMenu(url: localURL, primaryTitle: "View")
+                        attachmentContextMenu(url: localURL, primaryTitle: L("View"))
                     } else {
                         Self.selectionContextMenuItems(
                             isSelected: isSelected,
@@ -1668,7 +1668,7 @@ struct AttachmentBubbleCard: View {
                 onToggleSelect()
             } label: {
                 Label(
-                    isSelected ? "Deselect" : "Select",
+                    isSelected ? L("Deselect") : L("Select"),
                     systemImage: isSelected ? "checkmark.circle.fill" : "checkmark.circle"
                 )
             }
@@ -1705,11 +1705,11 @@ struct AttachmentBubbleCard: View {
         Button {
             onSave(url)
         } label: {
-            Label("Save", systemImage: "square.and.arrow.down")
+            Label(L("Save"), systemImage: "square.and.arrow.down")
         }
         #else
         ShareLink(item: url) {
-            Label("Save", systemImage: "square.and.arrow.up")
+            Label(L("Save"), systemImage: "square.and.arrow.up")
         }
         #endif
 
@@ -1733,13 +1733,13 @@ struct AttachmentBubbleCard: View {
     ) -> [ContextMenuItemSpec] {
         var specs: [ContextMenuItemSpec] = []
         if let onForward {
-            specs.append(.action(title: "Forward", systemImage: "arrowshape.turn.up.right") {
+            specs.append(.action(title: L("Forward"), systemImage: "arrowshape.turn.up.right") {
                 onForward()
             })
         }
         if let onToggleSelect {
             specs.append(.action(
-                title: isSelected ? "Deselect" : "Select",
+                title: isSelected ? L("Deselect") : L("Select"),
                 systemImage: isSelected ? "checkmark.circle.fill" : "checkmark.circle"
             ) {
                 onToggleSelect()
@@ -1769,7 +1769,7 @@ struct AttachmentBubbleCard: View {
             .action(title: primaryTitle, systemImage: "eye") {
                 onPreview(url)
             },
-            .action(title: "Save", systemImage: "square.and.arrow.down") {
+            .action(title: L("Save"), systemImage: "square.and.arrow.down") {
                 onSave(url)
             }
         ]
@@ -1914,7 +1914,7 @@ private struct VideoMessageAttachmentView: View {
                         macItems: {
                             AttachmentBubbleCard.attachmentContextMenuSpecs(
                                 url: localURL,
-                                primaryTitle: "Open",
+                                primaryTitle: L("Open"),
                                 isSelected: isSelected,
                                 onPreview: { previewURL in
                                     player?.pause()
@@ -1929,7 +1929,7 @@ private struct VideoMessageAttachmentView: View {
                         fallbackMenu: {
                             AnyView(AttachmentBubbleCard.contextMenuItems(
                                 url: localURL,
-                                primaryTitle: "Open",
+                                primaryTitle: L("Open"),
                                 isSelected: isSelected,
                                 onPreview: { previewURL in
                                     player?.pause()

@@ -141,7 +141,7 @@ struct RootSplitView: View {
                     } description: {
                         Text("Add your Email, Telegram, WhatsApp, Teams, Zoom, LinkedIn, Facebook, or Google Chat accounts to get started.")
                     } actions: {
-                        Button("Add First Account") {
+                        Button(L("Add First Account")) {
                             appState.isSettingsPresented = true
                         }
                         .buttonStyle(.borderedProminent)

@@ -333,7 +333,7 @@ private struct InformationFieldsView: View {
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 8)
-                Text(field.value)
+                Text(field.label == "Type" ? L(field.value) : field.value)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .multilineTextAlignment(.trailing)

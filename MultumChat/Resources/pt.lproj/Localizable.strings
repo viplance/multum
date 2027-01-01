@@ -115,3 +115,83 @@
 
 "Show chat suggestions" = "Mostrar sugestões do chat";
 "Hide chat suggestions" = "Ocultar sugestões do chat";
+
+// Popup titles, calendar, contact info, and context menu
+"Settings" = "Configurações";
+"Calendar" = "Calendário";
+"Show reminders" = "Mostrar lembretes";
+"Contact info" = "Dados do contato";
+"Group info" = "Dados do grupo";
+"Add Account" = "Adicionar conta";
+"Edit Account" = "Editar conta";
+"Call" = "Chamada";
+"Translate" = "Traduzir";
+"Summary" = "Resumo";
+"Move to Archive" = "Mover para arquivo";
+"Unarchive chat" = "Desarquivar conversa";
+"Reload Web App" = "Recarregar aplicativo web";
+"Open in Browser" = "Abrir no navegador";
+"Try Again" = "Tentar novamente";
+"Scroll to bottom" = "Rolar para baixo";
+"Attach files or images" = "Anexar arquivos ou imagens";
+"Insert emoji" = "Inserir emoji";
+"OK" = "OK";
+"Could not load Web App" = "Não foi possível carregar o aplicativo web";
+"Telegram Peer" = "ID do Telegram";
+"Type" = "Tipo";
+"Direct Chat" = "Conversa direta";
+"Group" = "Grupo";
+"Group Chat" = "Grupo";
+"Channel" = "Canal";
+"Bot" = "Bot";
+
+// Cache tab, context menu, and sync status
+"Add account" = "Adicionar conta";
+"Cache" = "Cache";
+"Local Cache" = "Cache local";
+"Attachments" = "Anexos";
+"SQLite Database" = "Banco de dados SQLite";
+"HEIC Preview Cache" = "Cache de pré-visualizações HEIC";
+"Prune Expired Previews" = "Limpar pré-visualizações expiradas";
+"Clear" = "Limpar";
+"View" = "Visualizar";
+"Show Original" = "Mostrar original";
+"Show Translation" = "Mostrar tradução";
+"Synchronizing %@ chats..." = "Sincronizando conversas de %@...";
+"Syncing %@ chats..." = "Sincronizando conversas de %@...";
+
+// Chat card context menu
+"Add to Favorites" = "Adicionar aos favoritos";
+"Remove from Favorites" = "Remover dos favoritos";
+"Pin Chat" = "Fixar conversa";
+"Unpin Chat" = "Desafixar conversa";
+"Join" = "Juntar";
+
+// Settings accounts tooltips, config tab, and cache tab
+"Messages" = "Mensagens";
+"Collapse long messages" = "Recolher mensagens longas";
+"Automatically collapse HTML emails and long messages to a compact preview." = "Recolher automaticamente e-mails HTML e mensagens longas em uma prévia compacta.";
+"Automatically start playing downloaded videos inline and in the viewer." = "Reproduzir automaticamente vídeos baixados no chat e no visualizador.";
+"Play immediately with sound" = "Reproduzir imediatamente com som";
+"When disabled, automatic playback starts muted." = "Quando desativado, a reprodução automática começa sem som.";
+"Downloaded images, videos, and files. Deleted items will re-download when needed." = "Imagens, vídeos e arquivos baixados. Itens excluídos serão baixados novamente quando necessário.";
+"Locally cached messages, conversations, and search index. Accounts stay signed in and re-sync automatically." = "Mensagens, conversas e índice de pesquisa em cache local. As contas permanecem conectadas.";
+"Max Size" = "Tamanho máx.";
+"Retention" = "Retenção";
+"account" = "conta";
+"Connect or re-link %@ via QR code" = "Conectar ou revincular %@ via código QR";
+"Sign in or refresh %@ session" = "Entrar ou atualizar sessão de %@";
+"Sign in again to %@" = "Entrar novamente em %@";
+"Clear local chat history and reload this account. Messages on the service are kept." = "Limpar histórico local e recarregar esta conta. As mensagens no serviço são mantidas.";
+"Edit %@" = "Editar %@";
+"Remove %@ account" = "Remover conta %@";
+
+// Auto-translate popover
+"Auto-translate" = "Tradução automática";
+"Auto-translate settings" = "Configurações de tradução automática";
+"From" = "De";
+"To" = "Para";
+"Languages downloaded and ready" = "Idiomas baixados e prontos";
+"Download" = "Baixar";
+"Start" = "Iniciar";
+"Stop" = "Parar";

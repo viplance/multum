@@ -758,7 +758,7 @@ extension AppState {
             ?? label
             ?? resolvedProviderID.rawValue
         let resolvedAccountName = acc?.displayName ?? resolvedProviderName
-        let resolvedDetail = detail ?? "Synchronizing \(resolvedProviderName) chats..."
+        let resolvedDetail = detail ?? L("Synchronizing %@ chats...", resolvedProviderName)
         syncingAccounts[accountID] = SyncingAccountNotice(
             id: accountID,
             providerID: resolvedProviderID,
@@ -779,7 +779,7 @@ extension AppState {
         if labels.isEmpty {
             syncStatusMessage = nil
         } else {
-            syncStatusMessage = "Syncing \(labels.joined(separator: ", ")) chats..."
+            syncStatusMessage = L("Syncing %@ chats...", labels.joined(separator: ", "))
         }
     }
 

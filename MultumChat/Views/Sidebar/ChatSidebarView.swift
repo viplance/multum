@@ -263,7 +263,7 @@ struct ChatSidebarView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .hoverTooltip("Close search")
+                    .hoverTooltip(L("Close search"))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -488,7 +488,7 @@ struct ChatSidebarView: View {
                        appState.messageRecoveryConversationID == conversation.id,
                        let account = appState.account(for: conversation.accountID),
                        appState.registry.provider(for: account.providerID) is any WebAccountRecoveryProviding {
-                        Button("Unlock messages") { recoveryTarget = RecoveryTarget(account: account, conversation: conversation) }
+                        Button(L("Unlock messages")) { recoveryTarget = RecoveryTarget(account: account, conversation: conversation) }
                             .font(.caption)
                     }
                 }
@@ -768,7 +768,7 @@ struct ChatSidebarView: View {
                 Task { await appState.setConversationPinned(conv, pinned: !conv.isPinned) }
             } label: {
                 Label(
-                    conv.isPinned ? "Unpin Chat" : "Pin Chat",
+                    conv.isPinned ? L("Unpin Chat") : L("Pin Chat"),
                     systemImage: conv.isPinned ? "pin.slash" : "pin"
                 )
             }

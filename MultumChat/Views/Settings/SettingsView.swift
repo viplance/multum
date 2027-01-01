@@ -235,7 +235,7 @@ struct SettingsView: View {
                     Image(systemName: "qrcode")
                 }
                 .buttonStyle(.borderless)
-                .hoverTooltip("Connect or re-link \(descriptor?.displayName ?? "account") via QR code")
+                .hoverTooltip(L("Connect or re-link %@ via QR code", descriptor?.displayName ?? L("account")))
             } else if descriptor?.webLoginURL != nil {
                 Button {
                     webAuthAccount = account
@@ -243,7 +243,7 @@ struct SettingsView: View {
                     Image(systemName: "globe")
                 }
                 .buttonStyle(.borderless)
-                .hoverTooltip("Sign in or refresh \(descriptor?.displayName ?? "account") session")
+                .hoverTooltip(L("Sign in or refresh %@ session", descriptor?.displayName ?? L("account")))
                 .accessibilityIdentifier("accountWebSignIn.\(account.providerID.rawValue).\(account.id.uuidString)")
             } else if account.providerID == .email {
                 Button {
@@ -252,7 +252,7 @@ struct SettingsView: View {
                     Image(systemName: "person.badge.key")
                 }
                 .buttonStyle(.borderless)
-                .hoverTooltip("Sign in again to \(account.displayName)")
+                .hoverTooltip(L("Sign in again to %@", account.displayName))
                 .accessibilityIdentifier("accountEmailSignIn.\(account.id.uuidString)")
             }
 
@@ -269,7 +269,7 @@ struct SettingsView: View {
             .buttonStyle(.borderless)
             .disabled(account.isDemo || appState.refreshingAccountIDs.contains(account.id)
                       || appState.callCoordinator.activeSession?.accountID == account.id)
-            .hoverTooltip("Clear local chat history and reload this account. Messages on the service are kept.")
+            .hoverTooltip(L("Clear local chat history and reload this account. Messages on the service are kept."))
 
             Button {
                 editingAccount = account
@@ -277,7 +277,7 @@ struct SettingsView: View {
                 Image(systemName: "pencil")
             }
             .buttonStyle(.borderless)
-            .hoverTooltip("Edit \(account.displayName)")
+            .hoverTooltip(L("Edit %@", account.displayName))
 
             Button(role: .destructive) {
                 Task { await appState.deleteAccount(id: account.id) }
@@ -285,7 +285,7 @@ struct SettingsView: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
-            .hoverTooltip("Remove \(account.displayName) account")
+            .hoverTooltip(L("Remove %@ account", account.displayName))
         }
         .padding(.vertical, 4)
         .disabled(appState.refreshingAccountIDs.contains(account.id))

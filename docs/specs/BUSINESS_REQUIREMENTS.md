@@ -165,3 +165,8 @@ Multum Chat consolidates personal and work communications across major messaging
 
 ### NFR-4: Visual Identity
 - App Icon: Simple, bright, catchy, unique **tripled multicolored letter M** (`Design/AppIcon/MultumChat-master.png`).
+
+### NFR-5: Complete & Immediate Localization
+- Every user-facing element in the application — window/popup titles, buttons, tabs, settings sections and descriptions, context menus (chat cards, messages, attachments), hover tooltips, spinner/sync status hints, system notifications, alerts, error banners, Contact/Group Info field labels and known enum values, and accessibility labels — **must** be routed through `L(...)` with keys present in **all** 12 supported locales (`en`, `ru`, `be`, `uk`, `de`, `fr`, `es`, `pt`, `pl`, `tr`, `ar`, `zh-Hans`).
+- Whenever a new UI string or error message is added, its translations must be added to **all** 12 `Localizable.strings` files immediately in the same change — never deferred or added to only one or two locales.
+- System-provided controls whose labels are owned by the OS (e.g., `NavigationSplitView`'s sidebar toggle tooltip) are documented exceptions; all app-owned strings must honor the selected in-app language immediately without requiring a system language change.

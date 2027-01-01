@@ -88,7 +88,7 @@ struct TelegramWebAppSheet: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("Reload Web App")
+                .help(L("Reload Web App"))
 
                 Button {
                     openExternally(request.url)
@@ -96,7 +96,7 @@ struct TelegramWebAppSheet: View {
                     Image(systemName: "safari")
                 }
                 .buttonStyle(.borderless)
-                .help("Open in Browser")
+                .help(L("Open in Browser"))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -116,14 +116,14 @@ struct TelegramWebAppSheet: View {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.largeTitle)
                             .foregroundStyle(.secondary)
-                        Text("Could not load Web App")
+                        Text(L("Could not load Web App"))
                             .font(.headline)
                         Text(loadError)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
-                        Button("Try Again") {
+                        Button(L("Try Again")) {
                             self.loadError = nil
                             reloadToken = UUID()
                         }

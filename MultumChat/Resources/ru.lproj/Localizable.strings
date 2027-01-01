@@ -154,3 +154,81 @@
 "Mail account authorized" = "Доступ к почте разрешён";
 "Enter the registered Multum OAuth Client ID in OAuth app registration." = "Введите OAuth Client ID приложения Multum в разделе регистрации OAuth.";
 "This is a different mailbox. Add it as a separate account." = "Это другой почтовый ящик. Добавьте его как отдельный аккаунт.";
+
+// Popup titles, buttons, and tooltips
+"Settings" = "Настройки";
+"Contact info" = "Информация о контакте";
+"Group info" = "Информация о группе";
+"Add Account" = "Добавить аккаунт";
+"Edit Account" = "Редактировать аккаунт";
+"Call" = "Звонок";
+"Summary" = "Сводка";
+"Move to Archive" = "Переместить в архив";
+"Unarchive chat" = "Вернуть из архива";
+"Reload Web App" = "Перезагрузить веб-приложение";
+"Open in Browser" = "Открыть в браузере";
+"Try Again" = "Попробовать снова";
+"Scroll to bottom" = "Прокрутить вниз";
+"Attach files or images" = "Прикрепить файлы или изображения";
+"Insert emoji" = "Вставить эмодзи";
+"OK" = "ОК";
+"Could not load Web App" = "Не удалось загрузить веб-приложение";
+
+// Popup titles, calendar, contact info, and context menu
+"Show reminders" = "Показывать напоминания";
+"Translate" = "Перевести";
+"Telegram Peer" = "Идентификатор Telegram";
+"Type" = "Тип";
+"Direct Chat" = "Личный чат";
+"Group" = "Группа";
+"Group Chat" = "Групповой чат";
+"Channel" = "Канал";
+"Bot" = "Бот";
+
+// Cache tab, context menu, and sync status
+"Add account" = "Добавить аккаунт";
+"Cache" = "Кэш";
+"Local Cache" = "Локальный кэш";
+"Attachments" = "Вложения";
+"SQLite Database" = "База данных SQLite";
+"HEIC Preview Cache" = "Кэш превью HEIC";
+"Prune Expired Previews" = "Очистить устаревшие превью";
+"Clear" = "Очистить";
+"View" = "Просмотреть";
+"Show Original" = "Показать оригинал";
+"Show Translation" = "Показать перевод";
+"Synchronizing %@ chats..." = "Синхронизация чатов %@...";
+"Syncing %@ chats..." = "Синхронизация чатов %@...";
+
+// Chat card context menu
+"Add to Favorites" = "Добавить в избранное";
+"Remove from Favorites" = "Удалить из избранного";
+"Pin Chat" = "Закрепить чат";
+"Unpin Chat" = "Открепить чат";
+"Join" = "Объединить";
+
+// Settings accounts tooltips, config tab, and cache tab
+"Messages" = "Сообщения";
+"Collapse long messages" = "Сворачивать длинные сообщения";
+"Automatically collapse HTML emails and long messages to a compact preview." = "Автоматически сворачивать HTML-письма и длинные сообщения в компактный предпросмотр.";
+"Downloaded images, videos, and files. Deleted items will re-download when needed." = "Загруженные изображения, видео и файлы. Удалённые элементы скачаются заново при необходимости.";
+"Locally cached messages, conversations, and search index. Accounts stay signed in and re-sync automatically." = "Локальный кэш сообщений, чатов и поискового индекса. Аккаунты остаются в системе и синхронизируются автоматически.";
+"Max Size" = "Макс. размер";
+"Retention" = "Хранение";
+"account" = "аккаунт";
+"Connect or re-link %@ via QR code" = "Подключить или перепривязать %@ через QR-код";
+"Sign in or refresh %@ session" = "Войти или обновить сессию %@";
+"Sign in again to %@" = "Войти снова в %@";
+"Clear local chat history and reload this account. Messages on the service are kept." = "Очистить локальную историю чатов и перезагрузить этот аккаунт. Сообщения на сервисе сохранятся.";
+"Edit %@" = "Редактировать %@";
+"Remove %@ account" = "Удалить аккаунт %@";
+
+// Auto-translate popover
+"Auto-translate" = "Автоперевод";
+"Auto-translate settings" = "Настройки автоперевода";
+"From" = "С";
+"To" = "На";
+"Languages downloaded and ready" = "Языки загружены и готовы";
+"Download" = "Загрузить";
+"Start" = "Начать";
+"Stop" = "Остановить";

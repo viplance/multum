@@ -222,11 +222,11 @@ struct RoundVideoAttachmentView: View {
         if let localURL {
             circle.nativeReactionContextMenu(priority: 1, onReact: onReact, onReactionUsed: onReactionUsed,
                 macItems: {
-                    AttachmentBubbleCard.attachmentContextMenuSpecs(url: localURL, primaryTitle: "Open", isSelected: isSelected,
+                    AttachmentBubbleCard.attachmentContextMenuSpecs(url: localURL, primaryTitle: L("Open"), isSelected: isSelected,
                         onPreview: { _ in openPreview() }, onSave: onSave, onToggleSelect: onToggleSelect,
                         onForward: onForward, messageActionSpecs: messageActionSpecs)
                 }, fallbackMenu: {
-                    AnyView(AttachmentBubbleCard.contextMenuItems(url: localURL, primaryTitle: "Open", isSelected: isSelected,
+                    AnyView(AttachmentBubbleCard.contextMenuItems(url: localURL, primaryTitle: L("Open"), isSelected: isSelected,
                         onPreview: { _ in openPreview() }, onSave: onSave, onToggleSelect: onToggleSelect,
                         onForward: onForward, reactionContextMenu: reactionContextMenu, messageContextMenu: messageContextMenu))
                 })

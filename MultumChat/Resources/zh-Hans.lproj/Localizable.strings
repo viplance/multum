@@ -115,3 +115,83 @@
 
 "Show chat suggestions" = "显示聊天建议";
 "Hide chat suggestions" = "隐藏聊天建议";
+
+// Popup titles, calendar, contact info, and context menu
+"Settings" = "设置";
+"Calendar" = "日历";
+"Show reminders" = "显示提醒";
+"Contact info" = "联系人信息";
+"Group info" = "群组信息";
+"Add Account" = "添加账户";
+"Edit Account" = "编辑账户";
+"Call" = "通话";
+"Translate" = "翻译";
+"Summary" = "摘要";
+"Move to Archive" = "移至归档";
+"Unarchive chat" = "取消归档";
+"Reload Web App" = "重新加载网页应用";
+"Open in Browser" = "在浏览器中打开";
+"Try Again" = "重试";
+"Scroll to bottom" = "滚动到底部";
+"Attach files or images" = "添加文件或图片";
+"Insert emoji" = "插入表情";
+"OK" = "好";
+"Could not load Web App" = "无法加载网页应用";
+"Telegram Peer" = "Telegram ID";
+"Type" = "类型";
+"Direct Chat" = "私聊";
+"Group" = "群组";
+"Group Chat" = "群聊";
+"Channel" = "频道";
+"Bot" = "机器人";
+
+// Cache tab, context menu, and sync status
+"Add account" = "添加账户";
+"Cache" = "缓存";
+"Local Cache" = "本地缓存";
+"Attachments" = "附件";
+"SQLite Database" = "SQLite 数据库";
+"HEIC Preview Cache" = "HEIC 预览缓存";
+"Prune Expired Previews" = "清理过期预览";
+"Clear" = "清除";
+"View" = "查看";
+"Show Original" = "显示原文";
+"Show Translation" = "显示译文";
+"Synchronizing %@ chats..." = "正在同步 %@ 聊天...";
+"Syncing %@ chats..." = "正在同步 %@ 聊天...";
+
+// Chat card context menu
+"Add to Favorites" = "添加到收藏";
+"Remove from Favorites" = "从收藏移除";
+"Pin Chat" = "置顶聊天";
+"Unpin Chat" = "取消置顶";
+"Join" = "合并";
+
+// Settings accounts tooltips, config tab, and cache tab
+"Messages" = "消息";
+"Collapse long messages" = "折叠长消息";
+"Automatically collapse HTML emails and long messages to a compact preview." = "自动将 HTML 邮件和长消息折叠为紧凑预览。";
+"Automatically start playing downloaded videos inline and in the viewer." = "在聊天和查看器中自动播放已下载的视频。";
+"Play immediately with sound" = "立即有声播放";
+"When disabled, automatic playback starts muted." = "禁用时，自动播放默认静音。";
+"Downloaded images, videos, and files. Deleted items will re-download when needed." = "已下载的图片、视频和文件。删除的内容将在需要时重新下载。";
+"Locally cached messages, conversations, and search index. Accounts stay signed in and re-sync automatically." = "本地缓存的消息、会话和搜索索引。账户保持登录并自动重新同步。";
+"Max Size" = "最大大小";
+"Retention" = "保留时间";
+"account" = "账户";
+"Connect or re-link %@ via QR code" = "通过二维码连接或重新关联 %@";
+"Sign in or refresh %@ session" = "登录或刷新 %@ 会话";
+"Sign in again to %@" = "重新登录 %@";
+"Clear local chat history and reload this account. Messages on the service are kept." = "清除本地聊天记录并重新加载此账户。服务器上的消息将被保留。";
+"Edit %@" = "编辑 %@";
+"Remove %@ account" = "移除 %@ 账户";
+
+// Auto-translate popover
+"Auto-translate" = "自动翻译";
+"Auto-translate settings" = "自动翻译设置";
+"From" = "从";
+"To" = "到";
+"Languages downloaded and ready" = "语言包已下载并就绪";
+"Download" = "下载";
+"Start" = "开始";
+"Stop" = "停止";
