@@ -13,7 +13,7 @@ public struct TranslationLanguageOption: Identifiable, Hashable, Sendable {
     public func localizedName(in locale: Locale) -> String {
         (locale.localizedString(forIdentifier: code)
             ?? locale.localizedString(forLanguageCode: code))?
-            .localizedCapitalized(with: locale)
+            .capitalized(with: locale)
             ?? code.uppercased()
     }
 }
