@@ -31,7 +31,7 @@
    - [x] Выровнять фильтрацию `joinedGroups` по `activeAccountIDs` в обычном сайдбаре и поиске (`AppState.swift`, `AppState+Search.swift`).
    - [x] Вынесена логика сайдбара (`rebuildSidebarConversations`, `rebuildSidebarConversationsSync`, `subchats`, `loadSubchats`, `archivedUnreadCount`) в `MultumChat/App/AppState+Sidebar.swift`.
    - [x] Вынесены отправка сообщений, вложений и пересылка (`sendMessage`, `sendAttachments`, `sendAttachment`, `forward`, `stageForwardDraft`, `performTextSend`, `performAttachmentSend`, `stageOutgoingMessage`, `schedulePostSendSync`, `finalizeOutgoingMessage`, `markOutgoingFailed`) в `MultumChat/App/AppState+Sending.swift` (`AppState.swift`: 3 458 → 2 458 строк).
-   - [~] Выделить состояние открытого чата (оптимистичные мутации и редактирование/удаление вынесены в `MultumChat/App/AppState+Mutations.swift`).
+   - [x] Выделить состояние открытого чата: оптимистичные мутации и редактирование/удаление вынесены в `MultumChat/App/AppState+Mutations.swift`, загрузка истории и пагинация — в `MultumChat/App/AppState+History.swift`.
    - [x] Вынести модуль перевода и HTML-обработчик из `AppState+Translation.swift` (вынесены типы в `TranslationSupport.swift` и SwiftUI-представления в `Views/Translation/ChatTranslationViews.swift`).
    - [ ] Оставить в `AppState` только сборку компонентов и общую навигацию.
 
