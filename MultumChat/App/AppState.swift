@@ -665,9 +665,10 @@ public final class AppState {
         var filtered: [Conversation] = []
         var active: [Conversation] = []
         var archived: [Conversation] = []
+        let activeAccountIDs = Set(accounts.filter(\.isActive).map(\.id))
         var hiddenByJoin = Set<UUID>()
         for group in joinedContacts.groups {
-            let groupConvs = conversations.filter { group.contains($0) }
+            let groupConvs = conversations.filter { activeAccountIDs.contains($0.accountID) && group.contains($0) }
             guard groupConvs.count >= 2 else { continue }
             let primary = groupConvs.max(by: { $0.lastMessageAt < $1.lastMessageAt }) ?? groupConvs[0]
             for conv in groupConvs where conv.id != primary.id {
@@ -682,7 +683,6 @@ public final class AppState {
         var historyMatches: [Conversation] = []
         let calendar = Calendar.current
         let lowerQuery = query.lowercased()
-        let activeAccountIDs = Set(accounts.filter(\.isActive).map(\.id))
         let accountNamesByID = matcher == nil ? [:] : Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.displayName) })
 
         for conversation in conversations {
