@@ -153,6 +153,7 @@ final class TelegramWebAppWindowController: NSObject, NSWindowDelegate {
     static let shared = TelegramWebAppWindowController()
 
     private var window: NSWindow?
+    private var contentController: NSViewController?
     private var currentRequestID: UUID?
     private var currentAccountID: UUID?
     private var onClose: (() -> Void)?
@@ -175,17 +176,42 @@ final class TelegramWebAppWindowController: NSObject, NSWindowDelegate {
         .environment(\.layoutDirection, layoutDirection)
         let hostingController = NSHostingController(rootView: view)
         hostingController.sizingOptions = []
+        hostingController.safeAreaRegions = []
 
         if let existing = window {
-            existing.contentViewController = hostingController
+            let container = NSView(frame: existing.contentView?.bounds ?? .zero)
+            container.autoresizingMask = [.width, .height]
+            hostingController.view.frame = container.bounds
+            hostingController.view.autoresizingMask = [.width, .height]
+            container.addSubview(hostingController.view)
+            existing.contentView = container
+            contentController = hostingController
             existing.title = request.title
             existing.makeKeyAndOrderFront(nil)
             return
         }
 
-        let win = NSWindow(contentViewController: hostingController)
+        let visibleFrame = NSScreen.main?.visibleFrame
+        let maxWidth = visibleFrame.map { max(320, $0.width - 40) } ?? 420
+        let maxHeight = visibleFrame.map { max(280, $0.height - 40) } ?? 700
+        let initialSize = NSSize(
+            width: min(420, maxWidth),
+            height: min(700, maxHeight)
+        )
+        let win = NSWindow(
+            contentRect: NSRect(origin: .zero, size: initialSize),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        let container = NSView(frame: NSRect(origin: .zero, size: initialSize))
+        container.autoresizingMask = [.width, .height]
+        hostingController.view.frame = container.bounds
+        hostingController.view.autoresizingMask = [.width, .height]
+        container.addSubview(hostingController.view)
+        win.contentView = container
+        contentController = hostingController
         win.title = request.title
-        win.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.titlebarSeparatorStyle = .none
@@ -193,7 +219,7 @@ final class TelegramWebAppWindowController: NSObject, NSWindowDelegate {
         win.standardWindowButton(.miniaturizeButton)?.isHidden = true
         win.standardWindowButton(.zoomButton)?.isHidden = true
         win.isMovableByWindowBackground = true
-        win.setContentSize(NSSize(width: 460, height: 480))
+        win.setContentSize(initialSize)
         win.contentMinSize = NSSize(width: 320, height: 280)
         win.center()
         win.delegate = self
@@ -210,6 +236,7 @@ final class TelegramWebAppWindowController: NSObject, NSWindowDelegate {
     func close() {
         guard let win = window else { return }
         window = nil
+        contentController = nil
         currentRequestID = nil
         currentAccountID = nil
         win.delegate = nil
@@ -221,6 +248,7 @@ final class TelegramWebAppWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window = nil
+        contentController = nil
         currentRequestID = nil
         currentAccountID = nil
         let callback = onClose
