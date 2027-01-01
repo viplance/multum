@@ -296,12 +296,14 @@ public actor SQLiteStore {
 
         CREATE TABLE IF NOT EXISTS auto_forward_rules (
             id TEXT PRIMARY KEY,
+            from_account_id TEXT NOT NULL DEFAULT '',
             from_provider TEXT NOT NULL,
             from_id TEXT NOT NULL,
+            to_account_id TEXT NOT NULL DEFAULT '',
             to_provider TEXT NOT NULL,
             to_id TEXT NOT NULL,
             created_at REAL NOT NULL,
-            UNIQUE(from_provider, from_id, to_provider, to_id)
+            UNIQUE(from_account_id, from_provider, from_id, to_account_id, to_provider, to_id)
         );
 
         CREATE INDEX IF NOT EXISTS idx_auto_forward_from
@@ -408,6 +410,55 @@ public actor SQLiteStore {
             if !convCols.contains("auto_translate_language") {
                 try executeRaw(db: db, sql: "ALTER TABLE conversations ADD COLUMN auto_translate_language TEXT;")
             }
+        }
+        // Rebuild auto_forward_rules if it lacks the account-scoped UNIQUE constraint.
+        var afSqlStmt: OpaquePointer?
+        var needsAFRebuild = false
+        var hasFromAccountCol = false
+        var hasToAccountCol = false
+        if sqlite3_prepare_v2(db, "SELECT sql FROM sqlite_master WHERE type='table' AND name='auto_forward_rules';", -1, &afSqlStmt, nil) == SQLITE_OK {
+            defer { sqlite3_finalize(afSqlStmt) }
+            if sqlite3_step(afSqlStmt) == SQLITE_ROW, let sqlPtr = sqlite3_column_text(afSqlStmt, 0) {
+                let tableSQL = String(cString: sqlPtr)
+                needsAFRebuild = !tableSQL.contains("from_account_id, from_provider")
+            }
+        }
+        var afStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(auto_forward_rules);", -1, &afStmt, nil) == SQLITE_OK {
+            defer { sqlite3_finalize(afStmt) }
+            while sqlite3_step(afStmt) == SQLITE_ROW {
+                if let namePtr = sqlite3_column_text(afStmt, 1) {
+                    let colName = String(cString: namePtr)
+                    if colName == "from_account_id" { hasFromAccountCol = true }
+                    if colName == "to_account_id" { hasToAccountCol = true }
+                }
+            }
+        }
+        if needsAFRebuild {
+            let fromColExpr = hasFromAccountCol ? "COALESCE(from_account_id, '')" : "''"
+            let toColExpr = hasToAccountCol ? "COALESCE(to_account_id, '')" : "''"
+            try executeRaw(db: db, sql: """
+            BEGIN IMMEDIATE;
+            CREATE TABLE auto_forward_rules_new (
+                id TEXT PRIMARY KEY,
+                from_account_id TEXT NOT NULL DEFAULT '',
+                from_provider TEXT NOT NULL,
+                from_id TEXT NOT NULL,
+                to_account_id TEXT NOT NULL DEFAULT '',
+                to_provider TEXT NOT NULL,
+                to_id TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                UNIQUE(from_account_id, from_provider, from_id, to_account_id, to_provider, to_id)
+            );
+            INSERT OR IGNORE INTO auto_forward_rules_new (id, from_account_id, from_provider, from_id, to_account_id, to_provider, to_id, created_at)
+            SELECT id, \(fromColExpr), from_provider, from_id, \(toColExpr), to_provider, to_id, created_at
+            FROM auto_forward_rules;
+            DROP TABLE auto_forward_rules;
+            ALTER TABLE auto_forward_rules_new RENAME TO auto_forward_rules;
+            CREATE INDEX IF NOT EXISTS idx_auto_forward_from
+                ON auto_forward_rules(from_provider, from_id);
+            COMMIT;
+            """)
         }
         // Repair 1:1 Teams chats that were titled with the account owner's own name.
         try executeRaw(db: db, sql: """
@@ -2058,9 +2109,9 @@ public actor SQLiteStore {
 
     public func upsertAutoForwardRule(_ rule: AutoForwardRule) throws {
         let sql = """
-        INSERT INTO auto_forward_rules (id, from_provider, from_id, to_provider, to_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(from_provider, from_id, to_provider, to_id) DO NOTHING;
+        INSERT INTO auto_forward_rules (id, from_account_id, from_provider, from_id, to_account_id, to_provider, to_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(from_account_id, from_provider, from_id, to_account_id, to_provider, to_id) DO NOTHING;
         """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -2068,35 +2119,42 @@ public actor SQLiteStore {
         }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, rule.id.uuidString, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 2, rule.fromProvider.rawValue, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 3, rule.fromID, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 4, rule.toProvider.rawValue, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 5, rule.toID, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_double(stmt, 6, rule.createdAt.timeIntervalSince1970)
+        sqlite3_bind_text(stmt, 2, rule.fromAccountID?.uuidString ?? "", -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 3, rule.fromProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 4, rule.fromID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 5, rule.toAccountID?.uuidString ?? "", -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 6, rule.toProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 7, rule.toID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_double(stmt, 8, rule.createdAt.timeIntervalSince1970)
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
         }
     }
 
     public func deleteAutoForwardRule(
+        fromAccountID: UUID? = nil,
         fromProvider: ProviderID,
         fromID: String,
+        toAccountID: UUID? = nil,
         toProvider: ProviderID,
         toID: String
     ) throws {
         let sql = """
         DELETE FROM auto_forward_rules
-        WHERE from_provider = ? AND from_id = ? AND to_provider = ? AND to_id = ?;
+        WHERE from_account_id = ? AND from_provider = ? AND from_id = ?
+          AND to_account_id = ? AND to_provider = ? AND to_id = ?;
         """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw SQLiteStoreError.prepareFailed(lastErrorMessage())
         }
         defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, fromProvider.rawValue, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 2, fromID, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 3, toProvider.rawValue, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 4, toID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 1, fromAccountID?.uuidString ?? "", -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, fromProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 3, fromID, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 4, toAccountID?.uuidString ?? "", -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 5, toProvider.rawValue, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 6, toID, -1, SQLITE_TRANSIENT)
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw SQLiteStoreError.stepFailed(lastErrorMessage())
         }
@@ -2117,7 +2175,7 @@ public actor SQLiteStore {
 
     public func fetchAutoForwardRules(fromProvider: ProviderID, fromID: String) throws -> [AutoForwardRule] {
         let sql = """
-        SELECT id, from_provider, from_id, to_provider, to_id, created_at
+        SELECT id, from_account_id, from_provider, from_id, to_account_id, to_provider, to_id, created_at
         FROM auto_forward_rules
         WHERE from_provider = ? AND from_id = ?
         ORDER BY created_at ASC;
@@ -2134,7 +2192,7 @@ public actor SQLiteStore {
 
     public func fetchAllAutoForwardRules() throws -> [AutoForwardRule] {
         let sql = """
-        SELECT id, from_provider, from_id, to_provider, to_id, created_at
+        SELECT id, from_account_id, from_provider, from_id, to_account_id, to_provider, to_id, created_at
         FROM auto_forward_rules
         ORDER BY created_at ASC;
         """
@@ -2151,17 +2209,21 @@ public actor SQLiteStore {
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let idStr = colText(stmt, 0),
                   let id = UUID(uuidString: idStr),
-                  let fromProviderStr = colText(stmt, 1),
-                  let fromID = colText(stmt, 2),
-                  let toProviderStr = colText(stmt, 3),
-                  let toID = colText(stmt, 4) else {
+                  let fromProviderStr = colText(stmt, 2),
+                  let fromID = colText(stmt, 3),
+                  let toProviderStr = colText(stmt, 5),
+                  let toID = colText(stmt, 6) else {
                 continue
             }
-            let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
+            let fromAccountID = colText(stmt, 1).flatMap { $0.isEmpty ? nil : UUID(uuidString: $0) }
+            let toAccountID = colText(stmt, 4).flatMap { $0.isEmpty ? nil : UUID(uuidString: $0) }
+            let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7))
             rules.append(AutoForwardRule(
                 id: id,
+                fromAccountID: fromAccountID,
                 fromProvider: ProviderID(rawValue: fromProviderStr),
                 fromID: fromID,
+                toAccountID: toAccountID,
                 toProvider: ProviderID(rawValue: toProviderStr),
                 toID: toID,
                 createdAt: createdAt

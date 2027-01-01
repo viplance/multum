@@ -29,7 +29,7 @@ struct ForwardPickerSheet: View {
     }
 
     private func recipientTargetKey(_ conv: Conversation) -> String {
-        AutoForwardRule.targetKey(toProvider: conv.providerID, toID: conv.remoteID)
+        AutoForwardRule.targetKey(toAccountID: conv.accountID, toProvider: conv.providerID, toID: conv.remoteID)
     }
 
     private func selectedRecipients() -> [Conversation] {
