@@ -2984,65 +2984,6 @@ public final class AppState {
         }
     }
 
-    public func startCall(mediaKind: CallMediaKind, conversation targetConversation: Conversation? = nil) async {
-        guard let conv = targetConversation ?? selectedConversation,
-              let acc = account(for: conv.accountID) else { return }
-        isJokeVoiceEnabled = false
-        isCallAllMuted = false
-        remoteCallVideoFrame = nil
-        let provider = registry.provider(for: acc.providerID)
-        let creds = keychain.load(for: acc.id)
-        do {
-            var remoteCallID: String?
-            if !acc.isDemo, let desc = registry.descriptor(for: acc.providerID), desc.authStrategy == .qrOrPhone {
-                remoteCallID = try await nativeProtocols.startCall(account: acc, conversation: conv, mediaKind: mediaKind)
-            }
-            try await callCoordinator.startCall(
-                account: acc,
-                conversation: conv,
-                mediaKind: mediaKind,
-                provider: provider,
-                credentials: creds,
-                remoteCallID: remoteCallID
-            )
-        } catch {
-            lastSyncBanner = "\(providerDisplayName(for: conv.providerID)): \(error.localizedDescription)"
-        }
-    }
-
-    public func supportsJokeVoice(for session: CallSession) -> Bool {
-        #if os(macOS)
-        return session.providerID == .telegram && telegramVoIP.isNativeEngineLinked
-        #else
-        return false
-        #endif
-    }
-
-    public func toggleJokeVoice() {
-        isJokeVoiceEnabled.toggle()
-        telegramVoIP.setJokeVoiceEnabled(isJokeVoiceEnabled)
-    }
-
-    public func toggleCallMute() {
-        callCoordinator.toggleMute()
-        telegramVoIP.setMuted(callCoordinator.isMuted)
-    }
-
-    public func toggleCallCamera() {
-        callCoordinator.toggleCamera()
-        telegramVoIP.setCameraEnabled(callCoordinator.isCameraEnabled)
-    }
-
-    public func toggleCallSpeaker() {
-        callCoordinator.toggleSpeaker()
-        telegramVoIP.setSpeakerEnabled(callCoordinator.isSpeakerEnabled)
-    }
-
-    public func toggleCallAllMuted() {
-        isCallAllMuted.toggle()
-        telegramVoIP.setAllMuted(isCallAllMuted)
-    }
-
     public func setSelectedChatNearBottom(_ nearBottom: Bool) {
         isSelectedChatNearBottom = nearBottom
         guard nearBottom,

@@ -26,7 +26,7 @@
    - [x] Привязать `AutoForwardRule` к `fromAccountID`/`toAccountID` с обратной совместимой миграцией колонок `auto_forward_rules` в SQLite и изоляцией мультиаккаунтов в `AppState+AutoForward.swift`.
 6. **Координатор аккаунтов и синхронизации**:
    - [x] Вынесены жизненный цикл подключений, синхронизация аккаунтов, буферизация и очередь записи входящих native-событий (`wireNativeProtocolCallbacks`, `persistNativeConversation`, `persistNativeMessages`, `enqueueNativePersistence`, `syncProviderAccount`, `syncWebAccount`, `startLiveReceiverIfNeeded`) в `MultumChat/App/AppState+Sync.swift` (`AppState.swift`: 4 757 → 3 845 строк).
-   - [ ] Передать обработчики звонков из `wireNativeProtocolCallbacks` в отдельный компонент звонков.
+   - [x] Переданы обработчики звонков из `wireNativeProtocolCallbacks` и методы управления звонками в `MultumChat/App/AppState+Calls.swift`.
 7. **Состояние UI**:
    - [x] Выровнять фильтрацию `joinedGroups` по `activeAccountIDs` в обычном сайдбаре и поиске (`AppState.swift`, `AppState+Search.swift`).
    - [ ] Выделить общую модель сайдбара (список, поиск, избранное).
