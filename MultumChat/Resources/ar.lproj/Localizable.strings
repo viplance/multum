@@ -250,3 +250,11 @@
 
 "You" = "أنت";
 "Select chat on left panel" = "اختر محادثة من اللوحة اليسرى";
+"media not found in Telegram message" = "لم يتم العثور على الوسائط في رسالة تيليجرام";
+"Telegram message not available for media download" = "رسالة تيليجرام غير متاحة لتنزيل الوسائط";
+"missing Telegram media descriptor" = "وصف وسائط تيليجرام مفقود";
+"invalid Telegram chat/message ID in descriptor" = "معرّف محادثة أو رسالة تيليجرام غير صالح في الوصف";
+"media cache directory is not configured" = "دليل ذاكرة التخزين المؤقت للوسائط غير مُكوّن";
+"telegram client is not running" = "عميل تيليجرام غير قيد التشغيل";
+"Telegram client is not connected" = "عميل تيليجرام غير متصل";
+"telegram API is unavailable" = "واجهة برمجة تطبيقات تيليجرام غير متاحة";

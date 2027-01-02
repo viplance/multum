@@ -250,3 +250,11 @@
 
 "You" = "Você";
 "Select chat on left panel" = "Selecione uma conversa no painel esquerdo";
+"media not found in Telegram message" = "Mídia não encontrada na mensagem do Telegram";
+"Telegram message not available for media download" = "Mensagem do Telegram indisponível para baixar mídia";
+"missing Telegram media descriptor" = "Descritor de mídia do Telegram ausente";
+"invalid Telegram chat/message ID in descriptor" = "ID de chat ou mensagem do Telegram inválido no descritor";
+"media cache directory is not configured" = "Diretório de cache de mídia não configurado";
+"telegram client is not running" = "Cliente do Telegram não está em execução";
+"Telegram client is not connected" = "Cliente do Telegram não está conectado";
+"telegram API is unavailable" = "API do Telegram indisponível";

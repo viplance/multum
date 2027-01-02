@@ -250,3 +250,11 @@
 
 "You" = "你";
 "Select chat on left panel" = "在左侧面板中选择聊天";
+"media not found in Telegram message" = "在 Telegram 消息中未找到媒体文件";
+"Telegram message not available for media download" = "Telegram 消息无法用于下载媒体文件";
+"missing Telegram media descriptor" = "缺少 Telegram 媒体描述符";
+"invalid Telegram chat/message ID in descriptor" = "描述符中的 Telegram 聊天或消息 ID 无效";
+"media cache directory is not configured" = "未配置媒体缓存目录";
+"telegram client is not running" = "Telegram 客户端未运行";
+"Telegram client is not connected" = "Telegram 客户端未连接";
+"telegram API is unavailable" = "Telegram API 不可用";

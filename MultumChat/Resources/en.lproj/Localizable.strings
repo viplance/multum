@@ -258,3 +258,11 @@
 
 "You" = "You";
 "Select chat on left panel" = "Select chat on left panel";
+"media not found in Telegram message" = "Media not found in Telegram message";
+"Telegram message not available for media download" = "Telegram message not available for media download";
+"missing Telegram media descriptor" = "Missing Telegram media descriptor";
+"invalid Telegram chat/message ID in descriptor" = "Invalid Telegram chat/message ID in descriptor";
+"media cache directory is not configured" = "Media cache directory is not configured";
+"telegram client is not running" = "Telegram client is not running";
+"Telegram client is not connected" = "Telegram client is not connected";
+"telegram API is unavailable" = "Telegram API is unavailable";

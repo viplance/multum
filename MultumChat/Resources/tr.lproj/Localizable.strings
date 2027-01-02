@@ -250,3 +250,11 @@
 
 "You" = "Sen";
 "Select chat on left panel" = "Sol panelden bir sohbet seçin";
+"media not found in Telegram message" = "Telegram mesajında medya bulunamadı";
+"Telegram message not available for media download" = "Telegram mesajı medya indirme için kullanılamıyor";
+"missing Telegram media descriptor" = "Telegram medya tanımlayıcısı eksik";
+"invalid Telegram chat/message ID in descriptor" = "Tanımlayıcıda geçersiz Telegram sohbet/mesaj kimliği";
+"media cache directory is not configured" = "Medya önbellek dizini yapılandırılmamış";
+"telegram client is not running" = "Telegram istemcisi çalışmıyor";
+"Telegram client is not connected" = "Telegram istemcisi bağlı değil";
+"telegram API is unavailable" = "Telegram API kullanılamıyor";

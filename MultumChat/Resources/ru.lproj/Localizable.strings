@@ -274,3 +274,11 @@
 
 "You" = "Вы";
 "Select chat on left panel" = "Выберите чат на левой панели";
+"media not found in Telegram message" = "Медиафайл не найден в сообщении Telegram";
+"Telegram message not available for media download" = "Сообщение Telegram недоступно для загрузки медиа";
+"missing Telegram media descriptor" = "Отсутствует описание медиа Telegram";
+"invalid Telegram chat/message ID in descriptor" = "Неверный ID чата или сообщения Telegram";
+"media cache directory is not configured" = "Папка кэша медиа не настроена";
+"telegram client is not running" = "Клиент Telegram не запущен";
+"Telegram client is not connected" = "Клиент Telegram не подключён";
+"telegram API is unavailable" = "API Telegram недоступен";

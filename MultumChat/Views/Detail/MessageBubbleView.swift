@@ -1346,7 +1346,7 @@ struct AttachmentBubbleCard: View {
             }
 
             if let errorMessage, !errorMessage.isEmpty {
-                Text(errorMessage)
+                Text(L(errorMessage))
                     .font(.caption2)
                     .foregroundStyle(isOutgoing ? Color.yellow.opacity(0.95) : .red)
             }
@@ -2455,7 +2455,7 @@ private struct VoiceMessageAttachmentView: View {
 
             if let transcribeError = transcriber.errors[attachment.id] {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(transcribeError.message)
+                    Text(L(transcribeError.message))
                         .font(.caption2)
                         .foregroundStyle(isOutgoing ? Color.yellow : .red)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2491,7 +2491,7 @@ private struct VoiceMessageAttachmentView: View {
             }
 
             if let err = player.playbackError, isThisActive {
-                Text(err)
+                Text(L(err))
                     .font(.caption2)
                     .foregroundStyle(isOutgoing ? Color.yellow : .red)
             }
