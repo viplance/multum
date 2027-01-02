@@ -244,7 +244,7 @@ extension ChatDetailView {
                             }
                         }
                         .padding(12)
-                        .frame(width: 268)
+                        .frame(width: 268, height: 244)
                         .task {
                             guard telegramStickers.isEmpty,
                                   let acc = appState.account(for: target.accountID) else { return }
