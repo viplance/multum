@@ -273,3 +273,19 @@
 "Adding..." = "Додавання...";
 "Saving..." = "Збереження...";
 "Save Changes" = "Зберегти зміни";
+
+// AI Settings tab
+"AI" = "ШІ";
+"Cloud AI Providers" = "Хмарні ШІ-провайдери";
+"When a cloud provider is active, selected chat text is sent to that provider for Summaries and Smart Replies. API keys are stored securely in your Keychain." = "Коли хмарний провайдер активний, вибраний текст чату надсилається йому для зведень і підказок. API-ключі безпечно зберігаються у В’язці ключів.";
+"When no cloud provider is active, all conversation summaries and quick-reply suggestions run 100% locally on your Apple device." = "Коли хмарний провайдер не вибраний, усі зведення діалогів і підказки відповідей працюють на 100% локально на вашому пристрої Apple.";
+"Active" = "Активний";
+"Disable %@" = "Вимкнути %@";
+"Enable %@" = "Увімкнути %@";
+"Enter a valid API key first" = "Спочатку введіть дійсний API-ключ";
+"API Key (%@)" = "API-ключ (%@)";
+"Validate API Key" = "Перевірити API-ключ";
+"Model" = "Модель";
+"Not configured" = "Не налаштовано";
+"Validating API key..." = "Перевірка API-ключа...";
+"API key valid" = "API-ключ дійсний";

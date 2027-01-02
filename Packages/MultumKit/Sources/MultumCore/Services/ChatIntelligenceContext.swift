@@ -50,7 +50,7 @@ public enum ChatIntelligenceContext {
         summaryContext(messages, now: now, calendar: calendar).messages
     }
 
-    static func hasSubstantiveText(_ body: String) -> Bool {
+    public static func hasSubstantiveText(_ body: String) -> Bool {
         let normalized = body.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
         return !normalized.isEmpty && !acknowledgements.contains(normalized)
     }

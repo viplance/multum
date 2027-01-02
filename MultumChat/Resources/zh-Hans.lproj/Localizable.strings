@@ -273,3 +273,19 @@
 "Adding..." = "正在添加...";
 "Saving..." = "正在保存...";
 "Save Changes" = "保存更改";
+
+// AI Settings tab
+"AI" = "AI";
+"Cloud AI Providers" = "云端 AI 提供商";
+"When a cloud provider is active, selected chat text is sent to that provider for Summaries and Smart Replies. API keys are stored securely in your Keychain." = "启用云端提供商后，所选聊天文本将发送给该提供商以生成摘要和智能回复。API 密钥安全存储在您的钥匙串中。";
+"When no cloud provider is active, all conversation summaries and quick-reply suggestions run 100% locally on your Apple device." = "未启用任何云端提供商时，所有对话摘要和快捷回复建议均在您的 Apple 设备上 100% 本地运行。";
+"Active" = "启用";
+"Disable %@" = "停用 %@";
+"Enable %@" = "启用 %@";
+"Enter a valid API key first" = "请先输入有效的 API 密钥";
+"API Key (%@)" = "API 密钥 (%@)";
+"Validate API Key" = "验证 API 密钥";
+"Model" = "模型";
+"Not configured" = "未配置";
+"Validating API key..." = "正在验证 API 密钥...";
+"API key valid" = "API 密钥有效";

@@ -41,6 +41,34 @@ struct MessengerBadgeView: View {
     }
 }
 
+struct AIProviderBadgeView: View {
+    let provider: AIProviderID
+    var size: CGFloat = 32
+    var isDimmed: Bool = false
+
+    private var color: Color {
+        Color(hex: provider.brandColorHex)
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(color.gradient)
+            Image(systemName: provider.sfSymbolName)
+                .font(.system(size: size * 0.52, weight: .semibold))
+                .foregroundStyle(.white)
+            if isDimmed {
+                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                    .fill(Color.black.opacity(0.45))
+            }
+        }
+        .frame(width: size, height: size)
+        .saturation(isDimmed ? 0.0 : 1.0)
+        .opacity(isDimmed ? 0.55 : 1.0)
+        .accessibilityLabel(provider.displayName)
+    }
+}
+
 extension Color {
     init(hex: String) {
         let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)

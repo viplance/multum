@@ -675,7 +675,7 @@ struct ChatSidebarView: View {
             .popover(isPresented: Bindable(appState).isSettingsPresented, arrowEdge: .bottom) {
                 SettingsView()
                     .environment(appState)
-                    .frame(width: 490, height: 560)
+                    .frame(width: 580, height: 580)
             }
             #endif
             .accessibilityIdentifier("sidebarSettingsButton")

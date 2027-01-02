@@ -304,18 +304,7 @@ public final class AppState {
     let olderMessagePageSize = 50
     var recentMessagesCache: [UUID: [Message]] = [:]
     private var recentMessagesOrder: [UUID] = []
-    private var smartRepliesCache: [UUID: [String]] = [:]
-
-    func updateSmartReplies(for snapshot: [Message], conversationID: UUID) async {
-        let generation = conversationSelectionGeneration
-        guard selectedConversationID == conversationID, messages == snapshot else { return }
-        let replies = await intelligenceEngine.quickReplies(for: snapshot)
-        guard selectedConversationID == conversationID,
-              conversationSelectionGeneration == generation, messages == snapshot else { return }
-        smartRepliesCache[conversationID] = replies
-        smartReplies = replies
-        isGeneratingSmartReplies = false
-    }
+    var smartRepliesCache: [UUID: [String]] = [:]
 
     func cacheMessages(_ msgs: [Message], for conversationID: UUID) {
         let tail = msgs.count > initialMessagePageSize ? Array(msgs.suffix(initialMessagePageSize)) : msgs
@@ -389,6 +378,8 @@ public final class AppState {
     public let storageProfile: StorageProfile
     public let callCoordinator = CallCoordinator()
     public let intelligenceEngine = LocalIntelligenceEngine()
+    public let aiProviders = AIProviderManager.shared
+    public let aiClient = AIProviderClient()
     public let notificationCoordinator = NotificationCoordinator()
     public let nativeProtocols = NativeProtocolManager()
     public let telegramVoIP = TelegramVoIPEngine()
@@ -477,7 +468,8 @@ public final class AppState {
                 try await DemoDataSeeder.seedIfNeeded(store: sqlite)
             }
             await notificationCoordinator.requestAuthorizationIfAvailable()
-            engineStatusText = await intelligenceEngine.engineStatus
+            configureAIProviderUpdates()
+            await refreshEngineStatus()
             await reloadAll()
             hasCompletedInitialLoad = true
 
@@ -1523,30 +1515,6 @@ public final class AppState {
         await reloadAll()
         if !summary.errors.isEmpty {
             lastSyncBanner = summary.errors.joined(separator: "; ")
-        }
-    }
-
-    public func summarizeSelectedConversation() async {
-        guard let conv = selectedConversation, let store, !isSummarizing else { return }
-        let generation = conversationSelectionGeneration
-        let now = Date()
-        let interval = ChatIntelligenceContext.summaryInterval(now: now)
-        let fetchStart = min(interval.start, now.addingTimeInterval(-24 * 60 * 60))
-        isSummarizing = true
-        defer { isSummarizing = false }
-        do {
-            let periodMessages = try await store.fetchMessages(
-                conversationID: conv.id, limit: -1,
-                beforeTimestamp: now.addingTimeInterval(0.001), sinceTimestamp: fetchStart
-            )
-            let result = await intelligenceEngine.summarize(
-                messages: periodMessages, conversationTitle: conv.title, now: now
-            )
-            guard selectedConversationID == conv.id, conversationSelectionGeneration == generation else { return }
-            activeSummary = result
-        } catch {
-            guard selectedConversationID == conv.id, conversationSelectionGeneration == generation else { return }
-            lastSyncBanner = error.localizedDescription
         }
     }
 

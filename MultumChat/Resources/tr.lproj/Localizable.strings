@@ -273,3 +273,19 @@
 "Adding..." = "Ekleniyor...";
 "Saving..." = "Kaydediliyor...";
 "Save Changes" = "Değişiklikleri Kaydet";
+
+// AI Settings tab
+"AI" = "YZ";
+"Cloud AI Providers" = "Bulut YZ Sağlayıcıları";
+"When a cloud provider is active, selected chat text is sent to that provider for Summaries and Smart Replies. API keys are stored securely in your Keychain." = "Bir bulut sağlayıcısı aktifken, seçili sohbet metni özetler ve akıllı yanıtlar için o sağlayıcıya gönderilir. API anahtarları Anahtar Zinciri’nde güvenle saklanır.";
+"When no cloud provider is active, all conversation summaries and quick-reply suggestions run 100% locally on your Apple device." = "Hiçbir bulut sağlayıcısı aktif değilken, tüm sohbet özetleri ve hızlı yanıt önerileri Apple cihazınızda %100 yerel olarak çalışır.";
+"Active" = "Aktif";
+"Disable %@" = "%@ devre dışı bırak";
+"Enable %@" = "%@ etkinleştir";
+"Enter a valid API key first" = "Önce geçerli bir API anahtarı girin";
+"API Key (%@)" = "API Anahtarı (%@)";
+"Validate API Key" = "API Anahtarını Doğrula";
+"Model" = "Model";
+"Not configured" = "Yapılandırılmadı";
+"Validating API key..." = "API anahtarı doğrulanıyor...";
+"API key valid" = "API anahtarı geçerli";

@@ -273,3 +273,19 @@
 "Adding..." = "جارٍ الإضافة...";
 "Saving..." = "جارٍ الحفظ...";
 "Save Changes" = "حفظ التغييرات";
+
+// AI Settings tab
+"AI" = "الذكاء الاصطناعي";
+"Cloud AI Providers" = "مزودو الذكاء الاصطناعي السحابي";
+"When a cloud provider is active, selected chat text is sent to that provider for Summaries and Smart Replies. API keys are stored securely in your Keychain." = "عند تفعيل مزود سحابي، يُرسل نص المحادثة المحددة إليه لإنشاء الملخصات والردود الذكية. تُحفظ مفاتيح API بأمان في سلسلة المفاتيح.";
+"When no cloud provider is active, all conversation summaries and quick-reply suggestions run 100% locally on your Apple device." = "عند عدم تفعيل أي مزود سحابي، تعمل جميع ملخصات المحادثات واقتراحات الردود السريعة محلياً بنسبة 100% على جهاز Apple.";
+"Active" = "نشط";
+"Disable %@" = "تعطيل %@";
+"Enable %@" = "تفعيل %@";
+"Enter a valid API key first" = "أدخل مفتاح API صالحاً أولاً";
+"API Key (%@)" = "مفتاح API (%@)";
+"Validate API Key" = "التحقق من مفتاح API";
+"Model" = "النموذج";
+"Not configured" = "غير مُعدّ";
+"Validating API key..." = "جارٍ التحقق من مفتاح API...";
+"API key valid" = "مفتاح API صالح";

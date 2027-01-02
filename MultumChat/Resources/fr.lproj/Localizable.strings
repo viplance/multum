@@ -273,3 +273,19 @@
 "Adding..." = "Ajout...";
 "Saving..." = "Enregistrement...";
 "Save Changes" = "Enregistrer les modifications";
+
+// AI Settings tab
+"AI" = "IA";
+"Cloud AI Providers" = "Fournisseurs d’IA cloud";
+"When a cloud provider is active, selected chat text is sent to that provider for Summaries and Smart Replies. API keys are stored securely in your Keychain." = "Lorsqu’un fournisseur cloud est actif, le texte de la conversation sélectionnée lui est envoyé pour les résumés et réponses rapides. Les clés API sont stockées en toute sécurité dans le Trousseau.";
+"When no cloud provider is active, all conversation summaries and quick-reply suggestions run 100% locally on your Apple device." = "Lorsqu’aucun fournisseur cloud n’est actif, tous les résumés et suggestions de réponse fonctionnent 100 % localement sur votre appareil Apple.";
+"Active" = "Actif";
+"Disable %@" = "Désactiver %@";
+"Enable %@" = "Activer %@";
+"Enter a valid API key first" = "Saisissez d’abord une clé API valide";
+"API Key (%@)" = "Clé API (%@)";
+"Validate API Key" = "Valider la clé API";
+"Model" = "Modèle";
+"Not configured" = "Non configuré";
+"Validating API key..." = "Validation de la clé API...";
+"API key valid" = "Clé API valide";

@@ -38,6 +38,7 @@ struct MultumChatApp: App {
                 .environment(localization)
                 .environment(\.locale, localization.effectiveLocale)
                 .environment(\.layoutDirection, localization.isRTL ? .rightToLeft : .leftToRight)
+                .frame(minWidth: 580, minHeight: 560)
         }
         #endif
     }

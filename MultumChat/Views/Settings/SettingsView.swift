@@ -6,6 +6,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case accounts = "Accounts"
     case config = "Config"
     case cache = "Cache"
+    case ai = "AI"
     case system = "System"
 
     var id: String { rawValue }
@@ -66,6 +67,8 @@ struct SettingsView: View {
                     configTab
                 case .cache:
                     cacheTab
+                case .ai:
+                    aiTab
                 case .system:
                     intelligenceAndPerformanceTab
                 }
@@ -470,16 +473,135 @@ struct SettingsView: View {
         isLoadingCache = false
     }
 
-    private var intelligenceAndPerformanceTab: some View {
-        Form {
+    private var aiTab: some View {
+        let activeID = appState.aiProviders.activeProviderID
+        return Form {
+            Section {
+                Toggle(L("Show Smart Reply Chips"), isOn: $smartRepliesEnabled)
+                    .onChange(of: smartRepliesEnabled) { _, enabled in
+                        if enabled, let convID = appState.selectedConversationID, !appState.messages.isEmpty {
+                            Task { await appState.updateSmartReplies(for: appState.messages, conversationID: convID) }
+                        }
+                    }
+            }
+
             Section(L("On-Device AI")) {
                 LabeledContent(L("AI Engine"), value: appState.engineStatusText)
-                Toggle(L("Show Smart Reply Chips"), isOn: $smartRepliesEnabled)
-                Text(L("All conversation summaries and quick-reply suggestions run 100% locally on your Apple device."))
+                Text(L("When no cloud provider is active, all conversation summaries and quick-reply suggestions run 100% locally on your Apple device."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
+            Section(L("Cloud AI Providers")) {
+                ForEach(AIProviderID.allCases) { provider in
+                    aiProviderCard(provider, isActive: activeID == provider, isDimmed: activeID != provider)
+                }
+                Text(L("When a cloud provider is active, selected chat text is sent to that provider for Summaries and Smart Replies. API keys are stored securely in your Keychain."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func aiProviderCard(_ provider: AIProviderID, isActive: Bool, isDimmed: Bool) -> some View {
+        let manager = appState.aiProviders
+        let state = manager.validationState(for: provider)
+        let canActivate = manager.canActivate(provider)
+        let keyBinding = Binding<String>(
+            get: { manager.apiKey(for: provider) },
+            set: { manager.updateAPIKey($0, for: provider) }
+        )
+        let modelBinding = Binding<String>(
+            get: { manager.model(for: provider) },
+            set: { manager.updateModel($0, for: provider) }
+        )
+        let activeBinding = Binding<Bool>(
+            get: { isActive },
+            set: { manager.setActiveProvider(provider, active: $0) }
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                AIProviderBadgeView(provider: provider, size: 32, isDimmed: isDimmed)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(provider.displayName)
+                        .font(.headline)
+                    aiValidationStatusLabel(state)
+                }
+                Spacer()
+                Toggle(L("Active"), isOn: activeBinding)
+                    #if os(macOS)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    #endif
+                    .labelsHidden()
+                    .disabled(!isActive && !canActivate)
+                    .hoverTooltip(
+                        isActive
+                            ? L("Disable %@", provider.displayName)
+                            : (canActivate ? L("Enable %@", provider.displayName) : L("Enter a valid API key first"))
+                    )
+            }
+
+            HStack(spacing: 8) {
+                SecureField(L("API Key (%@)", provider.apiKeyPlaceholder), text: keyBinding)
+                    #if os(macOS)
+                    .textFieldStyle(.roundedBorder)
+                    #endif
+                Button {
+                    manager.revalidateNow(for: provider)
+                } label: {
+                    if state == .validating {
+                        MultumSpinnerView(height: 14)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(manager.apiKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state == .validating)
+                .hoverTooltip(L("Validate API Key"))
+            }
+
+            Picker(L("Model"), selection: modelBinding) {
+                ForEach(provider.availableModels) { option in
+                    Text(option.label).tag(option.id)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .opacity(isDimmed ? 0.55 : 1.0)
+        .saturation(isDimmed ? 0.0 : 1.0)
+    }
+
+    @ViewBuilder
+    private func aiValidationStatusLabel(_ state: AIKeyValidationState) -> some View {
+        switch state {
+        case .idle:
+            Text(L("Not configured"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .validating:
+            HStack(spacing: 4) {
+                MultumSpinnerView(height: 10)
+                Text(L("Validating API key..."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .valid:
+            Label(L("API key valid"), systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .lineLimit(2)
+        }
+    }
+
+    private var intelligenceAndPerformanceTab: some View {
+        Form {
             Section(L("Energy & Local Storage")) {
                 LabeledContent(L("Database Profile"), value: appState.storageProfile.displayLabel)
                 LabeledContent(L("Low Power Mode"), value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "Active (60s sync)" : "Normal (15s sync)")

@@ -273,3 +273,19 @@
 "Adding..." = "Даданне...";
 "Saving..." = "Захаванне...";
 "Save Changes" = "Захаваць змены";
+
+// AI Settings tab
+"AI" = "ШІ";
+"Cloud AI Providers" = "Воблачныя ШІ-правайдары";
+"When a cloud provider is active, selected chat text is sent to that provider for Summaries and Smart Replies. API keys are stored securely in your Keychain." = "Калі воблачны правайдар актыўны, выбраны тэкст чата адпраўляецца яму для зводак і падказак. API-ключы бяспечна захоўваюцца ў Звязцы ключоў.";
+"When no cloud provider is active, all conversation summaries and quick-reply suggestions run 100% locally on your Apple device." = "Калі воблачны правайдар не выбраны, усе зводкі дыялогаў і падказкі адказаў працуюць на 100% лакальна на вашай прыладзе Apple.";
+"Active" = "Актыўны";
+"Disable %@" = "Адключыць %@";
+"Enable %@" = "Уключыць %@";
+"Enter a valid API key first" = "Спачатку ўвядзіце працоўны API-ключ";
+"API Key (%@)" = "API-ключ (%@)";
+"Validate API Key" = "Праверыць API-ключ";
+"Model" = "Мадэль";
+"Not configured" = "Не наладжана";
+"Validating API key..." = "Праверка API-ключа...";
+"API key valid" = "API-ключ працуе";
