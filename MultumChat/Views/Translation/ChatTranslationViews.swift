@@ -169,7 +169,7 @@ struct MessageTranslationSheet: View {
                 Spacer()
                 Picker(L("Target language"), selection: $targetLanguage) {
                     ForEach(MessageTranslationHelper.supportedLanguages) { option in
-                        Text(option.localizedName(in: locale)).tag(option.code)
+                        Text(option.localizedName(in: LocalizationManager.shared.effectiveLocale)).tag(option.code)
                     }
                 }
                 .labelsHidden()
@@ -397,7 +397,7 @@ struct ChatAutoTranslateSheet: View {
                 Form {
                 Picker(L("From"), selection: $sourceLanguage) {
                     ForEach(MessageTranslationHelper.supportedLanguages) { option in
-                        Text(option.localizedName(in: locale)).tag(option.code)
+                        Text(option.localizedName(in: LocalizationManager.shared.effectiveLocale)).tag(option.code)
                     }
                 }
                 .onChange(of: sourceLanguage) { _, _ in
@@ -405,7 +405,7 @@ struct ChatAutoTranslateSheet: View {
                 }
                 Picker(L("To"), selection: $targetLanguage) {
                     ForEach(MessageTranslationHelper.supportedLanguages) { option in
-                        Text(option.localizedName(in: locale)).tag(option.code)
+                        Text(option.localizedName(in: LocalizationManager.shared.effectiveLocale)).tag(option.code)
                     }
                 }
                 .onChange(of: targetLanguage) { _, _ in

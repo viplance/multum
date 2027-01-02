@@ -247,3 +247,7 @@
 "Re-sign in to %@ in Settings to load calendar events." = "Re-sign in to %@ in Settings to load calendar events.";
 "Sign in to Google again in Accounts to load calendar events." = "Sign in to Google again in Accounts to load calendar events.";
 "Sign in to Microsoft Teams again to load calendar events." = "Sign in to Microsoft Teams again to load calendar events.";
+
+"Downloading language dictionaries…" = "Downloading language dictionaries…";
+"Download required for this language pair" = "Download required for this language pair";
+"Language pair is not supported on device" = "Language pair is not supported on device";

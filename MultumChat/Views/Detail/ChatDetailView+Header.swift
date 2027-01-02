@@ -168,6 +168,7 @@ extension ChatDetailView {
             ChatAutoTranslateSheet(conversation: conversation, translationError: autoTranslationError) {
                 autoTranslationRetryToken = UUID()
             }
+            .environment(\.locale, LocalizationManager.shared.effectiveLocale)
         }
         .overlay(alignment: .topTrailing) {
             if autoTranslationError != nil {

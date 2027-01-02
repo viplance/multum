@@ -239,3 +239,7 @@
 "Re-sign in to %@ in Settings to load calendar events." = "请在设置中重新登录 %@ 以加载日历事件。";
 "Sign in to Google again in Accounts to load calendar events." = "请在账户中重新登录 Google 以加载日历事件。";
 "Sign in to Microsoft Teams again to load calendar events." = "请重新登录 Microsoft Teams 以加载日历事件。";
+
+"Downloading language dictionaries…" = "正在下载语言词典…";
+"Download required for this language pair" = "此语言对需要下载";
+"Language pair is not supported on device" = "此设备不支持该语言对";

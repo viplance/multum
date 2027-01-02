@@ -239,3 +239,7 @@
 "Re-sign in to %@ in Settings to load calendar events." = "Reconnectez-vous à %@ dans les Réglages pour charger les événements du calendrier.";
 "Sign in to Google again in Accounts to load calendar events." = "Reconnectez-vous à Google dans Comptes pour charger les événements du calendrier.";
 "Sign in to Microsoft Teams again to load calendar events." = "Reconnectez-vous à Microsoft Teams pour charger les événements du calendrier.";
+
+"Downloading language dictionaries…" = "Téléchargement des dictionnaires de langues…";
+"Download required for this language pair" = "Téléchargement requis pour cette paire de langues";
+"Language pair is not supported on device" = "Cette paire de langues n'est pas prise en charge sur cet appareil";
