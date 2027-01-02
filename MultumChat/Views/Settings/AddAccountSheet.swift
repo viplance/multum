@@ -149,18 +149,18 @@ struct AddAccountSheet: View {
                         Button {
                             nativeAuthTarget = NativeAuthTarget(id: draftAccountID, descriptor: desc)
                         } label: {
-                            Label("Sign In with \(desc.displayName)", systemImage: "qrcode.viewfinder")
+                            Label(L("Sign In with %@", desc.displayName), systemImage: "qrcode.viewfinder")
                         }
                         if isNativeAuthenticated && !(editingAccount.map { appState.isAccountDisconnected($0.id) } ?? false) {
-                            Label("Connected natively to \(desc.displayName)", systemImage: "checkmark.seal.fill")
+                            Label(L("Connected natively to %@", desc.displayName), systemImage: "checkmark.seal.fill")
                                 .foregroundStyle(.green)
                                 .font(.caption)
                         } else if editingAccount != nil && isNativeAuthenticated {
-                            Label("Disconnected from \(desc.displayName) — Sign In again", systemImage: "exclamationmark.triangle.fill")
+                            Label(L("Disconnected from %@ — Sign In again", desc.displayName), systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                                 .font(.caption)
                         } else {
-                            Text("Connect directly via native \(desc.displayName) protocol (scan QR code, no browser needed).")
+                            Text(L("Connect directly via native %@ protocol (scan QR code, no browser needed).", desc.displayName))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -170,20 +170,20 @@ struct AddAccountSheet: View {
                         Button {
                             showWebLogin = true
                         } label: {
-                            Label("Sign In with \(desc.displayName)", systemImage: "qrcode.viewfinder")
+                            Label(L("Sign In with %@", desc.displayName), systemImage: "qrcode.viewfinder")
                         }
                         .accessibilityIdentifier("accountWebSignIn.\(desc.id.rawValue)")
                         let isDisconnected = editingAccount.map { appState.isAccountDisconnected($0.id) } ?? false
                         if hasValidWebSession(for: desc.id) && (!isDisconnected || didFreshWebSignIn) {
-                            Label("Signed in to \(desc.displayName)", systemImage: "checkmark.seal.fill")
+                            Label(L("Signed in to %@", desc.displayName), systemImage: "checkmark.seal.fill")
                                 .foregroundStyle(.green)
                                 .font(.caption)
                         } else if editingAccount != nil && (!capturedCookies.isEmpty || isDisconnected) {
-                            Label("Not connected to \(desc.displayName) — Sign In again", systemImage: "exclamationmark.triangle.fill")
+                            Label(L("Not connected to %@ — Sign In again", desc.displayName), systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                                 .font(.caption)
                         } else {
-                            Text("Sign in via \(loginURL.host ?? desc.displayName) (QR code or account login).")
+                            Text(L("Sign in via %@ (QR code or account login).", loginURL.host ?? desc.displayName))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -191,12 +191,12 @@ struct AddAccountSheet: View {
                 }
 
                 Section(L("Account Identity")) {
-                    TextField(currentDescriptor?.accountLabelPlaceholder ?? "Account Label", text: $displayName)
+                    TextField(L(currentDescriptor?.accountLabelPlaceholder ?? "Account Label"), text: $displayName)
                     if currentDescriptor?.identifierRequired == true {
-                        TextField(currentDescriptor?.identifierFieldLabel ?? "Account Identifier", text: $identifier)
+                        TextField(L(currentDescriptor?.identifierFieldLabel ?? "Account Identifier"), text: $identifier)
                             .disabled(browserOption != nil)
                     } else if !identifier.isEmpty {
-                        LabeledContent("Account", value: identifier)
+                        LabeledContent(L("Account"), value: identifier)
                     }
                     Toggle(L("Enable Notifications for this Account"), isOn: $notificationsEnabled)
                     #if os(macOS)
@@ -227,12 +227,12 @@ struct AddAccountSheet: View {
                 }
 
                 if !connectionFields.isEmpty {
-                    Section("Connection & Credentials (Stored in Keychain)") {
+                    Section(L("Connection & Credentials (Stored in Keychain)")) {
                         ForEach(connectionFields) { field in
                             if field.isSecret {
-                                SecureField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
+                                SecureField(L(field.label), text: binding(for: field.key, defaultVal: field.defaultValue))
                             } else {
-                                TextField(field.label, text: binding(for: field.key, defaultVal: field.defaultValue))
+                                TextField(L(field.label), text: binding(for: field.key, defaultVal: field.defaultValue))
                             }
                         }
 
@@ -258,8 +258,8 @@ struct AddAccountSheet: View {
                 Spacer()
                 Button(
                     editingAccount == nil
-                        ? (isSaving ? "Adding..." : "Add Account")
-                        : (isSaving ? "Saving..." : "Save Changes")
+                        ? (isSaving ? L("Adding...") : L("Add Account"))
+                        : (isSaving ? L("Saving...") : L("Save Changes"))
                 ) {
                     saveAccount()
                 }
