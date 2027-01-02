@@ -85,11 +85,7 @@ extension AppState {
                 if !members.contains(where: { $0.providerID == filter }) { continue }
             }
             if showOnlyUnread {
-                let members = joinedConversations(for: conversation).filter { activeAccountIDs.contains($0.accountID) }
-                let selectedProvider = selectedJoinedProvider(for: conversation)
-                let scopedMembers = selectedProvider.map { p in members.filter { $0.providerID == p } } ?? members
-                let unreadTotal = (scopedMembers.isEmpty ? members : scopedMembers).reduce(0) { $0 + $1.unreadCount }
-                if unreadTotal == 0 { continue }
+                if conversation.unreadCount == 0 { continue }
             }
 
             if let matcher {

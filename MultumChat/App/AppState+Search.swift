@@ -57,8 +57,7 @@ extension AppState {
                 if !provs.contains(filter) { continue }
             }
             if unreadOnly {
-                let total = unreadByPrimary[conversation.id] ?? conversation.unreadCount
-                if total == 0 { continue }
+                if conversation.unreadCount == 0 { continue }
             }
             if searchingArchived != conversation.isArchived { continue }
 
