@@ -149,7 +149,6 @@ struct SettingsView: View {
                 .popover(isPresented: $showingAddAccount, arrowEdge: .bottom) {
                     AddAccountSheet()
                         .environment(appState)
-                        .frame(width: 480, height: 560)
                 }
                 #endif
                 Spacer()

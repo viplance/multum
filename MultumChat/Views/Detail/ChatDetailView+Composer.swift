@@ -244,7 +244,7 @@ extension ChatDetailView {
                             }
                         }
                         .padding(12)
-                        .frame(width: 268, height: 244)
+                        .frame(width: 268)
                         .task {
                             guard telegramStickers.isEmpty,
                                   let acc = appState.account(for: target.accountID) else { return }
@@ -333,9 +333,7 @@ extension ChatDetailView {
                             .help(targetDesc?.displayName ?? target.providerID.rawValue)
                         }
                     }
-                    .padding(8)
-                    .padding(6)
-                    .frame(minWidth: 190)
+                    .padding(14)
                 }
             }
         }
@@ -477,7 +475,7 @@ extension ChatDetailView {
             }
         }
         .padding(12)
-        .frame(width: 268, height: 244)
+        .frame(width: 268, height: 218)
     }
 
     func insertEmojiIntoComposer(_ emoji: String) {
