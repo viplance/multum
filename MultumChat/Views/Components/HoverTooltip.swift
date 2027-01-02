@@ -37,7 +37,6 @@ private struct MacHoverTooltipView: NSViewRepresentable {
 private final class TooltipTrackingNSView: NSView {
     var tooltipText: String = ""
     private var trackingArea: NSTrackingArea?
-    private var pendingWorkItem: DispatchWorkItem?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         // Transparent to pointer clicks, toggles, buttons, and scrolling.
@@ -61,17 +60,12 @@ private final class TooltipTrackingNSView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        pendingWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
+        let text = tooltipText
+        guard !text.isEmpty else { return }
+        Task { @MainActor [weak self] in
             guard let self, self.window != nil else { return }
-            let text = self.tooltipText
-            guard !text.isEmpty else { return }
-            Task { @MainActor in
-                TooltipWindowController.shared.show(text: text, anchorView: self)
-            }
+            TooltipWindowController.shared.scheduleShow(text: text, anchorView: self)
         }
-        pendingWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -87,8 +81,6 @@ private final class TooltipTrackingNSView: NSView {
     }
 
     func cancelPendingAndHide() {
-        pendingWorkItem?.cancel()
-        pendingWorkItem = nil
         Task { @MainActor [weak self] in
             guard let self else { return }
             TooltipWindowController.shared.hide(for: self)
@@ -104,6 +96,8 @@ private final class TooltipWindowController {
     private let effectView: NSVisualEffectView
     private let label: NSTextField
     private weak var currentAnchor: NSView?
+    private var pendingWorkItem: DispatchWorkItem?
+    private var eventMonitor: Any?
 
     private init() {
         let panel = NSPanel(
@@ -141,6 +135,29 @@ private final class TooltipWindowController {
         self.panel = panel
         self.effectView = effect
         self.label = textField
+
+        // Hide any active or pending tooltip on mouse clicks or scrolling.
+        eventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        ) { event in
+            Task { @MainActor in
+                TooltipWindowController.shared.hideAll()
+            }
+            return event
+        }
+    }
+
+    func scheduleShow(text: String, anchorView: NSView) {
+        pendingWorkItem?.cancel()
+        currentAnchor = anchorView
+        let work = DispatchWorkItem { [weak self, weak anchorView] in
+            Task { @MainActor in
+                guard let self, let anchorView, self.currentAnchor === anchorView else { return }
+                self.show(text: text, anchorView: anchorView)
+            }
+        }
+        pendingWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     func show(text: String, anchorView: NSView) {
@@ -165,8 +182,16 @@ private final class TooltipWindowController {
 
     func hide(for anchorView: NSView) {
         guard currentAnchor === anchorView else { return }
+        hideAll()
+    }
+
+    func hideAll() {
+        pendingWorkItem?.cancel()
+        pendingWorkItem = nil
         currentAnchor = nil
-        panel.orderOut(nil)
+        if panel.isVisible {
+            panel.orderOut(nil)
+        }
     }
 
     private func layoutPanel(text: String, anchorView: NSView, window: NSWindow) {

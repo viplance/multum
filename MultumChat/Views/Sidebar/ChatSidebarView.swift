@@ -114,7 +114,7 @@ struct ChatSidebarView: View {
                         }
                     }
                 } else {
-                    if !appState.archivedConversations.isEmpty {
+                    if !appState.archivedConversations.isEmpty && appState.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Button {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 showingArchivedChats = true
