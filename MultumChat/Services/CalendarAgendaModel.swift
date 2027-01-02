@@ -39,11 +39,16 @@ final class CalendarAgendaModel {
     private(set) var hasLoaded = false
     private(set) var hasSources = false
 
+    func removeEvents(for accountID: UUID) {
+        events.removeAll { $0.accountID == accountID }
+        issues.removeAll { $0.id == accountID }
+    }
+
     func load(accounts: [Account], registry: ProviderRegistry, keychain: KeychainStore, store: SQLiteStore, cacheReader: SQLiteStore, force: Bool) async {
         guard !isLoading else { return }
         let day = Calendar.current.startOfDay(for: Date())
         let interval = DateInterval(start: day, end: Calendar.current.date(byAdding: .day, value: 30, to: day)!)
-        let sources = accounts.filter { !$0.isDemo && registry.provider(for: $0.providerID) is any CalendarEventProviding }
+        let sources = accounts.filter { $0.isActive && !$0.isDemo && registry.provider(for: $0.providerID) is any CalendarEventProviding }
         hasSources = !sources.isEmpty
         let sourceIDs = Set(sources.map(\.id))
         isLoading = true

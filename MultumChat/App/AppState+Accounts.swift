@@ -14,10 +14,12 @@ extension AppState {
             if active {
                 markAccountConnected(accountID)
                 await syncNow()
+                await refreshCalendar()
             } else {
                 endAccountSync(accountID: accountID)
                 liveReceiverTasks.removeValue(forKey: accountID)?.cancel()
                 clearBufferedNativeEvents(for: accountID)
+                calendarAgenda.removeEvents(for: accountID)
                 if let provider = registry.provider(for: updated.providerID) {
                     await provider.disconnect(account: updated)
                 }

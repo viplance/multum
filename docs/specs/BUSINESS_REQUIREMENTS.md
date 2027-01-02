@@ -129,7 +129,11 @@ Multum Chat consolidates personal and work communications across major messaging
 ### FR-14: Calendar Reminders, Bot Interactions & Provider Enhancements
 - **Additional Providers**: Ongoing integration of **Slack**, **Discord**, and **BiP** (draft native protocol) alongside the 8 core platforms.
 - **Telegram Bots & Mini Apps**: Inline bot keyboard buttons and Web App (Mini App) support.
-- **Calendar & Reminders**: Background refresh of calendar events so reminders fire without opening the calendar popup; desaturated provider icons for past events.
+- **Calendar & Reminders**:
+  - **Sources & Active Accounts**: Aggregates events for the next 30 days from **active**, non-demo accounts whose provider conforms to `CalendarEventProviding` (Teams, Google Chat, Email). Inactive accounts (`!isActive`) are excluded from both event display and background/manual calendar synchronization; deactivating an account immediately removes its events and issues from the agenda.
+  - **Durable Cache & Refresh**: Persists per-account calendar snapshots in SQLite with a 5-minute freshness window (including empty calendars) so cached events render immediately before network fetches. Background refresh runs while active so reminders fire without opening the calendar popup; manual refresh bypasses cache freshness. Per-account fetch errors are shown in a localized issues banner without clearing other accounts' events.
+  - **Agenda UI & Emphasis**: Events are grouped by day (`Today`, `Tomorrow`, or localized date). Past events and future days are dimmed (`.subdued`), with desaturated provider icons for past events (`end <= now`); ongoing non-all-day events are highlighted in red (`.ongoing`), the next upcoming non-all-day event within 15 minutes in yellow (`.soon`), and later today's next event in accent color (`.next`). Event details display metadata, HTML-stripped descriptions, and validated HTTPS `joinURL` / `sourceURL` links only.
+  - **Floating Reminders (macOS)**: User-toggleable (`Show reminders`, enabled by default) draggable floating stack for non-all-day events: shows a **yellow** card starting 15 minutes before the event, upgrades to a **red** card once started, and automatically dismisses when the event ends.
 - **Teams & Reactions**: Multi-reaction flow, Teams reaction mapping, Teams sticker picker and rendering, meeting recap / Play cards, and channel thread replies with quotes.
 - **Read State & Mentions**: Authoritative email read-state sync from external clients and `@` badge for unread mentions and replies.
 
