@@ -148,7 +148,7 @@ struct RootSplitView: View {
                     }
                 } else {
                     ContentUnavailableView(
-                        "Select chat on left panel",
+                        L("Select chat on left panel"),
                         systemImage: "bubble.left.and.bubble.right.fill"
                     )
                 }
