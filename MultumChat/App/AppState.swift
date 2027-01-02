@@ -212,7 +212,7 @@ public final class AppState {
     @ObservationIgnored var postSendSyncTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var postSendSyncOperations: [UUID: UUID] = [:]
     var optimisticReactions: [UUID: MessageReaction] = [:]
-    @ObservationIgnored var reactionTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var reactionTasks: [UUID: Task<Bool, Never>] = [:]
     @ObservationIgnored var reactionOperations: [UUID: UUID] = [:]
     @ObservationIgnored var confirmedOwnReactions: [UUID: MessageReaction] = [:]
     struct PendingUIMessageMutation {

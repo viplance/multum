@@ -1077,17 +1077,7 @@ struct ChatDetailView: View {
         }
         reactionRevealRequest = allHaveOwn ? nil : (revealAnchor.id, UUID())
         Task {
-            for msg in unique {
-                let current = appState.messages.first(where: { $0.id == msg.id }) ?? msg
-                let ownEmoji = current.reactions.first(where: \.isFromMe)?.emoji ?? ""
-                if allHaveOwn {
-                    if ownEmoji == emoji {
-                        await appState.toggleReaction(emoji: emoji, on: msg)
-                    }
-                } else if ownEmoji.isEmpty {
-                    await appState.toggleReaction(emoji: emoji, on: msg)
-                }
-            }
+            await appState.toggleGroupReaction(emoji: emoji, on: unique)
         }
     }
 
