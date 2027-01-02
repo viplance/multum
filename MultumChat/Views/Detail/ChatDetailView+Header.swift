@@ -110,6 +110,20 @@ extension ChatDetailView {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            #if os(macOS)
+            ToolbarSearchField(
+                placeholder: L("Search in chat"),
+                text: Binding(
+                    get: { appState.chatSearchText },
+                    set: { appState.updateChatSearch(query: $0, conversation: conversation) }
+                ),
+                onCancel: {
+                    collapseChatSearch()
+                }
+            )
+            .frame(minWidth: 120, maxWidth: 220)
+            .frame(height: 18)
+            #else
             TextField(
                 L("Search in chat"),
                 text: Binding(
@@ -120,9 +134,10 @@ extension ChatDetailView {
             .textFieldStyle(.plain)
             .font(.subheadline)
             .focused($isChatSearchFocused)
-            #if os(macOS)
-            .onExitCommand {
-                collapseChatSearch()
+            .onAppear {
+                DispatchQueue.main.async {
+                    isChatSearchFocused = true
+                }
             }
             #endif
 
@@ -343,29 +358,44 @@ extension ChatDetailView {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                List {
-                    ForEach(appState.chatSearchResults) { message in
-                        Button {
-                            pendingSearchJumpMessage = message
-                            collapseChatSearch()
-                        } label: {
-                            chatSearchResultRow(message)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if appState.isChatSearchRemoteLoading {
+                                HStack(spacing: 8) {
+                                    Spacer()
+                                    MultumSpinnerView(height: 16)
+                                    Text(L("Searching..."))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 8)
+                            }
+                            ForEach(appState.chatSearchResults) { message in
+                                Button {
+                                    pendingSearchJumpMessage = message
+                                    collapseChatSearch()
+                                } label: {
+                                    chatSearchResultRow(message)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.plain)
+                                .id(message.id)
+                                Divider()
+                                    .padding(.leading, 16)
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("chat-search-bottom")
                         }
-                        .buttonStyle(.plain)
                     }
-                    if appState.isChatSearchRemoteLoading {
-                        HStack(spacing: 8) {
-                            Spacer()
-                            MultumSpinnerView(height: 16)
-                            Text(L("Searching..."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .padding(.vertical, 8)
+                    .defaultScrollAnchor(.bottom)
+                    .onChange(of: appState.chatSearchResults.last?.id) { _, _ in
+                        proxy.scrollTo("chat-search-bottom", anchor: .bottom)
                     }
                 }
-                .listStyle(.plain)
             }
         }
     }
@@ -553,3 +583,75 @@ extension ChatDetailView {
     }
 
 }
+
+#if os(macOS)
+/// Native NSTextField wrapper for macOS toolbar search fields so initial focus
+/// works reliably immediately after expanding the search capsule.
+private struct ToolbarSearchField: NSViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    let onCancel: () -> Void
+
+    final class FocusingTextField: NSTextField {
+        private var didRequestInitialFocus = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, !didRequestInitialFocus else { return }
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window, !self.didRequestInitialFocus else { return }
+                if window.makeFirstResponder(self) {
+                    self.didRequestInitialFocus = true
+                }
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: ToolbarSearchField
+
+        init(_ parent: ToolbarSearchField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                parent.onCancel()
+                return true
+            }
+            return false
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> FocusingTextField {
+        let field = FocusingTextField()
+        field.delegate = context.coordinator
+        field.placeholderString = placeholder
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: NSFont.systemFontSize)
+        field.lineBreakMode = .byTruncatingTail
+        field.stringValue = text
+        return field
+    }
+
+    func updateNSView(_ nsView: FocusingTextField, context: Context) {
+        context.coordinator.parent = self
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        nsView.placeholderString = placeholder
+    }
+}
+#endif

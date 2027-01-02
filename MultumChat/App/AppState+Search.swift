@@ -195,7 +195,7 @@ extension AppState {
                     merged.append(msg)
                 }
             }
-            merged.sort { $0.timestamp > $1.timestamp }
+            merged.sort { ($0.timestamp, $0.id.uuidString) < ($1.timestamp, $1.id.uuidString) }
             chatSearchResults = merged
         }
 
@@ -252,7 +252,7 @@ extension AppState {
             return
         }
         if addedRemote {
-            merged.sort { $0.timestamp > $1.timestamp }
+            merged.sort { ($0.timestamp, $0.id.uuidString) < ($1.timestamp, $1.id.uuidString) }
             chatSearchResults = merged
         }
         isChatSearchRemoteLoading = false
