@@ -404,7 +404,11 @@ extension ChatDetailView {
         let preview: String = {
             let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                return TGSStickerDecoder.humanReadablePreview(trimmed)
+                let cleaned = ChatRowPreviewContent.stripHTMLPreview(trimmed)
+                let readable = TGSStickerDecoder.humanReadablePreview(cleaned)
+                if !readable.isEmpty {
+                    return readable
+                }
             }
             if let subject = message.subject?.trimmingCharacters(in: .whitespacesAndNewlines), !subject.isEmpty {
                 return subject
