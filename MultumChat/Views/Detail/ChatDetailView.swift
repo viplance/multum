@@ -48,6 +48,9 @@ struct ChatDetailView: View {
     @State var quoteNavigationTask: Task<Void, Never>?
     @State var isNavigatingQuote = false
     @State var highlightedQuoteTargetID: UUID?
+    @State var isChatSearchExpanded = false
+    @FocusState var isChatSearchFocused: Bool
+    @State var pendingSearchJumpMessage: Message?
     @State var selectedMessageIDs: Set<UUID> = []
     @State var selectedAttachments: Set<ForwardAttachmentRef> = []
     @State var pendingForwardPayload: ForwardDragPayload?
@@ -198,7 +201,9 @@ struct ChatDetailView: View {
                 }
 
                 Group {
-                    if isEmailConversation && !appState.isJoinedConversation(conversation) {
+                    if isChatSearchExpanded && !appState.chatSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        chatSearchResultsView
+                    } else if isEmailConversation && !appState.isJoinedConversation(conversation) {
                         EmailThreadView(
                             messages: appState.messages,
                             onReplyToMessage: { message in
@@ -356,6 +361,15 @@ struct ChatDetailView: View {
                 .sharedBackgroundVisibility(.hidden)
             }
 
+            ToolbarItem(placement: .primaryAction) {
+                if isChatSearchExpanded {
+                    chatSearchField
+                } else {
+                    chatSearchToolbarButton
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
+
             if callTargetDescriptor?.capabilities.contains(.audioCalls) == true {
                 ToolbarItem(placement: .primaryAction) {
                     audioCallToolbarButton
@@ -405,6 +419,14 @@ struct ChatDetailView: View {
                 ToolbarItem(placement: .primaryAction) {
                     MultumSpinnerView(height: 19)
                         .padding(.trailing, 2)
+                }
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                if isChatSearchExpanded {
+                    chatSearchField
+                } else {
+                    chatSearchToolbarButton
                 }
             }
 
@@ -621,6 +643,17 @@ struct ChatDetailView: View {
                 }
             }
             .onDisappear { bottomScrollTask?.cancel() }
+            .onAppear {
+                if let target = pendingSearchJumpMessage {
+                    pendingSearchJumpMessage = nil
+                    jumpToSearchResult(target, proxy: proxy)
+                }
+            }
+            .onChange(of: pendingSearchJumpMessage) { _, target in
+                guard let target else { return }
+                pendingSearchJumpMessage = nil
+                jumpToSearchResult(target, proxy: proxy)
+            }
             .overlay(alignment: .bottomTrailing) {
                 if showScrollToBottomButton {
                     Button {
@@ -655,6 +688,38 @@ struct ChatDetailView: View {
         // Recreate the reader as well as its scroll view. A proxy and pending
         // initial layout must never carry over from the previously selected chat.
         .id(conversation.id)
+    }
+
+    private func jumpToSearchResult(_ message: Message, proxy: ScrollViewProxy) {
+        quoteNavigationTask?.cancel()
+        isNavigatingQuote = true
+        highlightedQuoteTargetID = nil
+        let conversationID = conversation.id
+        quoteNavigationTask = Task { @MainActor in
+            guard let targetID = await appState.prepareSearchResultJump(message, in: conversation),
+                  !Task.isCancelled, appState.selectedConversationID == conversationID else {
+                if !Task.isCancelled { isNavigatingQuote = false }
+                return
+            }
+            loadedStreamConversationID = conversationID
+            rebuildMessageCaches()
+            guard let groupID = cachedDisplayGroups
+                .first(where: { $0.messages.contains(where: { $0.id == targetID }) })?.id else {
+                isNavigatingQuote = false
+                return
+            }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            scroll(to: groupID, anchor: .center, proxy: proxy, animated: false)
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, appState.selectedConversationID == conversationID else { return }
+            scroll(to: groupID, anchor: .center, proxy: proxy, animated: false)
+            highlightedQuoteTargetID = targetID
+            isNavigatingQuote = false
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.3)) { highlightedQuoteTargetID = nil }
+        }
     }
 
     private func navigateToQuote(remoteID: String, proxy: ScrollViewProxy) {

@@ -1788,7 +1788,7 @@ public actor SQLiteStore {
         try searchConversationIDs(queries: [query])
     }
 
-    public func searchConversationIDs(queries: [String]) throws -> Set<UUID> {
+    private func buildFTSQuery(from queries: [String]) -> String? {
         let clauses: [String] = queries.compactMap { raw in
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
@@ -1803,8 +1803,12 @@ public actor SQLiteStore {
         for clause in clauses where seen.insert(clause).inserted {
             uniqueClauses.append(clause)
         }
-        guard !uniqueClauses.isEmpty else { return [] }
-        let ftsQuery = uniqueClauses.joined(separator: " OR ")
+        guard !uniqueClauses.isEmpty else { return nil }
+        return uniqueClauses.joined(separator: " OR ")
+    }
+
+    public func searchConversationIDs(queries: [String]) throws -> Set<UUID> {
+        guard let ftsQuery = buildFTSQuery(from: queries) else { return [] }
 
         let sql = "SELECT DISTINCT conversation_id FROM messages_fts WHERE messages_fts MATCH ?;"
         let stmt = try prepare(sql)
@@ -1818,6 +1822,31 @@ public actor SQLiteStore {
             }
         }
         return ids
+    }
+
+    /// Full-text search across cached messages within the given conversation IDs, ordered newest first.
+    public func searchMessages(in conversationIDs: [UUID], queries: [String], limit: Int = 100) throws -> [Message] {
+        guard !conversationIDs.isEmpty, limit > 0, let ftsQuery = buildFTSQuery(from: queries) else { return [] }
+        let placeholders = Array(repeating: "?", count: conversationIDs.count).joined(separator: ", ")
+        let sql = """
+        SELECT id, conversation_id, account_id, provider_id, remote_id,
+               sender_id, sender_name, sender_address, body, subject,
+               timestamp, is_outgoing, delivery_status, reply_to_message_id, reply_to_sender, reply_to_preview,
+               email_message_id, in_reply_to_header, references_json, thread_id, attachments_json, reactions_json, is_pinned, is_edited, mentions_json, translated_body, translated_language, buttons_json
+        FROM messages
+        WHERE conversation_id IN (\(placeholders))
+          AND id IN (SELECT message_id FROM messages_fts WHERE messages_fts MATCH ?)
+        ORDER BY timestamp DESC
+        LIMIT ?;
+        """
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        for (index, id) in conversationIDs.enumerated() {
+            sqlite3_bind_text(stmt, Int32(index + 1), id.uuidString, -1, SQLITE_TRANSIENT)
+        }
+        sqlite3_bind_text(stmt, Int32(conversationIDs.count + 1), ftsQuery, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_int(stmt, Int32(conversationIDs.count + 2), Int32(limit))
+        return decodeMessageRows(stmt)
     }
 
     public func statsSummary() throws -> (accounts: Int, conversations: Int, messages: Int) {

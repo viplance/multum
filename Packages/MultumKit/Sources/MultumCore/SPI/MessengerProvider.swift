@@ -110,6 +110,15 @@ public protocol MessengerProvider: Sendable {
         newBody: String,
         credentials: AccountCredentials
     ) async throws
+    /// Searches messages within a single conversation via the provider's remote API.
+    /// Providers that do not support server-side search inherit the default implementation returning `[]`.
+    func searchMessages(
+        account: Account,
+        conversation: Conversation,
+        query: String,
+        limit: Int,
+        credentials: AccountCredentials
+    ) async throws -> [Message]
     func disconnect(account: Account) async
 }
 
@@ -172,6 +181,16 @@ public extension MessengerProvider {
         credentials: AccountCredentials
     ) async throws {
         throw ProviderError.unsupportedCapability("Message editing is not supported by this provider.")
+    }
+
+    func searchMessages(
+        account: Account,
+        conversation: Conversation,
+        query: String,
+        limit: Int,
+        credentials: AccountCredentials
+    ) async throws -> [Message] {
+        []
     }
 
     func sendAttachment(

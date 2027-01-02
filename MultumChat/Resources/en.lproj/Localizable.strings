@@ -251,3 +251,9 @@
 "Downloading language dictionaries…" = "Downloading language dictionaries…";
 "Download required for this language pair" = "Download required for this language pair";
 "Language pair is not supported on device" = "Language pair is not supported on device";
+
+"Search in chat" = "Search in chat";
+"No messages found" = "No messages found";
+"Searching..." = "Searching...";
+
+"You" = "You";

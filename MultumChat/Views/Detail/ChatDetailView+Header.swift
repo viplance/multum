@@ -96,6 +96,81 @@ extension ChatDetailView {
         }
     }
 
+    func collapseChatSearch() {
+        appState.clearChatSearch()
+        isChatSearchFocused = false
+        withAnimation(.easeInOut(duration: 0.16)) {
+            isChatSearchExpanded = false
+        }
+    }
+
+    var chatSearchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            TextField(
+                L("Search in chat"),
+                text: Binding(
+                    get: { appState.chatSearchText },
+                    set: { appState.updateChatSearch(query: $0, conversation: conversation) }
+                )
+            )
+            .textFieldStyle(.plain)
+            .font(.subheadline)
+            .focused($isChatSearchFocused)
+            #if os(macOS)
+            .onExitCommand {
+                collapseChatSearch()
+            }
+            #endif
+
+            if appState.isChatSearchRemoteLoading {
+                MultumSpinnerView(height: 14)
+            }
+
+            Button {
+                collapseChatSearch()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .hoverTooltip(L("Close search"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(minWidth: 160, maxWidth: 260)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.secondary.opacity(0.14))
+        )
+        .transition(.opacity.combined(with: .move(edge: .trailing)))
+    }
+
+    var chatSearchToolbarButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                isChatSearchExpanded = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                isChatSearchFocused = true
+            }
+        } label: {
+            Label(L("Search in chat"), systemImage: "magnifyingglass")
+                .font(.system(size: 14))
+                .frame(width: 20, height: 20)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel(L("Search in chat"))
+        .hoverTooltip(L("Search in chat"))
+    }
+
     var audioCallToolbarButton: some View {
         Button {
             let target = callTargetConversation
@@ -224,6 +299,11 @@ extension ChatDetailView {
                 MultumSpinnerView(height: 19)
                     .padding(.trailing, 2)
             }
+            if isChatSearchExpanded {
+                chatSearchField
+            } else {
+                chatSearchToolbarButton
+            }
             if callTargetDescriptor?.capabilities.contains(.audioCalls) == true {
                 audioCallToolbarButton
             }
@@ -238,6 +318,107 @@ extension ChatDetailView {
             }
         }
         .labelStyle(.iconOnly)
+    }
+
+    var chatSearchResultsView: some View {
+        Group {
+            if appState.chatSearchResults.isEmpty {
+                if appState.isChatSearchLoading || appState.isChatSearchRemoteLoading {
+                    VStack(spacing: 10) {
+                        MultumSpinnerView(height: 24)
+                        Text(L("Searching..."))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 28))
+                            .foregroundStyle(.secondary)
+                        Text(L("No messages found"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                List {
+                    ForEach(appState.chatSearchResults) { message in
+                        Button {
+                            pendingSearchJumpMessage = message
+                            collapseChatSearch()
+                        } label: {
+                            chatSearchResultRow(message)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if appState.isChatSearchRemoteLoading {
+                        HStack(spacing: 8) {
+                            Spacer()
+                            MultumSpinnerView(height: 16)
+                            Text(L("Searching..."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.vertical, 8)
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+    }
+
+    private func chatSearchResultRow(_ message: Message) -> some View {
+        let preview: String = {
+            let trimmed = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return TGSStickerDecoder.humanReadablePreview(trimmed)
+            }
+            if let subject = message.subject?.trimmingCharacters(in: .whitespacesAndNewlines), !subject.isEmpty {
+                return subject
+            }
+            if let att = message.attachments.first {
+                return TGSStickerDecoder.attachmentPreviewLabel(filename: att.filename, mimeType: att.mimeType)
+            }
+            return ""
+        }()
+
+        return HStack(alignment: .top, spacing: 10) {
+            if appState.isJoinedConversation(conversation) {
+                MessengerBadgeView(
+                    descriptor: appState.registry.descriptor(for: message.providerID),
+                    fallbackID: message.providerID,
+                    size: 22
+                )
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(message.isOutgoing ? L("You") : message.senderName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(MessageTimestampFormatter.format(message.timestamp))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                if let subject = message.subject?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !subject.isEmpty, subject != preview {
+                    Text(subject)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Text(preview)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
     var selectionActionBar: some View {

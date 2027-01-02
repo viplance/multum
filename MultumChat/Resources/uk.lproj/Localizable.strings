@@ -243,3 +243,9 @@
 "Downloading language dictionaries…" = "Завантаження мовних словників…";
 "Download required for this language pair" = "Для цієї мовної пари потрібне завантаження";
 "Language pair is not supported on device" = "Ця мовна пара не підтримується на пристрої";
+
+"Search in chat" = "Пошук по чату";
+"No messages found" = "Повідомлення не знайдено";
+"Searching..." = "Пошук...";
+
+"You" = "Ви";

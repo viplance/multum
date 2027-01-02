@@ -243,3 +243,9 @@
 "Downloading language dictionaries…" = "Descargando diccionarios de idiomas…";
 "Download required for this language pair" = "Se requiere descarga para este par de idiomas";
 "Language pair is not supported on device" = "Este par de idiomas no es compatible con este dispositivo";
+
+"Search in chat" = "Buscar en el chat";
+"No messages found" = "No se encontraron mensajes";
+"Searching..." = "Buscando...";
+
+"You" = "Tú";

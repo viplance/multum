@@ -267,3 +267,9 @@
 "Downloading language dictionaries…" = "Загрузка языковых словарей…";
 "Download required for this language pair" = "Для этой языковой пары требуется загрузка";
 "Language pair is not supported on device" = "Эта языковая пара не поддерживается на устройстве";
+
+"Search in chat" = "Поиск по чату";
+"No messages found" = "Сообщения не найдены";
+"Searching..." = "Поиск...";
+
+"You" = "Вы";

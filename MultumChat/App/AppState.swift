@@ -246,6 +246,15 @@ public final class AppState {
     @ObservationIgnored
     private var searchTask: Task<Void, Never>?
 
+    @ObservationIgnored
+    var chatSearchTask: Task<Void, Never>?
+
+    public var chatSearchText: String = ""
+    public var chatSearchConversationID: UUID?
+    public var chatSearchResults: [Message] = []
+    public var isChatSearchLoading: Bool = false
+    public var isChatSearchRemoteLoading: Bool = false
+
     public var searchText: String = "" {
         didSet {
             guard searchText != oldValue else { return }
@@ -821,6 +830,7 @@ public final class AppState {
         let generation = UUID()
         conversationSelectionGeneration = generation
         messageRecoveryConversationID = nil
+        clearChatSearch()
         selectedConversationID = id
         Task { await syncCoordinator?.setPrioritizedConversation(id) }
         if let id, let cached = recentMessagesCache[id], !cached.isEmpty {

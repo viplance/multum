@@ -243,3 +243,9 @@
 "Downloading language dictionaries…" = "Dil sözlükleri indiriliyor…";
 "Download required for this language pair" = "Bu dil çifti için indirme gerekiyor";
 "Language pair is not supported on device" = "Bu dil çifti cihazda desteklenmiyor";
+
+"Search in chat" = "Sohbette ara";
+"No messages found" = "Mesaj bulunamadı";
+"Searching..." = "Aranıyor...";
+
+"You" = "Sen";

@@ -63,7 +63,7 @@ Multum Chat consolidates personal and work communications across major messaging
     - Account label pill when multiple accounts exist for the same messenger (e.g., `WhatsApp · Personal` vs `WhatsApp · Work`).
 - **Right Detail Pane**:
   - Clicking a chat opens its message stream cleanly without duplicate "Multum Chat" chrome headers.
-  - Compact inline header showing chat icon/avatar, title, and single-line action buttons for **Audio Call**, **Video Call**, **Move to Archive / Unarchive**, and **AI Summary** (`Summarize conversation with Apple On-Device Intelligence`).
+  - Compact inline header showing chat icon/avatar, title, and single-line action buttons starting with **In-Chat Search** (first icon in the header; clicking expands a search input field across the header, matching the sidebar contact search UX), followed by **Audio Call**, **Video Call**, **Move to Archive / Unarchive**, **Auto-Translate**, **AI Summary** (`Summarize conversation with Apple On-Device Intelligence`), and **Show chat suggestions**.
   - Standard chats render incoming/outgoing bubbles, group sender attribution, unified reply quotes, and message reactions across all messengers (including Google Chat).
 
 ### FR-6: Email Sender Grouping & Reply-Chain Linking
@@ -149,9 +149,19 @@ Multum Chat consolidates personal and work communications across major messaging
   3. Group chat names (`isGroup`: title — including transliteration/fuzzy matching).
   4. Today's messages (matching preview with `lastMessageAt` on the current day).
   5. Background full-history SQLite FTS5 matches (executed in a detached `.utility` task and merged in once complete).
-- Stale results from earlier keystrokes are cleared immediately on every input change (`ftsMatchIDs = nil` and previous task cancellation with 250ms debounce).
+- Stale results from earlier keystrokes are cleared immediately on every input change (`ftsMatchIDs = nil` and previous task cancellation with 300ms debounce).
 - **Archived scoping**: Archived chats are excluded from main search. Only when the user opens the **Archived** section does search run inside Archived using the same staged flow.
 - **Filter scoping**: When `All`, `Unread`, or a specific provider filter is selected, search is restricted strictly to chats matching that active filter.
+
+### In-Chat Search (Chat Detail Pane)
+- **Header Entry Point**: The **Search** icon (`magnifyingglass`) is the **first** action button in the chat detail header bar across macOS 15, macOS 26+, and iOS inline headers. Clicking it expands a capsule search input field (matching the sidebar contact search style and collapse behavior via `xmark.circle.fill` or `Escape` on macOS).
+- **Independent State, Debounce & Cancellation**: In-chat search maintains state completely independent from the sidebar search. It uses the same **300ms** debounce rules as contact search (`AppState.searchText`). Any character addition, deletion, close, or chat switch immediately cancels the in-flight search task and discards stale results from either phase so searches never queue up; only the latest query executes.
+- **Results Presentation**: While the query is non-empty, matching messages replace the regular chat message list (ordered newest-first). Empty query while expanded keeps the normal chat stream visible. Closing/clearing search restores the normal chat stream.
+- **Two-Phase Search & Merge**:
+  1. **Local Cache Phase**: First searches locally cached messages in SQLite (`messages_fts` / `SQLiteStore.searchMessages(in:queries:limit:)`, matching sender name, subject, and body with `ChatSearchMatcher` expanded queries, limit 100) scoped to the selected conversation (including all member conversations of a joined chat) and displays cached results immediately.
+  2. **Provider API Phase**: Runs an optional provider-level message search (`MessengerProvider.searchMessages(account:conversation:query:limit:credentials:)`) across active, non-demo member account(s) (limit 50 per source) while displaying a subtle loading indicator. Unique remote results are merged with cached results, deduplicated by `(accountID, remoteID)`, and ordered newest-first. Providers that do not implement remote search cleanly return `[]` without erroring; if a provider API call fails after local hits are shown, local hits remain visible.
+- **Jump to Message**: Clicking a search result message closes search mode, reveals the message's source conversation (clearing any joined-provider filter that would hide it), scrolls the conversation directly to that message (loading surrounding cached context via `revealQuotedMessage` if the message is older than the currently displayed window; for remote-only hits, upserting the message into SQLite first), and briefly highlights it. Email conversations fall back to exiting search mode into the thread view for that message.
+- **Localization**: All new UI labels, placeholders, tooltips, and empty-state strings are routed through `L(...)` across all 12 supported locales.
 
 ### NFR-1: Resource Efficiency
 - Idle memory footprint target: < 120 MB on macOS, < 60 MB on iOS when web sessions are suspended.

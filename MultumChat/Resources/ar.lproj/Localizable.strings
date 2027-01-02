@@ -243,3 +243,9 @@
 "Downloading language dictionaries…" = "جارٍ تنزيل قواميس اللغات…";
 "Download required for this language pair" = "يلزم التنزيل لزوج اللغات هذا";
 "Language pair is not supported on device" = "زوج اللغات هذا غير مدعوم على الجهاز";
+
+"Search in chat" = "البحث في الدردشة";
+"No messages found" = "لم يتم العثور على رسائل";
+"Searching..." = "جارٍ البحث...";
+
+"You" = "أنت";
