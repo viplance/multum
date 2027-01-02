@@ -258,3 +258,8 @@
 "Add account error: %@" = "Ошибка добавления аккаунта: %@";
 "Refresh %@: %@" = "Обновление %@: %@";
 "Could not save account session: %@" = "Не удалось сохранить сессию аккаунта: %@";
+
+"Authentication failed" = "Ошибка аутентификации";
+"Re-sign in to %@ in Settings to load calendar events." = "Войдите в %@ снова в Настройках, чтобы загрузить события календаря.";
+"Sign in to Google again in Accounts to load calendar events." = "Войдите в Google снова в Аккаунтах, чтобы загрузить события календаря.";
+"Sign in to Microsoft Teams again to load calendar events." = "Войдите в Microsoft Teams снова, чтобы загрузить события календаря.";

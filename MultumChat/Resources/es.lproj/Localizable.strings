@@ -234,3 +234,8 @@
 "Add account error: %@" = "Error al añadir la cuenta: %@";
 "Refresh %@: %@" = "Actualizar %@: %@";
 "Could not save account session: %@" = "No se pudo guardar la sesión de la cuenta: %@";
+
+"Authentication failed" = "Error de autenticación";
+"Re-sign in to %@ in Settings to load calendar events." = "Vuelve a iniciar sesión en %@ en Ajustes para cargar los eventos del calendario.";
+"Sign in to Google again in Accounts to load calendar events." = "Vuelve a iniciar sesión en Google en Cuentas para cargar los eventos del calendario.";
+"Sign in to Microsoft Teams again to load calendar events." = "Vuelve a iniciar sesión en Microsoft Teams para cargar los eventos del calendario.";

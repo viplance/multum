@@ -7,6 +7,7 @@ import UIKit
 #endif
 
 struct ChatRowView: View {
+    @Environment(\.locale) private var locale
     let conversation: Conversation
     let descriptor: ProviderDescriptor?
     let accountLabel: String?
@@ -79,7 +80,7 @@ struct ChatRowView: View {
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         Spacer()
-                        Text(ConversationDateFormatter.format(conversation.lastMessageAt))
+                        Text(ConversationDateFormatter.format(conversation.lastMessageAt, locale: locale))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

@@ -655,6 +655,7 @@ struct ChatSidebarView: View {
             .popover(isPresented: $showingCalendar, arrowEdge: .bottom) {
                 CalendarAgendaView()
                     .environment(appState)
+                    .environment(\.locale, LocalizationManager.shared.effectiveLocale)
                     #if os(macOS)
                     .frame(width: 440, height: 560)
                     #else

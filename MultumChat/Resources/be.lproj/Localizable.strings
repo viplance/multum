@@ -234,3 +234,8 @@
 "Add account error: %@" = "Памылка дадання акаўнта: %@";
 "Refresh %@: %@" = "Абнаўленне %@: %@";
 "Could not save account session: %@" = "Не ўдалося захаваць сесію акаўнта: %@";
+
+"Authentication failed" = "Памылка аўтэнтыфікацыі";
+"Re-sign in to %@ in Settings to load calendar events." = "Увайдзіце ў %@ зноў у Наладах, каб загрузіць падзеі календара.";
+"Sign in to Google again in Accounts to load calendar events." = "Увайдзіце ў Google зноў у Акаўнтах, каб загрузіць падзеі календара.";
+"Sign in to Microsoft Teams again to load calendar events." = "Увайдзіце ў Microsoft Teams зноў, каб загрузіць падзеі календара.";

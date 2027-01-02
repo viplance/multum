@@ -242,3 +242,8 @@
 "Add account error: %@" = "Add account error: %@";
 "Refresh %@: %@" = "Refresh %@: %@";
 "Could not save account session: %@" = "Could not save account session: %@";
+
+"Authentication failed" = "Authentication failed";
+"Re-sign in to %@ in Settings to load calendar events." = "Re-sign in to %@ in Settings to load calendar events.";
+"Sign in to Google again in Accounts to load calendar events." = "Sign in to Google again in Accounts to load calendar events.";
+"Sign in to Microsoft Teams again to load calendar events." = "Sign in to Microsoft Teams again to load calendar events.";

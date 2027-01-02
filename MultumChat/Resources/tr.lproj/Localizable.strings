@@ -234,3 +234,8 @@
 "Add account error: %@" = "Hesap ekleme hatası: %@";
 "Refresh %@: %@" = "%@ yenile: %@";
 "Could not save account session: %@" = "Hesap oturumu kaydedilemedi: %@";
+
+"Authentication failed" = "Kimlik doğrulama başarısız";
+"Re-sign in to %@ in Settings to load calendar events." = "Takvim etkinliklerini yüklemek için Ayarlar'da %@ hesabına yeniden giriş yapın.";
+"Sign in to Google again in Accounts to load calendar events." = "Takvim etkinliklerini yüklemek için Hesaplar'da Google'a yeniden giriş yapın.";
+"Sign in to Microsoft Teams again to load calendar events." = "Takvim etkinliklerini yüklemek için Microsoft Teams'e yeniden giriş yapın.";

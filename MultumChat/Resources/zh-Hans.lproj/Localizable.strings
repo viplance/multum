@@ -234,3 +234,8 @@
 "Add account error: %@" = "添加账户错误：%@";
 "Refresh %@: %@" = "刷新 %@：%@";
 "Could not save account session: %@" = "无法保存账户会话：%@";
+
+"Authentication failed" = "身份验证失败";
+"Re-sign in to %@ in Settings to load calendar events." = "请在设置中重新登录 %@ 以加载日历事件。";
+"Sign in to Google again in Accounts to load calendar events." = "请在账户中重新登录 Google 以加载日历事件。";
+"Sign in to Microsoft Teams again to load calendar events." = "请重新登录 Microsoft Teams 以加载日历事件。";

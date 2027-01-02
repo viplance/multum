@@ -112,7 +112,7 @@ struct CalendarAgendaView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Label(issue.accountLabel, systemImage: "exclamationmark.circle")
                                     .font(.caption.bold())
-                                Text(issue.message).font(.caption).foregroundStyle(.secondary)
+                                Text(localizedIssueMessage(issue.message)).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         Button(L("Accounts & Settings")) { appState.isSettingsPresented = true }
@@ -222,9 +222,33 @@ struct CalendarAgendaView: View {
         return provider
     }
 
+    private func localizedIssueMessage(_ message: String) -> String {
+        let authPrefix = "Authentication failed: "
+        if message.hasPrefix(authPrefix) {
+            let reason = String(message.dropFirst(authPrefix.count))
+            let localizedReason = localizedCalendarReason(reason)
+            return "\(L("Authentication failed")): \(localizedReason)"
+        }
+        return localizedCalendarReason(message)
+    }
+
+    private func localizedCalendarReason(_ reason: String) -> String {
+        let prefix = "Re-sign in to "
+        let suffix = " in Settings to load calendar events."
+        if reason.hasPrefix(prefix), reason.hasSuffix(suffix) {
+            let start = reason.index(reason.startIndex, offsetBy: prefix.count)
+            let end = reason.index(reason.endIndex, offsetBy: -suffix.count)
+            if start < end {
+                let provider = String(reason[start..<end])
+                return String(format: L("Re-sign in to %@ in Settings to load calendar events."), provider)
+            }
+        }
+        return L(reason)
+    }
+
     private func dayLabel(_ day: Date) -> String {
         let formatter = DateFormatter()
-        formatter.locale = locale
+        formatter.locale = LocalizationManager.shared.effectiveLocale
         formatter.setLocalizedDateFormatFromTemplate("EEEE d MMMM")
         let date = formatter.string(from: day)
         if Calendar.current.isDateInToday(day) { return "\(L("Today")) (\(date))" }
